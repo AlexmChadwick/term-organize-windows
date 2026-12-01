@@ -327,6 +327,20 @@ public class WaitlistDisplayTests
     }
 
     [Fact]
+    public void SeatsLabelWithNoListedCapacityReadsNSeats()
+    {
+        var noLimit = Make(5, 0, 0);
+        noLimit.SeatCapacity = 0;
+        Assert.Equal("5 seats", noLimit.SeatsLabel);
+        var none = Make(0, 0, 0);
+        none.SeatCapacity = 0;
+        Assert.Equal("0 seats", none.SeatsLabel);
+        var queued = Make(0, 0, 3);
+        queued.SeatCapacity = 0;
+        Assert.Equal("0 seats \u00b7 Waitlist 3", queued.SeatsLabel);
+    }
+
+    [Fact]
     public void NarratorReadsTheSpokenSeatLine()
     {
         var open = Make(2, 0, 0);
@@ -336,6 +350,9 @@ public class WaitlistDisplayTests
         var queued = Make(0, 10, 7);
         queued.WaitlistRemaining = 3;
         Assert.Equal("Full, 3 of 10 waitlist spots open", queued.CourseSeatsNarratorName());
+        var noLimit = Make(0, 0, 0);
+        noLimit.SeatCapacity = 0;
+        Assert.Equal("No seat limit listed", noLimit.CourseSeatsNarratorName());
     }
 
     [Fact]

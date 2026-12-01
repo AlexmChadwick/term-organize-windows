@@ -234,13 +234,15 @@ public sealed class CourseSection
         }
     }
 
-    /// <summary>"Full" when no seats remain and a capacity is listed, otherwise "N of M open" (0 while anyone is waiting). A waitlist fact is appended.</summary>
+    /// <summary>"Full" when no seats remain and a capacity is listed, "N seats" when no capacity is listed, otherwise "N of M open" (0 while anyone is waiting). A waitlist fact is appended.</summary>
     [JsonIgnore]
     public string SeatsLabel
     {
         get
         {
-            var seats = SeatsRemaining <= 0 && SeatCapacity > 0 ? "Full" : $"{OpenSeats} of {SeatCapacity} open";
+            var seats = SeatCapacity <= 0
+                ? $"{OpenSeats} seats"
+                : SeatsRemaining <= 0 ? "Full" : $"{OpenSeats} of {SeatCapacity} open";
             return WaitlistLabel is { } wait ? $"{seats} \u00b7 {wait}" : seats;
         }
     }

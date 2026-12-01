@@ -260,6 +260,26 @@ public class WaitlistDisplayTests
         Assert.False(SchedulePreferenceRules.IsFull(Make(2, 10, 0)));
     }
 
+    [Theory]
+    [InlineData(0, 0, 0, false, false)]
+    [InlineData(0, 0, 3, true, true)]
+    [InlineData(5, 0, 3, true, true)]
+    [InlineData(0, 7, 3, true, false)]
+    [InlineData(5, 7, 3, true, false)]
+    public void SeatPreferencesRespectQueuesWithoutAListedSeatCapacity(
+        int seats, int waitlistRemaining, int queued, bool rejectOpenOnly, bool rejectWaitlistOK)
+    {
+        var section = Make(seats, 10, queued);
+        section.SeatCapacity = 0;
+        section.WaitlistRemaining = waitlistRemaining;
+
+        var seatReason = ScheduleFilterReason.PrefSeats.Bit();
+        var openOnly = new SchedulePreferences { Seats = SeatPolicy.OpenOnly };
+        var waitlistOK = new SchedulePreferences { Seats = SeatPolicy.WaitlistOK };
+        Assert.Equal(rejectOpenOnly, (SchedulePreferenceRules.RejectionReasons(section, openOnly) & seatReason) != 0);
+        Assert.Equal(rejectWaitlistOK, (SchedulePreferenceRules.RejectionReasons(section, waitlistOK) & seatReason) != 0);
+    }
+
     [Fact]
     public void WatchSeedsFromTheQueueAndAlertsOnlyWhenItClears()
     {
@@ -344,15 +364,26 @@ public class WaitlistDisplayTests
     public void NarratorReadsTheSpokenSeatLine()
     {
         var open = Make(2, 0, 0);
-        Assert.Equal("2 of 15 seats open", open.CourseSeatsNarratorName());
-        Assert.Equal("Full", Make(0, 0, 0).CourseSeatsNarratorName());
-        Assert.Equal("Waitlist, 3 of 10 spots taken", Make(2, 10, 3).CourseSeatsNarratorName());
+        Assert.Equal("2 of 15 seats open", open.CourseSeatsSpoken());
+        Assert.Equal("Full", Make(0, 0, 0).CourseSeatsSpoken());
+        Assert.Equal("Waitlist, 3 of 10 spots taken", Make(2, 10, 3).CourseSeatsSpoken());
         var queued = Make(0, 10, 7);
         queued.WaitlistRemaining = 3;
-        Assert.Equal("Full, 3 of 10 waitlist spots open", queued.CourseSeatsNarratorName());
-        var noLimit = Make(0, 0, 0);
-        noLimit.SeatCapacity = 0;
-        Assert.Equal("No seat limit listed", noLimit.CourseSeatsNarratorName());
+        Assert.Equal("Full, 3 of 10 waitlist spots open", queued.CourseSeatsSpoken());
+    }
+
+    [Theory]
+    [InlineData(0, 0, 0, "No seat limit listed")]
+    [InlineData(1, 0, 0, "1 seat open")]
+    [InlineData(5, 0, 0, "5 seats open")]
+    [InlineData(0, 0, 3, "Waitlist, 3 waiting")]
+    [InlineData(0, 10, 3, "Waitlist, 3 of 10 spots taken")]
+    [InlineData(5, 10, 3, "Waitlist, 3 of 10 spots taken")]
+    public void SpokenSeatsWithoutAListedSeatCapacity(int seats, int waitCapacity, int queued, string expected)
+    {
+        var section = Make(seats, waitCapacity, queued);
+        section.SeatCapacity = 0;
+        Assert.Equal(expected, section.CourseSeatsSpoken());
     }
 
     [Fact]

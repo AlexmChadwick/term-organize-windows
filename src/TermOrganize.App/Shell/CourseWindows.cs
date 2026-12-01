@@ -440,7 +440,7 @@ internal static class CourseDetail
         });
         panel.Children.Add(Chrome.Body($"{section.ScheduleSummary} \u00b7 {section.InstructorLabel} \u00b7 {section.Campus}"));
         var seats = Chrome.Body(section.SeatsLabel);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(seats, section.CourseSeatsNarratorName());
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(seats, section.CourseSeatsSpoken());
         panel.Children.Add(seats);
         if (section.CpsOnly == true)
             panel.Children.Add(Chrome.Caption(CpsNotes.Restricted));

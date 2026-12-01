@@ -365,9 +365,10 @@ public sealed class BannerClient : IDisposable
         var prereqTask = FetchPrerequisitesHtmlAsync(term, crn, cancellationToken);
         var coreqTask = FetchCorequisitesHtmlAsync(term, crn, cancellationToken);
         var detailsTask = FetchCatalogDetailsHtmlAsync(term, crn, cancellationToken);
-        await Task.WhenAll(descriptionTask, prereqTask, coreqTask, detailsTask).ConfigureAwait(false);
+        await Task.WhenAll((Task)descriptionTask, prereqTask, coreqTask, detailsTask).ConfigureAwait(false);
         var updated = Copy(course);
-        updated.Description = descriptionTask.Result;
+        // A failed fetch yields null; keep what the course already had, falling back to empty string.
+        updated.Description = descriptionTask.Result.NilIfBlank() ?? course.Description.NilIfBlank() ?? "";
         updated.Prereqs = BannerParsers.Prerequisites(prereqTask.Result, subjects);
         updated.Coreqs = BannerParsers.Corequisites(coreqTask.Result, subjects);
         var details = BannerParsers.CatalogDetailsFrom(detailsTask.Result);
@@ -375,6 +376,7 @@ public sealed class BannerClient : IDisposable
         updated.College = details.College ?? updated.College;
         updated.Department = details.Department ?? updated.Department;
         updated.DetailsLoaded = true;
+        updated.DescriptionLoaded = descriptionTask.Result is not null;
         return updated;
 
         async Task<string?> FetchOptionalDescriptionAsync()
@@ -383,8 +385,9 @@ public sealed class BannerClient : IDisposable
             {
                 return BannerParsers.Description(await FetchDescriptionHtmlAsync(term, crn, cancellationToken).ConfigureAwait(false));
             }
-            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
+                System.Diagnostics.Trace.TraceWarning($"Failed to fetch course description for term {term} CRN {crn}: {ex.Message}");
                 return null;
             }
         }
@@ -714,5 +717,6 @@ public sealed class BannerClient : IDisposable
         College = course.College,
         Department = course.Department,
         DetailsLoaded = course.DetailsLoaded,
+        DescriptionLoaded = course.DescriptionLoaded,
     };
 }

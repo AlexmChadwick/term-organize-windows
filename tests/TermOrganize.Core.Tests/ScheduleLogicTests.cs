@@ -252,7 +252,7 @@ public class SchedulePreferencesFilterTests
     }
 
     [Fact]
-    public void SectionsWithoutASeatLimitAreNeverFull()
+    public void SectionsWithoutASeatLimitOrQueuePassOpenOnly()
     {
         var course = ScheduleFixture.Course("CS", "3000", ScheduleFixture.Section("OPEN", "CS", "3000", [1], 9, 10, seats: 0, capacity: 0));
         var preferences = new SchedulePreferences { Seats = SeatPolicy.OpenOnly };

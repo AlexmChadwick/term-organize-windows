@@ -86,14 +86,21 @@ public static class CourseSectionDisplay
         return string.IsNullOrEmpty(text) ? null : text;
     }
 
+    /// <summary>Earliest weekly meeting start, in minutes. A section with no weekly time sorts at the end of the day.</summary>
+    public static int CourseMeetingSortMinutes(this CourseSection section) =>
+        section.WeeklyMeetings.Select(meeting => meeting.Start!.Value).DefaultIfEmpty(24 * 60).Min();
+
     /// <summary>Spoken seat summary, e.g. 12 of 40 seats open.</summary>
     public static string CourseSeatsSpoken(this CourseSection section)
     {
-        if (section.SeatCapacity <= 0 && section.SeatsRemaining <= 0) return "No seat limit listed";
-        if (section.IsWaitlisted && section.SeatsRemaining > 0)
+        if (section.IsWaitlisted && (section.SeatCapacity <= 0 || section.SeatsRemaining > 0))
             return section.WaitlistCapacity > 0
                 ? $"Waitlist, {section.WaitlistCount} of {section.WaitlistCapacity} spots taken"
                 : $"Waitlist, {section.WaitlistCount} waiting";
+        if (section.SeatCapacity <= 0)
+            return section.IsOpen
+                ? $"{section.OpenSeats} {(section.OpenSeats == 1 ? "seat" : "seats")} open"
+                : "No seat limit listed";
         if (section.IsOpen) return $"{section.OpenSeats} of {section.SeatCapacity} seats open";
         if (section.WaitlistCapacity > 0)
             return $"Full, {section.WaitlistRemaining} of {section.WaitlistCapacity} waitlist spots open";

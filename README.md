@@ -8,7 +8,7 @@ The window has one sidebar: Search, Subjects, Saved, Professors, Free Rooms, Sch
 
 ## What it does
 
-**Search.** The box takes a course, a professor, or a 5-digit CRN. The filter is All, Undergrad, or Grad, and the choice is saved with your settings. Undergrad is a course number below 5000. Grad is 5000 and up. All leaves every number. Other filters are open seats, honors, no prerequisites, no corequisites, subject, NUpath, level, meeting days, and campus.
+**Search.** The box takes a course, a professor, or a 5-digit CRN. The filter is All, Undergrad, or Grad, and the choice is saved with your settings. Undergrad is a course number below 5000. Grad is 5000 and up. Other filters are open seats, honors, no prerequisites, no corequisites, subject, NUpath, level, meeting days, and campus.
 
 **CPS restriction.** When every loaded section of a course is limited to College of Professional Studies students, the course is marked "Restricted to CPS (College of Professional Studies) students". A mix of CPS-only and open sections says "Some sections are CPS only". The note shows on search results and on degree-plan and schedule rows.
 
@@ -30,7 +30,7 @@ Instructor emails are kept only when the domain is exactly `northeastern.edu` or
 
 That drops subdomains (`husky.neu.edu`, `coe.neu.edu`, `ece.northeastern.edu`), lookalikes (`northeastern.edu.example.org`, `neu.edu.evil.com`, a fullwidth character, a trailing dot), and obfuscated or malformed text (`mailto:`, a zero-width character, a string that is not an address). The same filter runs when a live Banner response is read, when a catalog file is loaded or saved, and when the MCP server returns an instructor.
 
-The app does not collect student personal data. There is no account, no analytics, and no tracking. It requests public course data from Northeastern's Banner class search at `nubanner.neu.edu`, and degree requirements from the public catalog at `catalog.northeastern.edu`. Student-looking mail such as `@husky.neu.edu` is dropped with every other non-matching domain. A degree-audit PDF you choose to import can contain a student name and ID. Those two fields stay in the local data file on this PC. A synced copy of the plan leaves them out, the MCP server does not return them, and a degree-plan PDF includes them only when the plan already has them.
+The app does not collect student personal data. There is no account, no analytics, and no tracking. It requests public course data from Northeastern's Banner class search at `nubanner.neu.edu`, and degree requirements from the public catalog at `catalog.northeastern.edu`. A degree-audit PDF you choose to import can contain a student name and ID. Those two fields stay in the local data file on this PC. A synced copy of the plan leaves them out, the MCP server does not return them, and a degree-plan PDF includes them only when the plan already has them.
 
 ## Your data
 
@@ -75,10 +75,13 @@ dotnet publish src/TermOrganize.App/TermOrganize.App.csproj -c Release -p:Platfo
 
 Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers `termorganize://`, `neuclasssearch://`, and PDF Open With for the current user.
 
-No release has been published yet. The latest release entry, `v1.1.0-rc.2`, is a draft.
-On branch pushes and pull requests, `.github/workflows/windows.yml` runs the core tests and uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact.
-On `v*` tag pushes, `.github/workflows/release.yml` drafts signed MSIX and zip packages. For a draft package you receive, verify the SHA-256 hashes against `SHA256SUMS`. Extract the zip and run `TermOrganize.App.exe`.
-For the draft MSIX, put `TermOrganize-Test.cer`, the matching Windows App Runtime and app MSIX packages, and `install-test-cert.ps1` in one folder. Run the script in PowerShell as Administrator to trust the test certificate and install both packages.
+No release has been published yet.
+
+On branch pushes and pull requests, `.github/workflows/windows.yml` runs the core tests and uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
+
+On `v*` tag pushes, `.github/workflows/release.yml` creates a draft release. Verify the files you receive against the SHA-256 hashes in `SHA256SUMS`. The draft zip is unsigned. The `TermOrganize.App.exe` inside it is signed with the test certificate. Extract the zip and run the executable. Windows SmartScreen may warn when you run it.
+
+To sideload the draft MSIX, Windows must allow sideloading and trust the test certificate. Put `TermOrganize-Test.cer`, the matching Windows App Runtime and app MSIX packages, and `install-test-cert.ps1` in one folder. Run the script in PowerShell as Administrator to trust the test certificate and install both packages.
 
 To run the app checks locally on Windows, pass `--selftest <dir>` to `TermOrganize.App.exe` for the smoke test or `--screenshot-sweep <dir>` to capture UI screenshots.
 

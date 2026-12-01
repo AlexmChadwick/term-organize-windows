@@ -75,7 +75,12 @@ dotnet publish src/TermOrganize.App/TermOrganize.App.csproj -c Release -p:Platfo
 
 Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers `termorganize://`, `neuclasssearch://`, and PDF Open With for the current user.
 
-`.github/workflows/windows.yml` runs the core tests and that package job on branch pushes and pull requests. `.github/workflows/release.yml` runs only when a `v*` tag is pushed.
+No release has been published yet. The latest release entry, `v1.1.0-rc.2`, is a draft.
+On branch pushes and pull requests, `.github/workflows/windows.yml` runs the core tests and uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact.
+On `v*` tag pushes, `.github/workflows/release.yml` drafts signed MSIX and zip packages. For a draft package you receive, verify the SHA-256 hashes against `SHA256SUMS`. Extract the zip and run `TermOrganize.App.exe`.
+For the draft MSIX, put `TermOrganize-Test.cer`, the matching Windows App Runtime and app MSIX packages, and `install-test-cert.ps1` in one folder. Run the script in PowerShell as Administrator to trust the test certificate and install both packages.
+
+To run the app checks locally on Windows, pass `--selftest <dir>` to `TermOrganize.App.exe` for the smoke test or `--screenshot-sweep <dir>` to capture UI screenshots.
 
 ### Compile check on Linux
 

@@ -583,7 +583,7 @@ internal sealed class ProfessorWindow : Window
                 section.Meetings.FirstOrDefault()?.LocationLabel ?? "\u2014",
                 section.SeatsLabel,
             ],
-            Sort = [null, null, null, null, section.CourseMeetingSortMinutes(), null, section.OpenSeats],
+            Sort = TableSortKeys.ProfessorSection(section),
         }).ToList();
         table.Show(
         [

@@ -136,6 +136,34 @@ public class DegreePlanTests
     }
 
     [Fact]
+    public void PdfOmitsStudentIdentifiersUnlessOptedIn()
+    {
+        var plan = DegreePlanFormat.Parse(SampleExport).Plan;
+        var defaultPdf = DegreePlanPdf.Render(plan, plan.PrintedAt);
+        var optedInPdf = DegreePlanPdf.Render(plan, plan.PrintedAt, includeStudent: true);
+
+        var defaultText = DegreePlanImporter.TextFromPdf(defaultPdf);
+        var optedInText = DegreePlanImporter.TextFromPdf(optedInPdf);
+        Assert.Contains("New Plan", defaultText);
+        Assert.DoesNotContain("SAMPLE STUDENT", defaultText);
+        Assert.DoesNotContain("000000000", defaultText);
+        Assert.Contains("Student: SAMPLE STUDENT", optedInText);
+        Assert.Contains("StudentID: 000000000", optedInText);
+        Assert.Equal(defaultText, DegreePlanImporter.TextFromPdf(DegreePlanPdf.Render(plan, plan.PrintedAt)));
+    }
+
+    [Fact]
+    public void PrintHeaderOmitsStudentIdentifiers()
+    {
+        var plan = DegreePlanFormat.Parse(SampleExport).Plan;
+        var header = string.Join('\n', DegreePlanFormat.HeaderLines(plan, DateTimeOffset.UtcNow));
+
+        Assert.Contains("New Plan", header);
+        Assert.DoesNotContain("SAMPLE STUDENT", header);
+        Assert.DoesNotContain("000000000", header);
+    }
+
+    [Fact]
     public void PrerequisiteChecks()
     {
         var cs2100 = Key("CS", "2100");

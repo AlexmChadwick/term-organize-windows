@@ -22,6 +22,7 @@ public sealed class DegreePage : UserControl
     private DegreePlan? _plan;
     private OfferingHistory _history = OfferingHistory.Empty;
     private bool _filling;
+    private bool _exportDialogOpen;
 
     public DegreePage(AppSession session, MainWindow window)
     {
@@ -30,7 +31,7 @@ public sealed class DegreePage : UserControl
         _requirements = new DegreeRequirementsPane(session, window, PaintTerms);
         var bar = new WrapLayout { Spacing = 8 };
         bar.Children.Add(_plans);
-        bar.Children.Add(Make("Export PDF", (_, _) => ExportPdf()));
+        bar.Children.Add(Make("Export PDF", async (_, _) => await ExportPdfAsync()));
         bar.Children.Add(Make("Print", (_, _) => Print(WinRT.Interop.WindowNative.GetWindowHandle(_window))));
         bar.Children.Add(Make("Autofill schedule", (_, _) => Autofill()));
         bar.Children.Add(Make("Check when courses are offered", (_, _) => _ = LoadHistoryAsync(force: true)));
@@ -51,12 +52,37 @@ public sealed class DegreePage : UserControl
         Reload();
     }
 
-    public void ExportPdf()
+    public async Task ExportPdfAsync()
     {
-        if (_plan is null) return;
-        var includeStudent = _plan.StudentName is not null || _plan.StudentID is not null;
+        if (_plan is not DegreePlan plan || _exportDialogOpen) return;
+
+        var includeStudent = false;
+        if (plan.HasStudentInfo())
+        {
+            var studentInfo = new CheckBox { Content = "Include student name and ID", IsChecked = false };
+            var dialog = new ContentDialog
+            {
+                Title = "Export PDF",
+                Content = studentInfo,
+                PrimaryButtonText = "Export",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = XamlRoot ?? _window.Content.XamlRoot,
+            };
+            _exportDialogOpen = true;
+            try
+            {
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                includeStudent = studentInfo.IsChecked == true;
+            }
+            finally
+            {
+                _exportDialogOpen = false;
+            }
+        }
+
         var desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "degree-plan.pdf");
-        File.WriteAllBytes(desktop, DegreePlanPdf.Render(_plan, includeStudent: includeStudent));
+        File.WriteAllBytes(desktop, DegreePlanPdf.Render(plan, includeStudent: includeStudent));
         _window.SetStatus("Wrote " + desktop);
     }
 
@@ -67,9 +93,8 @@ public sealed class DegreePage : UserControl
             _window.SetStatus("Open a degree plan, then press Ctrl+P.");
             return;
         }
-        var includeStudent = _plan.StudentName is not null || _plan.StudentID is not null;
         var lines = new List<string>();
-        lines.AddRange(DegreePlanFormat.HeaderLines(_plan, DateTimeOffset.Now, includeStudent));
+        lines.AddRange(DegreePlanFormat.HeaderLines(_plan, DateTimeOffset.Now));
         lines.Add("");
         foreach (var line in DegreePlanFormat.BodyLines(_plan))
             lines.Add(new string(' ', line.Indent * 2) + line.Text);

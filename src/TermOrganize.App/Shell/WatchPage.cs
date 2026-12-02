@@ -85,20 +85,10 @@ public sealed class WatchPage : UserControl
         PaintDetail();
     }
 
-    private static SortableTable.Column[] Columns() =>
-    [
-        new() { Title = "Course", Width = 110 },
-        new() { Title = "Section", Width = 120 },
-        new() { Title = "CRN", Width = 80 },
-        new() { Title = "Instructor", Width = 150 },
-        new() { Title = "Times", Width = 160 },
-        new() { Title = "Location", Width = 120 },
-        new() { Title = "Seats", Width = 140, Numeric = true },
-        new() { Title = "Checked", Width = 130 },
-        new() { Title = "Last Opened", Width = 130 },
-        new() { Title = "Alerts", Width = 120 },
-        new() { Title = "Term", Width = 120 },
-    ];
+    private static SortableTable.Column[] Columns() => SortableTable.Build(
+        TableSortKeys.WatchHeaders,
+        [110, 120, 80, 150, 160, 120, 140, 130, 130, 120, 120],
+        TableSortKeys.WatchSeatsColumn);
 
     private SortableTable.Row Row(WatchItem item)
     {

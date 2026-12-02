@@ -585,16 +585,10 @@ internal sealed class ProfessorWindow : Window
             ],
             Sort = TableSortKeys.ProfessorSection(section),
         }).ToList();
-        table.Show(
-        [
-            new() { Title = "Course", Width = 110 },
-            new() { Title = "Section", Width = 80 },
-            new() { Title = "Title", Width = 220 },
-            new() { Title = "Type", Width = 100 },
-            new() { Title = "Meets", Width = 180 },
-            new() { Title = "Location", Width = 140 },
-            new() { Title = "Seats", Width = 120, Numeric = true },
-        ], rows);
+        table.Show(SortableTable.Build(
+            TableSortKeys.ProfessorHeaders,
+            [110, 80, 220, 100, 180, 140, 120],
+            TableSortKeys.ProfessorSeatsColumn), rows);
         table.RowOpened += tag =>
         {
             if (tag is CourseKey key) CourseWindow.Open(session, key);

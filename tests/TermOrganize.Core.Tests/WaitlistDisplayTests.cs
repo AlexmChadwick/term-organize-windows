@@ -453,4 +453,28 @@ public class TableSortKeyTests
         Assert.Equal(0, never[9]);
         Assert.Equal(100_000, never[6]);
     }
+
+    [Fact]
+    public void ProfessorColumnOrderMatchesTheSortKeyIndexes()
+    {
+        Assert.Equal(
+            new[] { "Course", "Section", "Title", "Type", "Meets", "Location", "Seats" },
+            TableSortKeys.ProfessorHeaders);
+        Assert.Equal(TableSortKeys.ProfessorColumnCount, TableSortKeys.ProfessorHeaders.Count);
+        Assert.Equal("Meets", TableSortKeys.ProfessorHeaders[TableSortKeys.ProfessorMeetsColumn]);
+        Assert.Equal("Seats", TableSortKeys.ProfessorHeaders[TableSortKeys.ProfessorSeatsColumn]);
+    }
+
+    [Fact]
+    public void WatchColumnOrderMatchesTheSortKeyIndexes()
+    {
+        Assert.Equal(
+            new[] { "Course", "Section", "CRN", "Instructor", "Times", "Location", "Seats", "Checked", "Last Opened", "Alerts", "Term" },
+            TableSortKeys.WatchHeaders);
+        Assert.Equal(TableSortKeys.WatchColumnCount, TableSortKeys.WatchHeaders.Count);
+        Assert.Equal("Seats", TableSortKeys.WatchHeaders[TableSortKeys.WatchSeatsColumn]);
+        Assert.Equal("Checked", TableSortKeys.WatchHeaders[TableSortKeys.WatchCheckedColumn]);
+        Assert.Equal("Last Opened", TableSortKeys.WatchHeaders[TableSortKeys.WatchOpenedColumn]);
+        Assert.Equal("Alerts", TableSortKeys.WatchHeaders[TableSortKeys.WatchNotifyColumn]);
+    }
 }

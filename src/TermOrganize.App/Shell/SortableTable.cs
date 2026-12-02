@@ -20,6 +20,19 @@ internal sealed class SortableTable : UserControl
         public bool Numeric { get; init; }
     }
 
+    /// <summary>Builds columns from Core's ordered headers; widths are paired by position and must match in count.</summary>
+    public static Column[] Build(IReadOnlyList<string> titles, double[] widths, int numericColumn)
+    {
+        if (titles.Count != widths.Length)
+            throw new ArgumentException("Every column header needs a width.", nameof(widths));
+        return titles.Select((title, index) => new Column
+        {
+            Title = title,
+            Width = widths[index],
+            Numeric = index == numericColumn,
+        }).ToArray();
+    }
+
     public sealed class Row
     {
         public required string[] Cells { get; init; }

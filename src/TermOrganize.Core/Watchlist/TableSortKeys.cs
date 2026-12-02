@@ -6,6 +6,14 @@ namespace TermOrganize.Core;
 /// <summary>Sort keys for the section and watchlist tables, aligned with the column order the pages declare.</summary>
 public static class TableSortKeys
 {
+    /// <summary>Professor sections table headers in display order. The App builds its columns from this list.</summary>
+    public static readonly IReadOnlyList<string> ProfessorHeaders =
+        ["Course", "Section", "Title", "Type", "Meets", "Location", "Seats"];
+
+    /// <summary>Watchlist table headers in display order. The App builds its columns from this list.</summary>
+    public static readonly IReadOnlyList<string> WatchHeaders =
+        ["Course", "Section", "CRN", "Instructor", "Times", "Location", "Seats", "Checked", "Last Opened", "Alerts", "Term"];
+
     public const int ProfessorColumnCount = 7;
     public const int ProfessorMeetsColumn = 4;
     public const int ProfessorSeatsColumn = 6;

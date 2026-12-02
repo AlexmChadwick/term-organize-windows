@@ -216,7 +216,7 @@ public static class ScheduleReorderApplication
             if (planCourse is null) continue;
             var crns = index?.Sections(key).Select(s => s.Crn).ToHashSet(StringComparer.Ordinal) ?? [];
             removals.Add(new PlanCourseRemoval(
-                ClonePlanCourse(planCourse),
+                SchedulePlanActions.CloneRow(planCourse),
                 plan.Courses.FindIndex(c => c.Key == key) is var found && found >= 0 ? found : plan.Courses.Count,
                 plan.SelectedCRNs.Where(crns.Contains).ToList(),
                 plan.FavoriteCombinations.Where(combo => combo.Any(crns.Contains)).Select(combo => combo.ToList()).ToList()));
@@ -264,38 +264,37 @@ public static class ScheduleReorderApplication
         }
         return true;
     }
+}
 
-    private static PlanCourse ClonePlanCourse(PlanCourse course) => new()
+public static class SchedulePlanActions
+{
+    internal static PlanCourse CloneRow(PlanCourse course) => new()
     {
+        RowId = course.RowId,
+        DegreeRowId = course.DegreeRowId,
+        Credits = course.Credits,
+        ConflictingDegreeCrn = course.ConflictingDegreeCrn,
         Key = course.Key,
         IsRequired = course.IsRequired,
         ExcludedCRNs = new HashSet<string>(course.ExcludedCRNs, StringComparer.Ordinal),
         ColorIndex = course.ColorIndex,
         PinnedCrn = course.PinnedCrn,
     };
-}
 
-public static class SchedulePlanActions
-{
     public static PlanCourseRemoval RemoveCourse(ResolvedPlan.Entry entry, SchedulePlan plan, CatalogIndex? index, UserDataStore userData)
     {
         var crns = new HashSet<string>(entry.CourseCrns, StringComparer.Ordinal);
         foreach (var section in entry.Selected) crns.Add(section.Crn);
         if (index is not null)
             foreach (var section in index.Sections(entry.Key)) crns.Add(section.Crn);
+        var row = entry.PlanCourse;
+        var removedCrns = PlanEditing.RowRemovalCrns(row, plan, crns);
         var removal = new PlanCourseRemoval(
-            new PlanCourse
-            {
-                Key = entry.PlanCourse.Key,
-                IsRequired = entry.PlanCourse.IsRequired,
-                ExcludedCRNs = new HashSet<string>(entry.PlanCourse.ExcludedCRNs, StringComparer.Ordinal),
-                ColorIndex = entry.PlanCourse.ColorIndex,
-                PinnedCrn = entry.PlanCourse.PinnedCrn,
-            },
-            plan.Courses.FindIndex(c => c.Key == entry.Key) is var found && found >= 0 ? found : plan.Courses.Count,
-            plan.SelectedCRNs.Where(crns.Contains).ToList(),
-            plan.FavoriteCombinations.Where(combo => combo.Any(crns.Contains)).Select(combo => combo.ToList()).ToList());
-        userData.RemoveCourse(entry.Key, plan.Id, crns);
+            CloneRow(row),
+            plan.Courses.FindIndex(course => course.RowId == row.RowId),
+            plan.SelectedCRNs.Where(removedCrns.Contains).ToList(),
+            plan.FavoriteCombinations.Where(combo => combo.Any(removedCrns.Contains)).Select(combo => combo.ToList()).ToList());
+        userData.RemoveCourseRow(row.RowId, plan.Id, crns);
         return removal;
     }
 

@@ -237,6 +237,7 @@ public class CloudSyncPortTests
     {
         var first = Plan();
         var second = Plan(id: first.Id);
+        second.Courses[0] = new PlanCourse { Key = Cs3000, RowId = first.Courses[0].RowId };
         second.CreatedAt = first.CreatedAt;
         second.UpdatedAt = first.UpdatedAt;
         first.Courses[0].ExcludedCRNs = [];

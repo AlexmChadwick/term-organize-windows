@@ -124,15 +124,7 @@ public sealed class WatchPage : UserControl
                 item.NotifyOnWaitlist ? "Seats and waitlist" : "Seats",
                 term,
             ],
-            Sort =
-            [
-                null, null, null, null, null, null,
-                status.SeatSortKey(item),
-                item.LastCheckedAt is DateTimeOffset checkedAt ? (double)checkedAt.ToUnixTimeSeconds() : null,
-                item.LastNotifiedAt is DateTimeOffset opened ? (double)opened.ToUnixTimeSeconds() : 0,
-                item.NotifyOnWaitlist ? 1 : 0,
-                null,
-            ],
+            Sort = TableSortKeys.WatchItemRow(status, item),
         };
     }
 

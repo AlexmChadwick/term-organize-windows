@@ -416,3 +416,41 @@ public class WaitlistDisplayTests
         Assert.True(WatchlistStatusInfo.For(queued, false).SeatSortKey(queued) > WatchlistStatus.Full.SeatSortKey(full));
     }
 }
+
+public class TableSortKeyTests
+{
+    [Fact]
+    public void ProfessorSectionKeysSitOnTheMeetsAndSeatsColumns()
+    {
+        var section = new CourseSection
+        {
+            Crn = "1", SeatCapacity = 15, SeatsRemaining = 4,
+            Meetings = [new Meeting { Days = DaySet.FromIndices([2]), Start = 480, End = 540, Kind = "Class" }],
+        };
+        var keys = TableSortKeys.ProfessorSection(section);
+        Assert.Equal(7, keys.Length);
+        Assert.Equal(480, keys[4]);
+        Assert.Equal(4, keys[6]);
+        Assert.Equal(new double?[] { null, null, null, null }, keys.Take(4).ToArray());
+        Assert.Null(keys[5]);
+        Assert.Equal(24 * 60, TableSortKeys.ProfessorSection(new CourseSection { Crn = "2" })[4]);
+    }
+
+    [Fact]
+    public void WatchRowKeysSitOnTheSeatsCheckedOpenedAndNotifyColumns()
+    {
+        var when = new DateTimeOffset(2026, 9, 1, 12, 0, 0, TimeSpan.Zero);
+        var item = new WatchItem { LastSeatsRemaining = 4, SeatCapacity = 15, LastCheckedAt = when, NotifyOnWaitlist = true };
+        var keys = TableSortKeys.WatchItemRow(WatchlistStatus.Open, item);
+        Assert.Equal(11, keys.Length);
+        Assert.Equal(300_004, keys[6]);
+        Assert.Equal(when.ToUnixTimeSeconds(), keys[7]);
+        Assert.Equal(0, keys[8]);
+        Assert.Equal(1, keys[9]);
+        Assert.All(new[] { 0, 1, 2, 3, 4, 5, 10 }, index => Assert.Null(keys[index]));
+        var never = TableSortKeys.WatchItemRow(WatchlistStatus.Full, new WatchItem { SeatCapacity = 15 });
+        Assert.Null(never[7]);
+        Assert.Equal(0, never[9]);
+        Assert.Equal(100_000, never[6]);
+    }
+}

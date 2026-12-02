@@ -467,7 +467,7 @@ public sealed partial class MainWindow : Window
         Command(VirtualKey.N, NewSchedule);
         Command(VirtualKey.N, NewDegree, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
         Command(VirtualKey.O, () => _ = ImportDegreeAsync());
-        Command(VirtualKey.E, Export);
+        Command(VirtualKey.E, async () => await ExportAsync());
         Command(VirtualKey.P, Print);
         Command(VirtualKey.R, () => _ = ReloadTermAsync());
         var pane = new KeyboardAccelerator { Key = VirtualKey.Number0, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu };
@@ -485,7 +485,7 @@ public sealed partial class MainWindow : Window
     private void MenuNewSchedule(object sender, RoutedEventArgs e) => NewSchedule();
     private void MenuNewDegree(object sender, RoutedEventArgs e) => NewDegree();
     private void MenuImport(object sender, RoutedEventArgs e) => _ = ImportDegreeAsync();
-    private void MenuExport(object sender, RoutedEventArgs e) => Export();
+    private async void MenuExport(object sender, RoutedEventArgs e) => await ExportAsync();
     private void MenuPrint(object sender, RoutedEventArgs e) => Print();
     private void MenuSearch(object sender, RoutedEventArgs e) => Select("search");
     private void MenuSubjects(object sender, RoutedEventArgs e) => Select("subjects");
@@ -536,12 +536,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void Export()
+    private async Task ExportAsync()
     {
         if (_area == "schedules" && Host.Children.FirstOrDefault() is SchedulesPage schedules)
             schedules.ExportIcs();
         else if (_area == "degree" && Host.Children.FirstOrDefault() is DegreePage degree)
-            degree.ExportPdf();
+            await degree.ExportPdfAsync();
         else
         {
             var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "term-organize-data.json");

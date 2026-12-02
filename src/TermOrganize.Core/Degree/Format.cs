@@ -217,7 +217,7 @@ public static partial class DegreePlanFormat
         return "Printed:  " + local.ToString("MM/dd/yyyy HH:mm", CultureInfo.InvariantCulture);
     }
 
-    public static List<string> HeaderLines(DegreePlan plan, DateTimeOffset printedAt, bool includeStudent)
+    public static List<string> HeaderLines(DegreePlan plan, DateTimeOffset printedAt, bool includeStudent = false)
     {
         var lines = new List<string> { PrintedLine(printedAt) };
         if (includeStudent)

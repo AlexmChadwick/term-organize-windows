@@ -67,6 +67,7 @@ internal static class CourseDetail
             header.Children.Add(prereq);
         if (RequisiteTreeView.Build(course.Coreqs, session, "Corequisites") is UIElement coreq)
             header.Children.Add(coreq);
+        AddDependents(header, session, key, index);
         var standing = CourseDegreePlanStandingLookup.For(session.Store, key);
         if (standing is not null) header.Children.Add(Chrome.Body(standing.Text));
 
@@ -357,25 +358,7 @@ internal static class CourseDetail
         if (RequisiteTreeView.Build(info.Corequisites, session, "Corequisites") is UIElement coreq)
             header.Children.Add(coreq);
 
-        var dependents = index.Courses
-            .Where(c => c.Prereqs?.ReferencedCourses().Contains(key) == true)
-            .Select(c => c.Key)
-            .OrderBy(k => k)
-            .ToList();
-        if (dependents.Count > 0)
-        {
-            var depPanel = new StackPanel { Spacing = 4 };
-            depPanel.Children.Add(new TextBlock { Text = "Courses this course leads to", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            var wrap = new WrapLayout { Spacing = 6 };
-            foreach (var depKey in dependents)
-            {
-                var btn = new Button { Content = depKey.ToString() };
-                btn.Click += (_, _) => CourseWindow.Open(session, depKey);
-                wrap.Children.Add(btn);
-            }
-            depPanel.Children.Add(wrap);
-            header.Children.Add(depPanel);
-        }
+        AddDependents(header, session, key, index);
 
         var standing = CourseDegreePlanStandingLookup.For(session.Store, key);
         if (standing is not null) header.Children.Add(Chrome.Body(standing.Text));
@@ -404,6 +387,27 @@ internal static class CourseDetail
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
         host.Children.Add(headerScroll);
+    }
+
+    private static void AddDependents(StackPanel header, AppSession session, CourseKey key, CatalogIndex index)
+    {
+        var dependents = CourseDependent.InCatalog(index, key);
+        if (dependents.Count == 0) return;
+
+        var panel = new StackPanel { Spacing = 4 };
+        panel.Children.Add(new TextBlock { Text = "Courses this course leads to", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
+        var links = new WrapLayout { Spacing = 6 };
+        foreach (var dependent in dependents)
+        {
+            var label = dependent.Relation is CourseDependent.Role role
+                ? $"{dependent.Key} ({CourseDependent.Caption(role)})"
+                : dependent.Key.ToString();
+            var button = new Button { Content = label };
+            button.Click += (_, _) => CourseWindow.Open(session, dependent.Key);
+            links.Children.Add(button);
+        }
+        panel.Children.Add(links);
+        header.Children.Add(panel);
     }
 
     /// <summary>One restrictions request at a time, with a short pause, so a course with many sections does not hammer Banner.</summary>

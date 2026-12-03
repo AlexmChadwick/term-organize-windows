@@ -154,30 +154,55 @@ public static class DegreePlanAnalysis
 
     public static HashSet<CourseKey> DuplicateKeys(DegreePlan plan)
     {
-        var planned = plan.Terms.SelectMany(term => term.Courses).ToList();
-        var duplicates = new HashSet<CourseKey>();
-        for (var index = 0; index < planned.Count; index++)
-        {
-            var course = planned[index];
-            if (course.Key is not CourseKey key) continue;
-            var repeatsPlanned = false;
-            for (var earlier = 0; earlier < index && !repeatsPlanned; earlier++)
-                repeatsPlanned = planned[earlier].Key == key && !CountsSeparately(planned[earlier], course);
-            var repeatsCompleted = plan.Completed.Any(done => done.Key == key && !CountsSeparately(done, course));
-            if (repeatsPlanned || repeatsCompleted) duplicates.Add(key);
-        }
-        var completed = plan.Completed;
-        for (var index = 0; index < completed.Count; index++)
-        {
-            var course = completed[index];
-            if (course.Key is not CourseKey key) continue;
-            var repeatsEarlier = false;
-            for (var earlier = 0; earlier < index && !repeatsEarlier; earlier++)
-                repeatsEarlier = completed[earlier].Key == key && !CountsSeparately(completed[earlier], course);
-            if (repeatsEarlier) duplicates.Add(key);
-        }
-        return duplicates;
+        return RepeatGroups(plan)
+            .Where(group => group.Any(row => Repeats(row, group).Any()))
+            .Select(group => group.Key)
+            .ToHashSet();
     }
+
+    public readonly record struct RepeatRow(string? Code, string? Caption);
+
+    /// <summary>Number same-code rows in display order and caption rows involved in a repeat.</summary>
+    public static IReadOnlyDictionary<Guid, RepeatRow> RepeatRows(DegreePlan plan)
+    {
+        var rows = new Dictionary<Guid, RepeatRow>();
+        foreach (var group in RepeatGroups(plan))
+        {
+            var number = 0;
+            foreach (var row in group)
+            {
+                var matches = Repeats(row, group).ToList();
+                var otherTerms = matches.Select(other => other.Term)
+                    .OfType<DegreePlanTerm>()
+                    .Where(term => term.Id != row.Term?.Id)
+                    .DistinctBy(term => term.Id)
+                    .Select(term => term.Name)
+                    .ToList();
+                var note = matches.Count == 0 ? null
+                    : row.Term is not null && matches.Any(other => other.Term is null) ? "Already in your completed courses"
+                    : otherTerms.Count > 0 ? "Also planned in " + string.Join(", ", otherTerms)
+                    : row.Term is not null ? $"Listed more than once in {row.Term.Name}"
+                    : "Listed more than once in your completed courses";
+                rows[row.Course.Id] = new RepeatRow(
+                    $"{group.Key} ({++number})",
+                    note is null ? null : note + ". Each copy still counts.");
+            }
+        }
+        return rows;
+    }
+
+    private static IEnumerable<IGrouping<CourseKey, (DegreePlanCourse Course, DegreePlanTerm? Term, int Position)>> RepeatGroups(DegreePlan plan) =>
+        plan.Completed.Select(course => (Course: course, Term: (DegreePlanTerm?)null))
+            .Concat(plan.Terms.SelectMany(term => term.Courses.Select(course => (Course: course, Term: (DegreePlanTerm?)term))))
+            .Select((row, position) => (row.Course, row.Term, Position: position))
+            .Where(row => row.Course.Key.HasValue)
+            .GroupBy(row => row.Course.Key!.Value)
+            .Where(group => group.Skip(1).Any());
+
+    private static IEnumerable<(DegreePlanCourse Course, DegreePlanTerm? Term, int Position)> Repeats(
+        (DegreePlanCourse Course, DegreePlanTerm? Term, int Position) row,
+        IEnumerable<(DegreePlanCourse Course, DegreePlanTerm? Term, int Position)> group) =>
+        group.Where(other => other.Position != row.Position && !CountsSeparately(row.Course, other.Course));
 
     private static string? Unmet(Requisite requisite, HashSet<CourseKey> satisfied)
     {

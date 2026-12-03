@@ -85,6 +85,48 @@ public class DegreeDuplicateRuleTests
     }
 
     [Fact]
+    public void RepeatCaptionsFollowConflictingPairsAndNumberAllCopiesInDisplayOrder()
+    {
+        var plan = Plan(Directed, "Seminar", "11111", "22222");
+        var first = plan.Terms[0].Courses[0];
+        var separate = plan.Terms[0].Courses[1];
+        var completed = new DegreePlanCourse(Directed, "Seminar", 4) { SelectedCrn = "11111" };
+        plan.Completed.Add(completed);
+
+        var rows = DegreePlanAnalysis.RepeatRows(plan);
+
+        Assert.NotNull(DegreePlanAnalysis.RepeatHeader(plan));
+        Assert.Equal(new("CS 4990 (1)", "Also planned in Fall 2026. Each copy still counts."), rows[completed.Id]);
+        Assert.Equal(new("CS 4990 (2)", "Already in your completed courses. Each copy still counts."), rows[first.Id]);
+        Assert.Equal(new("CS 4990 (3)", null), rows[separate.Id]);
+    }
+
+    [Theory]
+    [InlineData("Seminar", "11111", "11111", "Listed more than once in Fall 2026. Each copy still counts.")]
+    [InlineData("Seminar", "11111", "22222", null)]
+    [InlineData("Topics in Computer Science", null, null, null)]
+    public void RepeatCaptionsMatchTheHeader(string title, string? firstCrn, string? secondCrn, string? caption)
+    {
+        var plan = Plan(Directed, title, firstCrn, secondCrn);
+        var rows = DegreePlanAnalysis.RepeatRows(plan);
+        Assert.Equal(caption is null, DegreePlanAnalysis.RepeatHeader(plan) is null);
+        Assert.All(plan.Terms[0].Courses, course => Assert.Equal(caption, rows[course.Id].Caption));
+    }
+
+    [Fact]
+    public void CompletedOnlyCopiesHaveCaptions()
+    {
+        var plan = Plan(Directed, "Seminar", null, null);
+        plan.Completed.AddRange(plan.Terms[0].Courses);
+        plan.Terms.Clear();
+
+        var rows = DegreePlanAnalysis.RepeatRows(plan);
+        Assert.NotNull(DegreePlanAnalysis.RepeatHeader(plan));
+        Assert.All(plan.Completed, course =>
+            Assert.Equal("Listed more than once in your completed courses. Each copy still counts.", rows[course.Id].Caption));
+    }
+
+    [Fact]
     public void LegacyScheduleCopiesGetDistinctStableIds()
     {
         var schedule = new SchedulePlan { Courses = [new() { Key = Directed }, new() { Key = Directed }] };

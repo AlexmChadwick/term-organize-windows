@@ -18,7 +18,6 @@ public sealed class SearchPage : UserControl
     private readonly Button _subjects = new() { Content = "Subject" };
     private readonly Button _nupath = new() { Content = "NUpath" };
     private readonly Button _level = new() { Content = "Level" };
-    private readonly ComboBox _days = new() { MinWidth = 140, PlaceholderText = "Meeting days" };
     private readonly Button _campus = new() { Content = "Campus" };
     private readonly Button _all = new() { Content = "All filters" };
     private readonly Button _clear = new() { Content = "Clear", Visibility = Visibility.Collapsed };
@@ -27,7 +26,7 @@ public sealed class SearchPage : UserControl
     private readonly RadioButton _divisionGrad = new() { Content = "Grad" };
     private readonly SortableTable _results = new();
     private readonly Grid _detail = new() { Padding = new Thickness(24, 0, 24, 0) };
-    private readonly SearchFilters _filters = new();
+    private SearchFilters _filters = new();
     private readonly string _divisionGroup = "CourseDivision" + Guid.NewGuid().ToString("N");
     private bool _filling;
     private SearchResponse? _response;
@@ -51,7 +50,6 @@ public sealed class SearchPage : UserControl
         filters.Children.Add(_subjects);
         filters.Children.Add(_nupath);
         filters.Children.Add(_level);
-        filters.Children.Add(_days);
         filters.Children.Add(_campus);
         filters.Children.Add(_all);
         filters.Children.Add(_clear);
@@ -79,7 +77,6 @@ public sealed class SearchPage : UserControl
         _divisionAll.Checked += (_, _) => PickDivision(CourseDivision.All);
         _divisionUndergrad.Checked += (_, _) => PickDivision(CourseDivision.Undergrad);
         _divisionGrad.Checked += (_, _) => PickDivision(CourseDivision.Grad);
-        _days.SelectionChanged += (_, _) => { if (!_filling) Apply(); };
         _results.RowChosen += tag => { if (tag is CourseKey key) ShowCourse(key); };
         _results.RowOpened += tag => { if (tag is CourseKey key) CourseWindow.Open(_session, key); };
         if (_session.Store.Preferences.PreferredCampus is string campus && campus.Length > 0)
@@ -90,6 +87,7 @@ public sealed class SearchPage : UserControl
         _divisionUndergrad.IsChecked = _filters.Division == CourseDivision.Undergrad;
         _divisionGrad.IsChecked = _filters.Division == CourseDivision.Grad;
         _filling = false;
+        _clear.Click += (_, _) => ClearFilters();
         BuildMenus();
         ShowEmpty();
     }
@@ -131,7 +129,10 @@ public sealed class SearchPage : UserControl
 
     public void ShowCourse(CourseKey key) => CourseDetail.Show(_detail, _session, key, inWindow: false);
 
-    private void Apply() => Run(_query.Text);
+    private void Apply()
+    {
+        if (!_filling) Run(_query.Text);
+    }
 
     private void PickDivision(CourseDivision division)
     {
@@ -152,28 +153,10 @@ public sealed class SearchPage : UserControl
         _filters.HonorsOnly = _honors.IsChecked == true;
         _filters.NoPrerequisites = _noPrereqs.IsChecked == true;
         _filters.NoCorequisites = _noCoreqs.IsChecked == true;
-        _filters.AllowedDays = (_days.SelectedItem as DayChoice)?.Days;
     }
 
-    private void BuildMenus(bool resetDays = false)
+    private void BuildMenus()
     {
-        var kept = resetDays ? null : (_days.SelectedItem as DayChoice)?.Days;
-        _filling = true;
-        _days.Items.Clear();
-        _days.Items.Add(new DayChoice(null, "Any days"));
-        _days.Items.Add(new DayChoice(DaySet.Weekdays, "Weekdays"));
-        _days.Items.Add(new DayChoice(DaySet.Monday | DaySet.Wednesday | DaySet.Friday, "Mon, Wed, Fri"));
-        _days.Items.Add(new DayChoice(DaySet.Tuesday | DaySet.Thursday, "Tue, Thu"));
-        _days.SelectedIndex = 0;
-        if (kept is DaySet wanted)
-        {
-            for (var i = 0; i < _days.Items.Count; i++)
-            {
-                if (_days.Items[i] is DayChoice choice && choice.Days is DaySet days && days == wanted)
-                    _days.SelectedIndex = i;
-            }
-        }
-        _filling = false;
         _subjects.Flyout = StringChecks("Subjects", "Subject",
             _session.Index?.ActiveSubjects.Select(subject => (subject.Code, $"{subject.Code} \u00b7 {subject.Name}")) ?? [],
             _filters.Subjects);
@@ -191,28 +174,16 @@ public sealed class SearchPage : UserControl
             (level, on) => { if (on) _filters.Levels.Add(level); else _filters.Levels.Remove(level); },
             () => _filters.Levels.Clear());
         _all.Flyout = AllFilters();
-        _clear.Click -= ClearFilters;
-        _clear.Click += ClearFilters;
     }
 
-    private void ClearFilters(object sender, RoutedEventArgs args)
+    private void ClearFilters()
     {
-        _filters.Subjects.Clear();
-        _filters.Nupaths.Clear();
-        _filters.Levels.Clear();
-        _filters.Campuses.Clear();
-        _filters.ClassTypes.Clear();
-        _filters.MinCredits = null;
-        _filters.MaxCredits = null;
-        _filters.Instruction = InstructionFilter.Any;
-        _filters.StartsAfter = null;
-        _filters.EndsBefore = null;
+        _filters = new SearchFilters();
+        _filling = true;
         _open.IsChecked = false;
         _honors.IsChecked = false;
         _noPrereqs.IsChecked = false;
         _noCoreqs.IsChecked = false;
-        _filters.Division = CourseDivision.All;
-        _filling = true;
         _divisionAll.IsChecked = true;
         _filling = false;
         var prefs = _session.Store.Preferences;
@@ -221,7 +192,7 @@ public sealed class SearchPage : UserControl
             prefs.CourseDivision = CourseDivision.All;
             _session.Store.ReplacePreferences(prefs);
         }
-        BuildMenus(resetDays: true);
+        BuildMenus();
         Apply();
     }
 
@@ -265,62 +236,155 @@ public sealed class SearchPage : UserControl
     {
         var index = _session.Index;
         var panel = new StackPanel { Spacing = 8, Width = 280 };
-        var min = new NumberBox { Header = "Minimum credits", Value = _filters.MinCredits ?? double.NaN, Minimum = 0, Maximum = 20, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
-        var max = new NumberBox { Header = "Maximum credits", Value = _filters.MaxCredits ?? double.NaN, Minimum = 0, Maximum = 20, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+        var min = CreditBox("Minimum credits", _filters.MinCredits);
+        var max = CreditBox("Maximum credits", _filters.MaxCredits);
+        var syncingCredits = false;
+        void UpdateCredits(Action<double?> set, ComboBox changed, ComboBox other, Func<double?> otherValue)
+        {
+            if (syncingCredits || changed.SelectedItem is not CreditChoice choice) return;
+            set(choice.Value);
+            syncingCredits = true;
+            other.SelectedItem = other.Items.Cast<CreditChoice>().First(item => item.Value == otherValue());
+            syncingCredits = false;
+            Apply();
+        }
+        min.SelectionChanged += (_, _) => UpdateCredits(_filters.SetMinimumCredits, min, max, () => _filters.MaxCredits);
+        max.SelectionChanged += (_, _) => UpdateCredits(_filters.SetMaximumCredits, max, min, () => _filters.MinCredits);
+        panel.Children.Add(min);
+        panel.Children.Add(max);
+        panel.Children.Add(Chrome.Body("Includes courses whose credit range overlaps your selection."));
+
         var instruction = new ComboBox { Header = "Instruction", HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var value in Enum.GetValues<InstructionFilter>())
             instruction.Items.Add(new InstructionChoice(value));
         instruction.SelectedIndex = (int)_filters.Instruction;
-        var start = TimeBox("Starts after", _filters.StartsAfter);
-        var end = TimeBox("Ends before", _filters.EndsBefore);
-        panel.Children.Add(min);
-        panel.Children.Add(max);
-        panel.Children.Add(instruction);
-        panel.Children.Add(start);
-        panel.Children.Add(end);
-        if (index is not null)
+        instruction.SelectionChanged += (_, _) =>
         {
-            panel.Children.Add(new TextBlock { Text = "Class type", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+            if (instruction.SelectedItem is not InstructionChoice choice) return;
+            _filters.Instruction = choice.Filter;
+            Apply();
+        };
+        panel.Children.Add(instruction);
+
+        if (index is not null && index.ClassTypes.Count > 0)
+        {
+            panel.Children.Add(Chrome.Heading("Class type"));
             foreach (var type in index.ClassTypes)
             {
                 var box = new CheckBox { Content = type, IsChecked = _filters.ClassTypes.Contains(type) };
-                var code = type;
-                box.Checked += (_, _) => { _filters.ClassTypes.Add(code); Apply(); };
-                box.Unchecked += (_, _) => { _filters.ClassTypes.Remove(code); Apply(); };
+                box.Checked += (_, _) => { _filters.ClassTypes.Add(type); Apply(); };
+                box.Unchecked += (_, _) => { _filters.ClassTypes.Remove(type); Apply(); };
                 panel.Children.Add(box);
             }
         }
-        void Read()
-        {
-            _filters.MinCredits = double.IsNaN(min.Value) ? null : min.Value;
-            _filters.MaxCredits = double.IsNaN(max.Value) ? null : max.Value;
-            if (instruction.SelectedItem is InstructionChoice choice) _filters.Instruction = choice.Filter;
-            _filters.StartsAfter = (start.SelectedItem as TimeChoice)?.Minutes;
-            _filters.EndsBefore = (end.SelectedItem as TimeChoice)?.Minutes;
-            Apply();
-        }
-        min.ValueChanged += (_, _) => Read();
-        max.ValueChanged += (_, _) => Read();
-        instruction.SelectionChanged += (_, _) => Read();
-        start.SelectionChanged += (_, _) => Read();
-        end.SelectionChanged += (_, _) => Read();
+
+        AddMeetingDays(panel);
+        AddTimeBound(panel, "Starts after", "Earliest start", _filters.StartsAfter, 9 * 60,
+            value => _filters.StartsAfter = value);
+        AddTimeBound(panel, "Ends before", "Latest end", _filters.EndsBefore, 17 * 60,
+            value => _filters.EndsBefore = value);
+        panel.Children.Add(Chrome.Body("All weekly meetings must fit inside the selected days and times."));
+
         var filterScroll = new ScrollViewer { Content = panel, MaxHeight = 480, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         Chrome.KeepInside(filterScroll);
-        return new Flyout { Content = filterScroll };
+        var flyout = new Flyout { Content = filterScroll };
+        var reset = new Button { Content = "Reset filters" };
+        reset.Click += (_, _) =>
+        {
+            flyout.Hide();
+            ClearFilters();
+        };
+        panel.Children.Add(reset);
+        return flyout;
     }
 
-    private static ComboBox TimeBox(string header, int? selected)
+    private void AddMeetingDays(StackPanel panel)
+    {
+        var limit = new CheckBox { Content = "Limit meeting days", IsChecked = _filters.AllowedDays is not null };
+        var days = new WrapLayout { Spacing = 4 };
+        var dayBoxes = new List<(int Day, CheckBox Box)>();
+        foreach (var day in new[] { 1, 2, 3, 4, 5, 6, 0 })
+        {
+            var box = new CheckBox { Content = DaySet.ShortNames[day], MinWidth = 0 };
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, DaySet.FullNames[day]);
+            dayBoxes.Add((day, box));
+            days.Children.Add(box);
+        }
+
+        var syncingDays = false;
+        void SyncDays()
+        {
+            syncingDays = true;
+            days.Visibility = _filters.AllowedDays is null ? Visibility.Collapsed : Visibility.Visible;
+            foreach (var (day, box) in dayBoxes)
+                box.IsChecked = _filters.AllowedDays?.Contains(day) == true;
+            syncingDays = false;
+        }
+        void SetLimit(bool enabled)
+        {
+            _filters.SetMeetingDayLimit(enabled);
+            SyncDays();
+            Apply();
+        }
+        void SetDay(int day, bool included)
+        {
+            if (syncingDays) return;
+            _filters.SetMeetingDay(day, included);
+            Apply();
+        }
+
+        SyncDays();
+        foreach (var (day, box) in dayBoxes)
+        {
+            box.Checked += (_, _) => SetDay(day, true);
+            box.Unchecked += (_, _) => SetDay(day, false);
+        }
+        limit.Checked += (_, _) => SetLimit(true);
+        limit.Unchecked += (_, _) => SetLimit(false);
+        panel.Children.Add(limit);
+        panel.Children.Add(days);
+    }
+
+    private void AddTimeBound(StackPanel panel, string toggleLabel, string pickerLabel, int? selected,
+        int defaultMinutes, Action<int?> set)
+    {
+        var enabled = new CheckBox { Content = toggleLabel, IsChecked = selected is not null };
+        var picker = new TimePicker
+        {
+            Header = pickerLabel,
+            Time = TimeSpan.FromMinutes(selected ?? defaultMinutes),
+            MinuteIncrement = 1,
+            Visibility = selected is null ? Visibility.Collapsed : Visibility.Visible,
+        };
+        enabled.Checked += (_, _) =>
+        {
+            picker.Time = TimeSpan.FromMinutes(defaultMinutes);
+            picker.Visibility = Visibility.Visible;
+            set(defaultMinutes);
+            Apply();
+        };
+        enabled.Unchecked += (_, _) =>
+        {
+            picker.Visibility = Visibility.Collapsed;
+            set(null);
+            Apply();
+        };
+        picker.TimeChanged += (_, args) =>
+        {
+            if (picker.Visibility != Visibility.Visible) return;
+            set((int)args.NewTime.TotalMinutes);
+            Apply();
+        };
+        panel.Children.Add(enabled);
+        panel.Children.Add(picker);
+    }
+
+    private static ComboBox CreditBox(string header, double? selected)
     {
         var box = new ComboBox { Header = header, HorizontalAlignment = HorizontalAlignment.Stretch };
-        box.Items.Add(new TimeChoice(null, "Any time"));
-        for (var minutes = 7 * 60; minutes <= 22 * 60; minutes += 30)
-            box.Items.Add(new TimeChoice(minutes, TimeOfDay.Label(minutes)));
-        box.SelectedIndex = 0;
-        if (selected is int value)
-        {
-            for (var i = 0; i < box.Items.Count; i++)
-                if (box.Items[i] is TimeChoice choice && choice.Minutes == value) box.SelectedIndex = i;
-        }
+        double?[] choices = [null, 0, 1, 2, 3, 4, 5, 6, 8];
+        foreach (var value in choices) box.Items.Add(new CreditChoice(value));
+        box.SelectedItem = box.Items.Cast<CreditChoice>().First(item => item.Value == selected);
         return box;
     }
 
@@ -345,14 +409,9 @@ public sealed class SearchPage : UserControl
         _detail.Children.Add(panel);
     }
 
-    private sealed record DayChoice(DaySet? Days, string Label)
+    private sealed record CreditChoice(double? Value)
     {
-        public override string ToString() => Label;
-    }
-
-    private sealed record TimeChoice(int? Minutes, string Label)
-    {
-        public override string ToString() => Label;
+        public override string ToString() => Value is double credits ? CreditFormatter.Number(credits) : "Any";
     }
 
     private sealed record InstructionChoice(InstructionFilter Filter)

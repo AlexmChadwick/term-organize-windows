@@ -81,6 +81,27 @@ public sealed class SearchFilters
     public int? StartsAfter { get; set; }
     public int? EndsBefore { get; set; }
 
+    public void SetMinimumCredits(double? value)
+    {
+        MinCredits = value;
+        if (value > MaxCredits) MaxCredits = value;
+    }
+
+    public void SetMaximumCredits(double? value)
+    {
+        MaxCredits = value;
+        if (value < MinCredits) MinCredits = value;
+    }
+
+    public void SetMeetingDayLimit(bool enabled) =>
+        AllowedDays = enabled ? AllowedDays ?? DaySet.Weekdays : null;
+
+    public void SetMeetingDay(int day, bool included)
+    {
+        if (AllowedDays is DaySet days)
+            AllowedDays = included ? days | DaySet.Day(day) : days.Without(DaySet.Day(day));
+    }
+
     public bool IsEmpty => ActiveCount == 0;
 
     public int ActiveCount

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Term Organize contributors.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+using System.Text.Json.Nodes;
 using TermOrganize.Core;
 
 namespace TermOrganize.Core.Tests;
@@ -81,6 +82,145 @@ public class DegreeDuplicateRuleTests
         {
             Terms = [open.Terms[0], second.Terms[0]],
         }));
+    }
+
+    [Fact]
+    public void LegacyScheduleCopiesGetDistinctStableIds()
+    {
+        var schedule = new SchedulePlan { Courses = [new() { Key = Directed }, new() { Key = Directed }] };
+        var legacy = JsonNode.Parse(AppJson.Serialize(schedule, AppJson.UserData))!;
+        foreach (var row in legacy["courses"]!.AsArray())
+            row!.AsObject().Remove("rowId");
+        var legacyJson = legacy.ToJsonString();
+
+        var first = AppJson.Deserialize<SchedulePlan>(legacyJson, AppJson.UserData)!;
+        var second = AppJson.Deserialize<SchedulePlan>(legacyJson, AppJson.UserData)!;
+        Assert.NotEqual(first.Courses[0].RowId, first.Courses[1].RowId);
+        Assert.Equal(first.Courses.Select(row => row.RowId), second.Courses.Select(row => row.RowId));
+    }
+
+    [Fact]
+    public void DuplicateRowIdsInJsonLoadDistinctAndRemoveOnlyTheSecondCopy()
+    {
+        var schedule = new SchedulePlan
+        {
+            Courses = [new() { Key = Directed, PinnedCrn = "1" }, new() { Key = Directed, PinnedCrn = "2" }],
+            SelectedCRNs = ["1", "2"],
+        };
+        var shared = schedule.Courses[0].RowId;
+        var json = JsonNode.Parse(AppJson.Serialize(schedule, AppJson.UserData))!;
+        foreach (var row in json["courses"]!.AsArray())
+            row!.AsObject()["rowId"] = shared.ToString("D");
+        var text = json.ToJsonString();
+
+        var loaded = AppJson.Deserialize<SchedulePlan>(text, AppJson.UserData)!;
+        var again = AppJson.Deserialize<SchedulePlan>(text, AppJson.UserData)!;
+        Assert.Equal(shared, loaded.Courses[0].RowId);
+        Assert.NotEqual(Guid.Empty, loaded.Courses[1].RowId);
+        Assert.NotEqual(loaded.Courses[0].RowId, loaded.Courses[1].RowId);
+        Assert.Equal(loaded.Courses.Select(r => r.RowId), again.Courses.Select(r => r.RowId));
+
+        PlanEditing.RemoveRow(loaded.Courses[1].RowId, loaded, ["1", "2"]);
+        var remaining = Assert.Single(loaded.Courses);
+        Assert.Equal("1", remaining.PinnedCrn);
+        Assert.Equal("1", Assert.Single(loaded.SelectedCRNs));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ScheduleCommandsKeepOtherCopyIntact(bool removeFirst)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"UserData-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new UserDataStore(path);
+            var schedule = store.CreatePlan("Seminars", "202710");
+            var first = new PlanCourse { Key = Directed, PinnedCrn = "11111", IsRequired = true, ColorIndex = 3 };
+            var second = new PlanCourse { Key = Directed, PinnedCrn = "22222", IsRequired = false, ColorIndex = 5 };
+            store.UpdatePlan(schedule.Id, plan =>
+            {
+                plan.Courses = [first, second];
+                plan.SelectedCRNs = ["11111", "22222"];
+                plan.FavoriteCombinations = [["11111"], ["22222"]];
+            });
+            store = new UserDataStore(path);
+            var target = removeFirst ? first : second;
+            var survivor = removeFirst ? second : first;
+            var crns = new HashSet<string> { "11111", "22222", "33333" };
+
+            store.UpdatePlan(schedule.Id, plan =>
+            {
+                var row = plan.CourseRow(target.RowId)!;
+                Assert.True(PlanEditing.IsSectionOnRow(target.PinnedCrn!, row, plan));
+                Assert.False(PlanEditing.IsSectionOnRow(survivor.PinnedCrn!, row, plan));
+                PlanEditing.SetRowSection(target.RowId, survivor.PinnedCrn!, crns, plan, selected: true, specialTopics: true);
+                Assert.Equal(target.PinnedCrn, row.PinnedCrn);
+                PlanEditing.SetRowSection(target.RowId, "33333", crns, plan, selected: true, specialTopics: true);
+                Assert.Equal(new[] { survivor.PinnedCrn, "33333" }, plan.SelectedCRNs);
+            });
+
+            store.RemoveCourseRow(target.RowId, schedule.Id, crns);
+            store.RemoveCourseRow(target.RowId, schedule.Id, crns);
+            var saved = new UserDataStore(path).Plan(schedule.Id)!;
+            var remaining = Assert.Single(saved.Courses);
+            Assert.Equal(survivor.RowId, remaining.RowId);
+            Assert.Equal(survivor.IsRequired, remaining.IsRequired);
+            Assert.Equal(survivor.ColorIndex, remaining.ColorIndex);
+            Assert.Equal(survivor.PinnedCrn, remaining.PinnedCrn);
+            Assert.Equal(survivor.PinnedCrn, Assert.Single(saved.SelectedCRNs));
+            Assert.Contains(saved.FavoriteCombinations, combo => combo.SequenceEqual([survivor.PinnedCrn!]));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void SyncKeepsExistingPinsAndRecordsAClaimedIncomingPin()
+    {
+        var semester = Plan(Directed, "Seminar", "22222", "11111").Terms.Single();
+        var first = new PlanCourse { Key = Directed, DegreeRowId = semester.Courses[0].Id, PinnedCrn = "11111" };
+        var second = new PlanCourse { Key = Directed, DegreeRowId = semester.Courses[1].Id };
+        var schedule = new SchedulePlan { Courses = [first, second], SelectedCRNs = ["11111"] };
+
+        Assert.Equal((0, 0), DegreePlanSchedule.SyncRows(schedule, semester.Courses.AsEnumerable().Reverse()));
+        Assert.Equal("11111", first.PinnedCrn);
+        Assert.Null(second.PinnedCrn);
+        Assert.Equal("11111", second.ConflictingDegreeCrn);
+        Assert.Equal("11111", Assert.Single(schedule.SelectedCRNs));
+
+        semester.Courses[1].SelectedCrn = "33333";
+        Assert.Equal(1, DegreePlanSchedule.CopyPins(schedule, semester.Courses));
+        Assert.Equal("11111", first.PinnedCrn);
+        Assert.Equal("33333", second.PinnedCrn);
+        Assert.Null(second.ConflictingDegreeCrn);
+        Assert.Equal(["11111", "33333"], schedule.SelectedCRNs);
+    }
+
+    [Fact]
+    public void OpeningSemesterWithSharedPinKeepsBothRowsAndReopensTheSameSchedule()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"UserData-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new UserDataStore(path);
+            var semester = Plan(Directed, "Seminar", "11111", "11111").Terms.Single();
+            var first = DegreePlanSchedule.ForSemester(semester, "202710", store)!.Value.Plan;
+            var reopened = DegreePlanSchedule.ForSemester(semester, "202710", new UserDataStore(path))!.Value;
+            Assert.False(reopened.IsNew);
+            Assert.Equal(first.Id, reopened.Plan.Id);
+            Assert.Equal(semester.Courses.Select(row => (Guid?)row.Id), reopened.Plan.Courses.Select(row => row.DegreeRowId));
+            Assert.Equal("11111", reopened.Plan.Courses[0].PinnedCrn);
+            Assert.Null(reopened.Plan.Courses[1].PinnedCrn);
+            Assert.Equal("11111", reopened.Plan.Courses[1].ConflictingDegreeCrn);
+            Assert.Equal("11111", Assert.Single(reopened.Plan.SelectedCRNs));
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
     }
 
     private static DegreePlan Plan(CourseKey key, string title, string? firstCrn, string? secondCrn) => new()

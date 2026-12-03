@@ -62,7 +62,8 @@ public sealed class PlanToolTests : IDisposable
         Assert.Equal(springSection.Crn, spring.Courses.Single().SelectedCrn);
         var link = loaded.Plans.Single(item => ScheduleLink.Owns(plan.Id, item));
         Assert.Equal("202730", link.TermCode);
-        Assert.Contains(springSection.Crn, link.SelectedCRNs);
+        Assert.Equal(section.Crn, Assert.Single(link.SelectedCRNs));
+        Assert.Equal(section.Crn, Assert.Single(link.Courses).PinnedCrn);
         Assert.False(link.IsPrimary);
 
         var removed = _write.remove_course(id, "Spring 2027", both.Subject, both.Number, Rev(revision));
@@ -183,8 +184,9 @@ public sealed class PlanToolTests : IDisposable
         Assert.Contains(pins, crn => crn is null);
         var link = new UserDataStore(_path).Plans.Single(item => ScheduleLink.Owns(loaded.Id, item));
         Assert.Equal(4, link.Courses.Count);
+        Assert.Equal(sections[0].Crn, link.Courses[2].ConflictingDegreeCrn);
         Assert.Equal(
-            [sections[0].Crn, sections[0].Crn, sections[1].Crn],
+            [sections[0].Crn, sections[1].Crn],
             link.Courses.Select(item => item.PinnedCrn).Where(crn => crn is not null).OrderBy(crn => crn, StringComparer.Ordinal));
         Assert.Equal(
             [sections[0].Crn, sections[1].Crn],

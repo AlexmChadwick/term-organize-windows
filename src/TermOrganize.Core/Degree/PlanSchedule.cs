@@ -48,32 +48,20 @@ public static class DegreePlanSchedule
             var index = MatchRow(schedule, course.Id, key, pin, used);
             if (index < 0)
             {
+                index = schedule.Courses.Count;
                 schedule.Courses.Add(new PlanCourse
                 {
                     Key = key,
                     IsRequired = true,
                     ColorIndex = schedule.NextColorIndex,
-                    PinnedCrn = pin,
-                    DegreeRowId = course.Id,
-                    Credits = course.Credits > 0 ? course.Credits : null,
                 });
-                if (pin is not null && !schedule.SelectedCRNs.Contains(pin))
-                {
-                    schedule.SelectedCRNs.Add(pin);
-                    pins++;
-                }
                 added++;
-                continue;
             }
             used.Add(index);
             var row = schedule.Courses[index];
             row.DegreeRowId = course.Id;
             if (course.Credits > 0) row.Credits = course.Credits;
-            if (pin is null || string.Equals(DegreeCourseRepeats.CleanCrn(row.PinnedCrn), pin, StringComparison.Ordinal)) continue;
-            row.PinnedCrn = pin;
-            if (schedule.SelectedCRNs.Contains(pin)) continue;
-            schedule.SelectedCRNs.Add(pin);
-            pins++;
+            if (CopyPin(schedule, row, pin)) pins++;
         }
         return (added, pins);
     }
@@ -95,13 +83,30 @@ public static class DegreePlanSchedule
             if (index < 0) continue;
             used.Add(index);
             var row = schedule.Courses[index];
-            if (string.IsNullOrWhiteSpace(row.PinnedCrn)) row.PinnedCrn = pin;
             row.DegreeRowId ??= course.Id;
-            if (schedule.SelectedCRNs.Contains(pin)) continue;
-            schedule.SelectedCRNs.Add(pin);
-            added++;
+            if (CopyPin(schedule, row, pin)) added++;
         }
         return added;
+    }
+
+    private static bool CopyPin(SchedulePlan schedule, PlanCourse row, string? incoming)
+    {
+        var existing = DegreeCourseRepeats.CleanCrn(row.PinnedCrn);
+        // Older syncs could put the same pin on multiple rows. The first owner keeps it.
+        if (existing is not null && schedule.PinnedRow(existing)?.RowId != row.RowId)
+        {
+            row.PinnedCrn = null;
+            existing = null;
+        }
+
+        var owner = incoming is null ? null : schedule.PinnedRow(incoming);
+        row.ConflictingDegreeCrn = owner is not null && owner.RowId != row.RowId ? incoming : null;
+        var pin = existing ?? (row.ConflictingDegreeCrn is null ? incoming : null);
+        if (pin is null) return false;
+        row.PinnedCrn = pin;
+        if (schedule.SelectedCRNs.Contains(pin)) return false;
+        schedule.SelectedCRNs.Add(pin);
+        return true;
     }
 
     /// <summary>Copies each schedule row's chosen credits onto the degree row it was synced from. Rows are not added or merged.</summary>
@@ -129,6 +134,8 @@ public static class DegreePlanSchedule
     private static bool RowsMatch(SchedulePlan plan, List<DegreePlanCourse> rows)
     {
         if (plan.Courses.Count != rows.Count) return false;
+        if (rows.All(row => plan.Courses.Any(course => course.DegreeRowId == row.Id && course.Key == row.Key))) return true;
+        if (plan.Courses.Any(course => course.DegreeRowId is Guid id && rows.All(row => row.Id != id))) return false;
         var left = plan.Courses
             .Select(course => (course.Key, DegreeCourseRepeats.CleanCrn(course.PinnedCrn)))
             .OrderBy(item => item.Key)

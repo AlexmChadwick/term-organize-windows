@@ -264,9 +264,16 @@ public sealed class PlanService
             schedule.TermCode = code;
             schedule.IsPrimary = false;
             schedule.UpdatedAt = plan.UpdatedAt;
-            schedule.Courses = [];
-            schedule.SelectedCRNs = [];
+            var order = courses.Select((course, index) => (course.Id, index)).ToDictionary(item => item.Id, item => item.index);
+            var catalog = _library.IndexForCode(code);
+            foreach (var row in schedule.Courses.ToList())
+            {
+                if (row.DegreeRowId is Guid rowId && order.ContainsKey(rowId)) continue;
+                var crns = catalog?.Sections(row.Key).Select(section => section.Crn) ?? [];
+                PlanEditing.RemoveRow(row.RowId, schedule, crns);
+            }
             DegreePlanSchedule.SyncRows(schedule, courses);
+            schedule.Courses.Sort((left, right) => order[left.DegreeRowId!.Value].CompareTo(order[right.DegreeRowId!.Value]));
         }
         store.Plans.RemoveAll(item => ScheduleLink.Owns(plan.Id, item) && !keep.Contains(item.Id));
     }

@@ -17,7 +17,7 @@ internal sealed class WeekCalendarView : UserControl
     private readonly Canvas _canvas = new();
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
     private IReadOnlyList<CourseSection> _sections = [];
-    private Func<CourseKey, int> _colorIndex = _ => 0;
+    private Func<CourseSection, int> _colorIndex = _ => 0;
     private int _startHour = 8;
     private int _endHour = 18;
     private bool _showWeekends = true;
@@ -43,7 +43,10 @@ internal sealed class WeekCalendarView : UserControl
         return new Size(Math.Max(0, width), Math.Max(0, height));
     }
 
-    public void Show(IReadOnlyList<CourseSection> sections, Func<CourseKey, int> colorIndex, int startHour, int endHour, bool showWeekends)
+    public void Show(IReadOnlyList<CourseSection> sections, Func<CourseKey, int> colorIndex, int startHour, int endHour, bool showWeekends) =>
+        ShowSections(sections, section => colorIndex(section.CourseKey), startHour, endHour, showWeekends);
+
+    public void ShowSections(IReadOnlyList<CourseSection> sections, Func<CourseSection, int> colorIndex, int startHour, int endHour, bool showWeekends)
     {
         _sections = sections;
         _colorIndex = colorIndex;
@@ -63,7 +66,7 @@ internal sealed class WeekCalendarView : UserControl
         var showWeekends = _showWeekends;
         var events = new List<CalendarEvent>();
         foreach (var section in sections)
-            events.AddRange(CalendarEvent.Events(section, CourseColor.At(colorIndex(section.CourseKey)), title: section.CourseKey.ToString()));
+            events.AddRange(CalendarEvent.Events(section, CourseColor.At(colorIndex(section)), title: section.CourseKey.ToString()));
         events = CalendarEvent.MarkingConflicts(events);
         var days = DaysToShow(events, showWeekends);
         startHour = Math.Clamp(startHour, 0, 22);

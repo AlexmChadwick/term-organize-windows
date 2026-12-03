@@ -44,6 +44,64 @@ public static partial class PlanEditing
         }
     }
 
+    public static bool IsSectionOnRow(string crn, PlanCourse row, SchedulePlan plan) =>
+        plan.SelectedCRNs.Contains(crn) &&
+        (plan.PinnedRow(crn) ?? plan.Course(row.Key))?.RowId == row.RowId;
+
+    /// <summary>Changes the calendar selection of one schedule row.</summary>
+    public static void SetRowSection(Guid rowId, string crn, ISet<string> courseCrns, SchedulePlan plan, bool selected, bool specialTopics)
+    {
+        if (plan.CourseRow(rowId) is not PlanCourse row || !courseCrns.Contains(crn)) return;
+        var owner = plan.PinnedRow(crn);
+        if (owner is not null && owner.RowId != rowId) return;
+        var multipleRows = plan.Courses.Count(course => course.Key == row.Key) > 1;
+        if (selected)
+        {
+            if (multipleRows || !specialTopics)
+            {
+                var oldPin = DegreeCourseRepeats.CleanCrn(row.PinnedCrn);
+                if (oldPin is not null && plan.PinnedRow(oldPin)?.RowId == rowId)
+                    plan.SelectedCRNs.RemoveAll(item => item == oldPin);
+                if (plan.Course(row.Key)?.RowId == rowId)
+                    plan.SelectedCRNs.RemoveAll(item => courseCrns.Contains(item) && plan.PinnedRow(item) is null);
+                row.PinnedCrn = crn;
+            }
+            else if (string.IsNullOrWhiteSpace(row.PinnedCrn)) row.PinnedCrn = crn;
+            if (!plan.SelectedCRNs.Contains(crn)) plan.SelectedCRNs.Add(crn);
+            row.ConflictingDegreeCrn = null;
+        }
+        else if (IsSectionOnRow(crn, row, plan))
+        {
+            plan.SelectedCRNs.RemoveAll(item => item == crn);
+            if (owner?.RowId == rowId) row.PinnedCrn = null;
+        }
+    }
+
+    public static void RemoveRow(Guid rowId, SchedulePlan plan, IEnumerable<string> sectionsOfCourse)
+    {
+        if (plan.CourseRow(rowId) is not PlanCourse row) return;
+        var crns = RowRemovalCrns(row, plan, sectionsOfCourse);
+        plan.Courses.Remove(row);
+        plan.SelectedCRNs.RemoveAll(crns.Contains);
+        plan.FavoriteCombinations.RemoveAll(combo => combo.Any(crns.Contains));
+    }
+
+    /// <summary>CRNs to remove with the row, including legacy selections without an explicit row pin.</summary>
+    internal static HashSet<string> RowRemovalCrns(PlanCourse row, SchedulePlan plan, IEnumerable<string> sectionsOfCourse)
+    {
+        var crns = new HashSet<string>(StringComparer.Ordinal);
+        var pin = DegreeCourseRepeats.CleanCrn(row.PinnedCrn);
+        if (pin is not null && !plan.Courses.Any(other => other.RowId != row.RowId && DegreeCourseRepeats.CleanCrn(other.PinnedCrn) == pin))
+            crns.Add(pin);
+        if (plan.Course(row.Key)?.RowId == row.RowId)
+        {
+            var onlyRow = plan.Courses.Count(course => course.Key == row.Key) == 1;
+            foreach (var crn in sectionsOfCourse)
+                if (plan.PinnedRow(crn) is null && (onlyRow || plan.SelectedCRNs.Contains(crn))) crns.Add(crn);
+        }
+        return crns;
+    }
+
     /// <summary>Removes one selected CRN and leaves every other pin in place.</summary>
     public static void ClearCrn(string crn, SchedulePlan plan)
     {
@@ -139,7 +197,7 @@ public static partial class PlanEditing
     /// <summary>Puts back exactly the course that was removed, at its old position.</summary>
     public static void Restore(PlanCourseRemoval removal, SchedulePlan plan)
     {
-        if (plan.Contains(removal.Course.Key)) return;
+        if (plan.CourseRow(removal.Course.RowId) is not null) return;
         var index = Math.Clamp(removal.Index, 0, plan.Courses.Count);
         plan.Courses.Insert(index, removal.Course);
         foreach (var crn in removal.SelectedCRNs)
@@ -407,6 +465,8 @@ public sealed class ResolvedPlan
             foreach (var crn in plan.SelectedCRNs)
             {
                 if (!bySection.TryGetValue(crn, out var section) || section.CourseKey != planCourse.Key) continue;
+                var owner = plan.PinnedRow(crn) ?? plan.Course(section.CourseKey);
+                if (owner?.RowId != planCourse.RowId) continue;
                 claimed.Add(crn);
                 selected.Add(section);
             }
@@ -760,7 +820,7 @@ public static class ScheduleWidgetBuilder
         {
             var section = index.Section(crn);
             if (section is null) continue;
-            var planCourse = plan.Course(section.CourseKey);
+            var planCourse = plan.PinnedRow(crn) ?? plan.Course(section.CourseKey);
             if (planCourse is null) continue;
             var title = index.Course(section.CourseKey)?.Title ?? section.Title;
             foreach (var meeting in section.WeeklyMeetings)

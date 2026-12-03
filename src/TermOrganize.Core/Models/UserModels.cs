@@ -56,6 +56,16 @@ public sealed class ScheduleFilters
 
 public sealed class PlanCourse
 {
+    private Guid _rowId;
+    public Guid RowId
+    {
+        get => _rowId == Guid.Empty ? _rowId = Guid.NewGuid() : _rowId;
+        init => _rowId = value;
+    }
+
+    internal Guid RawRowId => _rowId;
+    internal void ReplaceRowId(Guid id) => _rowId = id;
+
     public CourseKey Key { get; set; }
     public bool IsRequired { get; set; } = true;
     public HashSet<string> ExcludedCRNs { get; set; } = [];
@@ -65,6 +75,7 @@ public sealed class PlanCourse
     /// so generation can keep the row locked instead of offering every other section.
     /// </summary>
     public string? PinnedCrn { get; set; }
+    public string? ConflictingDegreeCrn { get; set; }
     /// <summary>The degree-plan row this schedule row was copied from, when sync created it.</summary>
     public Guid? DegreeRowId { get; set; }
     /// <summary>Chosen credits for a variable-credit row. Null on older saves, which take the catalog default.</summary>
@@ -77,7 +88,7 @@ public static class CourseColorPalette
     public const int Count = 10;
 }
 
-public sealed class SchedulePlan
+public sealed class SchedulePlan : IJsonOnDeserialized
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
@@ -91,8 +102,35 @@ public sealed class SchedulePlan
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        // Rows with no id (legacy saves) or an id an earlier row already holds (hand-edited or merged JSON)
+        // get a positional id, so the same file always loads with the same ids.
+        var seen = new HashSet<Guid>();
+        for (var i = 0; i < Courses.Count; i++)
+        {
+            var id = Courses[i].RawRowId;
+            if (id == Guid.Empty || seen.Contains(id))
+            {
+                var salt = 0;
+                do
+                {
+                    var name = FormattableString.Invariant($"schedule-row-{Id:D}-{i}");
+                    id = DegreePlanReordering.StableId(salt == 0 ? name : FormattableString.Invariant($"{name}-{salt}"));
+                    salt++;
+                } while (seen.Contains(id) || Courses.Any(c => c.RawRowId == id));
+                Courses[i].ReplaceRowId(id);
+            }
+            seen.Add(id);
+        }
+    }
+
     public bool Contains(CourseKey key) => Courses.Any(c => c.Key == key);
     public PlanCourse? Course(CourseKey key) => Courses.FirstOrDefault(c => c.Key == key);
+
+    public PlanCourse? CourseRow(Guid rowId) => Courses.FirstOrDefault(c => c.RowId == rowId);
+
+    public PlanCourse? PinnedRow(string crn) => Courses.FirstOrDefault(c => DegreeCourseRepeats.CleanCrn(c.PinnedCrn) == crn);
 
     [JsonIgnore]
     public int NextColorIndex

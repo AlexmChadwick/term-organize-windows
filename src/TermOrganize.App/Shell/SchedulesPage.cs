@@ -190,7 +190,7 @@ public sealed class SchedulesPage : UserControl
 
     private void ShowPlan()
     {
-        _plan = (_plans.SelectedItem as PlanChoice)?.Plan;
+        _plan = _plans.SelectedItem is PlanChoice choice ? _session.Store.Plan(choice.Plan.Id) : null;
         _courses.Children.Clear();
         _results.Children.Clear();
         if (_plan is null || _session.Index is null)
@@ -205,7 +205,7 @@ public sealed class SchedulesPage : UserControl
         var selected = SelectedSections().ToList();
         var conflicts = ScheduleConflicts.Find(selected);
         _conflicts.Text = conflicts.Count == 0 ? "" : string.Join("\n", conflicts.Select(conflict => conflict.Summary));
-        _week.Show(selected, key => _plan.Course(key)?.ColorIndex ?? 0, _session.Store.Preferences.CalendarStartHour, _session.Store.Preferences.CalendarEndHour, _session.Store.Preferences.ShowWeekends);
+        _week.ShowSections(selected, section => (_plan.PinnedRow(section.Crn) ?? _plan.Course(section.CourseKey))?.ColorIndex ?? 0, _session.Store.Preferences.CalendarStartHour, _session.Store.Preferences.CalendarEndHour, _session.Store.Preferences.ShowWeekends);
     }
 
     private void PaintFilters()
@@ -245,26 +245,28 @@ public sealed class SchedulesPage : UserControl
         });
         var required = new CheckBox { Content = "Required", IsChecked = course.IsRequired, VerticalAlignment = VerticalAlignment.Center };
         var key = course.Key;
-        required.Checked += (_, _) => _session.Store.UpdatePlan(_plan!.Id, plan => PlanEditing.SetRequired(true, key, plan));
-        required.Unchecked += (_, _) => _session.Store.UpdatePlan(_plan!.Id, plan => PlanEditing.SetRequired(false, key, plan));
+        var rowId = course.RowId;
+        var planId = _plan!.Id;
+        void EditRow(Action<PlanCourse> edit) => _session.Store.UpdatePlan(planId, plan =>
+        {
+            if (plan.CourseRow(rowId) is PlanCourse row) edit(row);
+        });
+        required.Checked += (_, _) => EditRow(row => row.IsRequired = true);
+        required.Unchecked += (_, _) => EditRow(row => row.IsRequired = false);
         var colors = new ComboBox { MinWidth = 90 };
         for (var i = 0; i < CourseColorPalette.Count; i++) colors.Items.Add(new ColorChoice(i));
         colors.SelectedIndex = Math.Clamp(course.ColorIndex, 0, CourseColorPalette.Count - 1);
         colors.SelectionChanged += (_, _) =>
         {
             if (colors.SelectedItem is ColorChoice color)
-                _session.Store.UpdatePlan(_plan!.Id, plan =>
-                {
-                    var item = plan.Course(key);
-                    if (item is not null) item.ColorIndex = color.Index;
-                });
+                EditRow(row => row.ColorIndex = color.Index);
             ShowPlan();
         };
         var remove = new Button { Content = "Remove" };
         remove.Click += (_, _) =>
         {
-            _session.Store.RemoveCourse(key, _plan!.Id, index.Sections(key).Select(section => section.Crn));
-            ReloadPlans();
+            _session.Store.RemoveCourseRow(rowId, planId, index.Sections(key).Select(section => section.Crn));
+            ShowPlan();
         };
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         tools.Children.Add(required);
@@ -273,34 +275,35 @@ public sealed class SchedulesPage : UserControl
         Grid.SetColumn(tools, 1);
         header.Children.Add(tools);
         panel.Children.Add(header);
+        if (course.ConflictingDegreeCrn is string conflict && _plan.PinnedRow(conflict) is PlanCourse owner && owner.RowId != rowId)
+            panel.Children.Add(Chrome.Caption($"Degree plan CRN {conflict} is already pinned to another schedule row."));
+
         var crns = index.Sections(key).Select(section => section.Crn).ToHashSet(StringComparer.Ordinal);
+        var topics = listed?.SpecialTopics == true;
         foreach (var section in index.Sections(key))
         {
             var line = new Grid { ColumnSpacing = 8, Margin = new Thickness(12, 0, 0, 0) };
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var consider = new CheckBox { Content = "Consider", IsChecked = !course.ExcludedCRNs.Contains(section.Crn) };
             var crn = section.Crn;
-            consider.Checked += (_, _) => _session.Store.UpdatePlan(_plan!.Id, plan => PlanEditing.SetExcluded(false, crn, key, plan));
-            consider.Unchecked += (_, _) => _session.Store.UpdatePlan(_plan!.Id, plan => PlanEditing.SetExcluded(true, crn, key, plan));
-            var topics = index.Course(key)?.SpecialTopics == true;
-            var onCalendar = new CheckBox { Content = "On the calendar", IsChecked = _plan!.SelectedCRNs.Contains(section.Crn) };
-            onCalendar.Checked += (_, _) =>
+            var consider = new CheckBox { Content = "Consider", IsChecked = !course.ExcludedCRNs.Contains(crn) };
+            consider.Checked += (_, _) => EditRow(row => row.ExcludedCRNs.Remove(crn));
+            consider.Unchecked += (_, _) => EditRow(row => row.ExcludedCRNs.Add(crn));
+            var pinnedRow = _plan.PinnedRow(crn);
+            var onCalendar = new CheckBox
             {
-                _session.Store.UpdatePlan(_plan!.Id, plan => PlanEditing.SetSection(crn, crns, plan, replaceOtherSections: !topics, courseKey: key));
-                ShowPlan();
+                Content = "On the calendar",
+                IsChecked = PlanEditing.IsSectionOnRow(crn, course, _plan),
+                IsEnabled = pinnedRow is null || pinnedRow.RowId == rowId,
             };
-            onCalendar.Unchecked += (_, _) =>
+            void SelectSection(bool selected)
             {
-                _session.Store.UpdatePlan(_plan!.Id, plan =>
-                {
-                    if (!plan.SelectedCRNs.Contains(crn)) return;
-                    if (topics) PlanEditing.ClearCrn(crn, plan);
-                    else PlanEditing.SetSection(null, crns, plan, courseKey: key);
-                });
+                _session.Store.UpdatePlan(planId, plan => PlanEditing.SetRowSection(rowId, crn, crns, plan, selected, topics));
                 ShowPlan();
-            };
+            }
+            onCalendar.Checked += (_, _) => SelectSection(true);
+            onCalendar.Unchecked += (_, _) => SelectSection(false);
             line.Children.Add(consider);
             Grid.SetColumn(onCalendar, 1);
             line.Children.Add(onCalendar);
@@ -336,6 +339,8 @@ public sealed class SchedulesPage : UserControl
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
             Width = 180,
         };
+        var planId = _plan!.Id;
+        var scheduleRowId = course.RowId;
         var updating = false;
         box.ValueChanged += (_, args) =>
         {
@@ -345,12 +350,14 @@ public sealed class SchedulesPage : UserControl
             if (Math.Abs(box.Value - next) > 0.001) box.Value = next;
             box.Header = VariableCredits.Caption(next, span);
             updating = false;
-            _session.Store.UpdatePlan(_plan.Id, plan =>
+            Guid? degreeRowId = null;
+            _session.Store.UpdatePlan(planId, plan =>
             {
-                var row = plan.Courses.FirstOrDefault(item => ReferenceEquals(item, course));
-                if (row is not null) row.Credits = next;
+                if (plan.CourseRow(scheduleRowId) is not PlanCourse row) return;
+                row.Credits = next;
+                degreeRowId = row.DegreeRowId;
             });
-            if (course.DegreeRowId is not Guid rowId) return;
+            if (degreeRowId is not Guid rowId) return;
             foreach (var degree in _session.Store.DegreePlans.ToList())
             {
                 if (degree.Terms.SelectMany(term => term.Courses).All(item => item.Id != rowId)) continue;
@@ -420,7 +427,7 @@ public sealed class SchedulesPage : UserControl
             var crns = result.Schedules[0].Crns.ToList();
             _session.Store.UpdatePlan(_plan.Id, plan => PlanEditing.ApplyGeneratedSchedule(crns, index, plan));
             var selected = SelectedSections().ToList();
-            _week.Show(selected, key => _plan.Course(key)?.ColorIndex ?? 0, _session.Store.Preferences.CalendarStartHour, _session.Store.Preferences.CalendarEndHour, _session.Store.Preferences.ShowWeekends);
+            _week.ShowSections(selected, section => (_plan.PinnedRow(section.Crn) ?? _plan.Course(section.CourseKey))?.ColorIndex ?? 0, _session.Store.Preferences.CalendarStartHour, _session.Store.Preferences.CalendarEndHour, _session.Store.Preferences.ShowWeekends);
         }
     }
 

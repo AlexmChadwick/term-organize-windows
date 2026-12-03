@@ -264,6 +264,9 @@ public sealed class UserDataStore
         });
     }
 
+    public void RemoveCourseRow(Guid rowId, Guid planId, IEnumerable<string> sectionsOfCourse) =>
+        UpdatePlan(planId, plan => PlanEditing.RemoveRow(rowId, plan, sectionsOfCourse));
+
     public List<WatchItem> WatchItems(string termCode) => Watchlist.Where(w => w.TermCode == termCode).ToList();
 
     public bool IsWatching(string crn, string termCode) =>

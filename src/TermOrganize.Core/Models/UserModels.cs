@@ -63,11 +63,8 @@ public sealed class PlanCourse
         init => _rowId = value;
     }
 
-    internal void SetLegacyRowId(Guid planId, int position)
-    {
-        if (_rowId == Guid.Empty)
-            _rowId = DegreePlanReordering.StableId(FormattableString.Invariant($"schedule-row-{planId:D}-{position}"));
-    }
+    internal Guid RawRowId => _rowId;
+    internal void ReplaceRowId(Guid id) => _rowId = id;
 
     public CourseKey Key { get; set; }
     public bool IsRequired { get; set; } = true;
@@ -107,8 +104,25 @@ public sealed class SchedulePlan : IJsonOnDeserialized
 
     void IJsonOnDeserialized.OnDeserialized()
     {
+        // Rows with no id (legacy saves) or an id an earlier row already holds (hand-edited or merged JSON)
+        // get a positional id, so the same file always loads with the same ids.
+        var seen = new HashSet<Guid>();
         for (var i = 0; i < Courses.Count; i++)
-            Courses[i].SetLegacyRowId(Id, i);
+        {
+            var id = Courses[i].RawRowId;
+            if (id == Guid.Empty || seen.Contains(id))
+            {
+                var salt = 0;
+                do
+                {
+                    var name = FormattableString.Invariant($"schedule-row-{Id:D}-{i}");
+                    id = DegreePlanReordering.StableId(salt == 0 ? name : FormattableString.Invariant($"{name}-{salt}"));
+                    salt++;
+                } while (seen.Contains(id) || Courses.Any(c => c.RawRowId == id));
+                Courses[i].ReplaceRowId(id);
+            }
+            seen.Add(id);
+        }
     }
 
     public bool Contains(CourseKey key) => Courses.Any(c => c.Key == key);

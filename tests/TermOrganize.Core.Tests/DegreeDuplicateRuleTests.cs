@@ -99,6 +99,33 @@ public class DegreeDuplicateRuleTests
         Assert.Equal(first.Courses.Select(row => row.RowId), second.Courses.Select(row => row.RowId));
     }
 
+    [Fact]
+    public void DuplicateRowIdsInJsonLoadDistinctAndRemoveOnlyTheSecondCopy()
+    {
+        var schedule = new SchedulePlan
+        {
+            Courses = [new() { Key = Directed, PinnedCrn = "1" }, new() { Key = Directed, PinnedCrn = "2" }],
+            SelectedCRNs = ["1", "2"],
+        };
+        var shared = schedule.Courses[0].RowId;
+        var json = JsonNode.Parse(AppJson.Serialize(schedule, AppJson.UserData))!;
+        foreach (var row in json["courses"]!.AsArray())
+            row!.AsObject()["rowId"] = shared.ToString("D");
+        var text = json.ToJsonString();
+
+        var loaded = AppJson.Deserialize<SchedulePlan>(text, AppJson.UserData)!;
+        var again = AppJson.Deserialize<SchedulePlan>(text, AppJson.UserData)!;
+        Assert.Equal(shared, loaded.Courses[0].RowId);
+        Assert.NotEqual(Guid.Empty, loaded.Courses[1].RowId);
+        Assert.NotEqual(loaded.Courses[0].RowId, loaded.Courses[1].RowId);
+        Assert.Equal(loaded.Courses.Select(r => r.RowId), again.Courses.Select(r => r.RowId));
+
+        PlanEditing.RemoveRow(loaded.Courses[1].RowId, loaded, ["1", "2"]);
+        var remaining = Assert.Single(loaded.Courses);
+        Assert.Equal("1", remaining.PinnedCrn);
+        Assert.Equal("1", Assert.Single(loaded.SelectedCRNs));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

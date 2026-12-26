@@ -268,7 +268,8 @@ public static class CatalogBuilder
     public static void ApplyCourseDetails(Course target, Course detailed)
     {
         // A failed request carries a copy of the old text, which may already be stale.
-        if (detailed.DescriptionLoaded && detailed.Description.NilIfBlank() is string description)
+        if ((detailed.DescriptionLoaded || string.IsNullOrWhiteSpace(target.Description)) &&
+            detailed.Description.NilIfBlank() is string description)
             target.Description = description;
         target.Prereqs = detailed.Prereqs;
         target.Coreqs = detailed.Coreqs;

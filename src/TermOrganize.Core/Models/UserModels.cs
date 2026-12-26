@@ -75,7 +75,35 @@ public sealed class PlanCourse
     /// so generation can keep the row locked instead of offering every other section.
     /// </summary>
     public string? PinnedCrn { get; set; }
-    public string? ConflictingDegreeCrn { get; set; }
+
+    private SchedulePlan? _schedule;
+    private DegreePlanCourse? _degreeRow;
+    private string? _incomingCrn;
+
+    [JsonIgnore]
+    public string? ConflictingDegreeCrn
+    {
+        get
+        {
+            var crn = _degreeRow is null ? _incomingCrn : DegreeCourseRepeats.CleanCrn(_degreeRow.SelectedCrn);
+            if (crn is null || _schedule is null) return crn;
+            return _schedule.PinnedRow(crn) is { } owner && owner.RowId != RowId ? crn : null;
+        }
+        // Sync can run with a standalone semester before the store links the rows.
+        internal set
+        {
+            _degreeRow = null;
+            _incomingCrn = value;
+        }
+    }
+
+    internal void LinkDegreeRow(SchedulePlan schedule, DegreePlanCourse? source)
+    {
+        _schedule = schedule;
+        if (source is not null) _incomingCrn = null;
+        _degreeRow = source;
+    }
+
     /// <summary>The degree-plan row this schedule row was copied from, when sync created it.</summary>
     public Guid? DegreeRowId { get; set; }
     /// <summary>Chosen credits for a variable-credit row. Null on older saves, which take the catalog default.</summary>
@@ -473,6 +501,16 @@ public sealed class UserData
     public List<WatchItem> Watchlist { get; set; } = [];
     public List<string> SearchHistory { get; set; } = [];
     public List<DegreePlan> DegreePlans { get; set; } = [];
+
+    internal void LinkDegreeRows()
+    {
+        var sources = DegreePlans.SelectMany(plan => plan.Terms)
+            .SelectMany(term => term.Courses).ToLookup(row => row.Id);
+        foreach (var schedule in Plans)
+            foreach (var row in schedule.Courses)
+                if (row.DegreeRowId is Guid id)
+                    row.LinkDegreeRow(schedule, sources[id].FirstOrDefault(source => source.Key == row.Key));
+    }
 }
 
 public sealed class CourseNumberLimitConverter : JsonConverter<CourseNumberLimit>

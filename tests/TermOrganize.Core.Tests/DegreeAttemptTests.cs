@@ -72,6 +72,58 @@ public class DegreeAttemptTests
     }
 
     [Fact]
+    public void RepeatedSubstitutionsShowTheirOwnStatusAndNote()
+    {
+        var requirements = DegreeRequirementsTests.Requirements();
+        var target = requirements.AllRules.First(rule => rule.Label.StartsWith("Complete two courses", StringComparison.Ordinal));
+        var done = new DegreePlanCourse(Algorithms, "Algorithms", 4);
+        var later = new DegreePlanCourse(Algorithms, "Algorithms", 4);
+        RequirementSubstitution Pin(DegreePlanCourse row, string note) => new()
+        {
+            RuleID = target.Id,
+            RuleTitle = target.Label,
+            Change = SubstitutionChange.CountCourse(Algorithms, row.Id),
+            Note = note,
+        };
+        var plan = new DegreePlan
+        {
+            Completed = [done],
+            Terms = [new() { Season = PlanSeason.Spring, Year = 2027, Courses = [later] }],
+            Substitutions = [Pin(done, "First topic"), Pin(later, "Second topic")],
+        };
+        var audit = DegreeAudit.Run(plan, requirements);
+        var result = audit.Result(target.Id)!;
+        var completed = result.Used.Single(use => use.RowId == done.Id);
+        var planned = result.Used.Single(use => use.RowId == later.Id);
+        DegreeRequirementsLookup Lookup(DateTimeOffset now) =>
+            new(plan, requirements, audit, [], code => code, _ => null, now: now);
+        var lookup = Lookup(DateTimeOffset.UnixEpoch);
+        var first = DegreeRequirementsListing.Row(Algorithms, result, lookup, completed);
+        var second = DegreeRequirementsListing.Row(Algorithms, result, lookup, planned);
+        Assert.IsType<DegreeCourseStatus.Completed>(first.Info.Status);
+        Assert.Equal(new DegreeCourseStatus.Planned("Spring 2027"), second.Info.Status);
+        Assert.EndsWith("First topic", first.Caption);
+        Assert.EndsWith("Second topic", second.Caption);
+        var during = Lookup(new DateTimeOffset(2027, 2, 10, 12, 0, 0, TimeSpan.Zero));
+        Assert.IsType<DegreeCourseStatus.InProgress>(during.RowInfo(Algorithms, result, planned).Status);
+        Assert.IsType<DegreeCourseStatus.Completed>(during.RowInfo(Algorithms, result, completed).Status);
+    }
+
+    [Fact]
+    public void CatalogInfoWithoutADefaultStartsAtTheFirstAllowedCredit()
+    {
+        var plan = new DegreePlan();
+        var requirements = new ProgramRequirements();
+        var info = new CourseInfo(Algorithms, "Algorithms", 1.2, 8, sourceTerm: "202710");
+        var lookup = new DegreeRequirementsLookup(plan, requirements, DegreeAudit.Run(plan, requirements),
+            [], code => code, _ => null, infoStates: new Dictionary<CourseKey, DegreeCourseLookup>
+            {
+                [Algorithms] = DegreeCourseLookup.Found(info),
+            });
+        Assert.Equal(2, lookup.CreditsOf(Algorithms));
+    }
+
+    [Fact]
     public void WithdrawnCourseCannotSupplyNupathButZeroCreditCoopStillCan()
     {
         var plan = DegreeNUpathTests.Plan();

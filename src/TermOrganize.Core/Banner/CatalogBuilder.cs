@@ -267,7 +267,9 @@ public static class CatalogBuilder
     /// <summary>Copies a live description and requisites onto the catalog course the page is showing.</summary>
     public static void ApplyCourseDetails(Course target, Course detailed)
     {
-        target.Description = detailed.Description.NilIfBlank() ?? target.Description;
+        // A failed request carries a copy of the old text, which may already be stale.
+        if (detailed.DescriptionLoaded && detailed.Description.NilIfBlank() is string description)
+            target.Description = description;
         target.Prereqs = detailed.Prereqs;
         target.Coreqs = detailed.Coreqs;
         if (!target.SpecialTopics && !string.IsNullOrWhiteSpace(detailed.Title)) target.Title = detailed.Title;

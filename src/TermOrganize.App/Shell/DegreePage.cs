@@ -56,8 +56,8 @@ public sealed class DegreePage : UserControl
     {
         if (_plan is not DegreePlan plan || _exportDialogOpen) return;
 
-        var includeStudent = false;
-        if (plan.HasStudentInfo())
+        bool? includeStudent = null;
+        if (DegreeExportOptions.NeedsStudentChoice(plan))
         {
             var studentInfo = new CheckBox { Content = "Include student name and ID", IsChecked = false };
             var dialog = new ContentDialog
@@ -82,7 +82,7 @@ public sealed class DegreePage : UserControl
         }
 
         var desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "degree-plan.pdf");
-        File.WriteAllBytes(desktop, DegreePlanPdf.Render(plan, includeStudent: includeStudent));
+        File.WriteAllBytes(desktop, DegreeExportOptions.RenderPdf(plan, includeStudent));
         _window.SetStatus("Wrote " + desktop);
     }
 
@@ -94,7 +94,7 @@ public sealed class DegreePage : UserControl
             return;
         }
         var lines = new List<string>();
-        lines.AddRange(DegreePlanFormat.HeaderLines(_plan, DateTimeOffset.Now));
+        lines.AddRange(DegreeExportOptions.PrintHeader(_plan, DateTimeOffset.Now));
         lines.Add("");
         foreach (var line in DegreePlanFormat.BodyLines(_plan))
             lines.Add(new string(' ', line.Indent * 2) + line.Text);

@@ -491,6 +491,7 @@ public sealed class UserDataStore
                     AssignFrom(UserDataMerge.Merge(_baseline, Data(), diskData));
                     merged = true;
                 }
+                Data().LinkDegreeRows();
                 StampDegreePlanRevisions(_baseline, Data());
                 var payload = JsonSerializer.SerializeToUtf8Bytes(Data(), AppJson.UserData);
                 var directory = Path.GetDirectoryName(Path.GetFullPath(_path));

@@ -273,7 +273,6 @@ public static class SchedulePlanActions
         RowId = course.RowId,
         DegreeRowId = course.DegreeRowId,
         Credits = course.Credits,
-        ConflictingDegreeCrn = course.ConflictingDegreeCrn,
         Key = course.Key,
         IsRequired = course.IsRequired,
         ExcludedCRNs = new HashSet<string>(course.ExcludedCRNs, StringComparer.Ordinal),

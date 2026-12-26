@@ -44,6 +44,17 @@ public sealed class CourseDependent : IEquatable<CourseDependent>
     public override bool Equals(object? obj) => Equals(obj as CourseDependent);
     public override int GetHashCode() => HashCode.Combine(Key, Relation, IsOffered);
 
+    /// <summary>Find courses in this catalog whose prerequisites reference the given course.</summary>
+    public static List<CourseDependent> InCatalog(CatalogIndex index, CourseKey course)
+    {
+        var keys = index.CoursesByKey.Values
+            .Where(candidate => candidate.Key != course && candidate.Prereqs?.ReferencedCourses().Contains(course) == true)
+            .Select(candidate => candidate.Key)
+            .OrderBy(key => key)
+            .ToList();
+        return Arranged(keys, course, key => index.Course(key)?.Prereqs, _ => true);
+    }
+
     /// <summary>
     /// Courses in keys (those that mention the course), required first, then options, then any
     /// whose prerequisites can't be read. Offered courses come before the rest within each group.

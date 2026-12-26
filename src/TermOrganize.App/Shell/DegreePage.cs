@@ -193,22 +193,23 @@ public sealed class DegreePage : UserControl
         if (_plan.CatalogProgramTitle is not null) _terms.Children.Add(Chrome.Body(_plan.CatalogProgramTitle));
         if (DegreePlanAnalysis.RepeatHeader(_plan) is string repeats)
             _terms.Children.Add(Chrome.Body(repeats));
+        var repeatRows = DegreePlanAnalysis.RepeatRows(_plan);
         if (_plan.Completed.Count > 0)
         {
             var done = new StackPanel { Spacing = 2 };
             done.Children.Add(new TextBlock { Text = "Completed", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
             foreach (var course in _plan.Completed)
-                done.Children.Add(CourseLine(course, completed: true));
+                done.Children.Add(CourseLine(course, repeatRows.GetValueOrDefault(course.Id), completed: true));
             _terms.Children.Add(Chrome.Card(done));
         }
         _terms.Children.Add(Chrome.Body("Drag a course onto a semester, or onto another course, to reorder it."));
         for (var termIndex = 0; termIndex < _plan.Terms.Count; termIndex++)
-            _terms.Children.Add(TermBlock(_plan.Terms[termIndex], termIndex));
+            _terms.Children.Add(TermBlock(_plan.Terms[termIndex], termIndex, repeatRows));
         _terms.Children.Add(AddCourseRow());
         _terms.Children.Add(AddTermRow());
     }
 
-    private StackPanel TermBlock(DegreePlanTerm term, int termIndex)
+    private StackPanel TermBlock(DegreePlanTerm term, int termIndex, IReadOnlyDictionary<Guid, DegreePlanAnalysis.RepeatRow> repeatRows)
     {
         var block = new StackPanel { Spacing = 4 };
         block.Children.Add(new TextBlock
@@ -221,7 +222,7 @@ public sealed class DegreePage : UserControl
         for (var position = 0; position < term.Courses.Count; position++)
         {
             var course = term.Courses[position];
-            block.Children.Add(CourseLine(course, completed: false, term, position));
+            block.Children.Add(CourseLine(course, repeatRows.GetValueOrDefault(course.Id), completed: false, term, position));
             if (course.Key is not CourseKey key) continue;
             var offered = _history.IsLikelyOffered(key, term.Season);
             if (_history.IsChecked(key)) block.Children.Add(Chrome.Body(_history.Summary(key)));
@@ -282,7 +283,7 @@ public sealed class DegreePage : UserControl
         return block;
     }
 
-    private StackPanel CourseLine(DegreePlanCourse course, bool completed, DegreePlanTerm? term = null, int position = 0)
+    private StackPanel CourseLine(DegreePlanCourse course, DegreePlanAnalysis.RepeatRow repeat, bool completed, DegreePlanTerm? term = null, int position = 0)
     {
         var row = new StackPanel
         {
@@ -308,12 +309,14 @@ public sealed class DegreePage : UserControl
                 DropDegreeCourse(args, termId, index);
             };
         }
-        var line = course.Key?.ToString() ?? course.Label;
+        var line = repeat.Code ?? course.Key?.ToString() ?? course.Label;
         var pin = DegreeCourseRepeats.CleanCrn(course.SelectedCrn);
         var summary = Chrome.Body(pin is null
             ? $"{line}  {course.Title}  ({course.Credits:0.#})"
             : $"{line}  {course.Title}  ({course.Credits:0.#})  CRN {pin}");
         row.Children.Add(summary);
+        if (repeat.Caption is string caption)
+            row.Children.Add(Chrome.Caption(caption));
         if (course.Key is CourseKey listedKey && CpsNote(listedKey) is string cps)
             row.Children.Add(Chrome.Caption(cps));
         if (course.Key is CourseKey creditKey && Listed(creditKey) is Course listed && listed.IsVariableCredit)

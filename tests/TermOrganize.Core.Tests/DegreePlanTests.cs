@@ -164,6 +164,49 @@ public class DegreePlanTests
     }
 
     [Fact]
+    public void ExportOptionsAreOptInOnly()
+    {
+        var plan = DegreePlanFormat.Parse(SampleExport).Plan;
+        var bare = new DegreePlan { Name = "Bare" };
+
+        Assert.True(DegreeExportOptions.NeedsStudentChoice(plan));
+        Assert.False(DegreeExportOptions.NeedsStudentChoice(bare));
+        Assert.False(DegreeExportOptions.IncludeStudent(plan, null));
+        Assert.False(DegreeExportOptions.IncludeStudent(plan, false));
+        Assert.True(DegreeExportOptions.IncludeStudent(plan, true));
+        Assert.False(DegreeExportOptions.IncludeStudent(bare, true));
+    }
+
+    [Fact]
+    public void ExportOptionsPdfDefaultsOutAndOptsIn()
+    {
+        var plan = DegreePlanFormat.Parse(SampleExport).Plan;
+        var defaultText = DegreePlanImporter.TextFromPdf(DegreeExportOptions.RenderPdf(plan, printedAt: plan.PrintedAt));
+        var declinedText = DegreePlanImporter.TextFromPdf(DegreeExportOptions.RenderPdf(plan, false, plan.PrintedAt));
+        var optedInText = DegreePlanImporter.TextFromPdf(DegreeExportOptions.RenderPdf(plan, true, plan.PrintedAt));
+
+        Assert.DoesNotContain("SAMPLE STUDENT", defaultText);
+        Assert.DoesNotContain("000000000", defaultText);
+        Assert.Equal(defaultText, declinedText);
+        Assert.Contains("Student: SAMPLE STUDENT", optedInText);
+        Assert.Contains("StudentID: 000000000", optedInText);
+    }
+
+    [Fact]
+    public void ExportOptionsPrintHeaderDefaultsOutAndOptsIn()
+    {
+        var plan = DegreePlanFormat.Parse(SampleExport).Plan;
+        var now = DateTimeOffset.UtcNow;
+        var defaultHeader = string.Join('\n', DegreeExportOptions.PrintHeader(plan, now));
+        var optedInHeader = string.Join('\n', DegreeExportOptions.PrintHeader(plan, now, true));
+
+        Assert.DoesNotContain("SAMPLE STUDENT", defaultHeader);
+        Assert.DoesNotContain("000000000", defaultHeader);
+        Assert.Contains("SAMPLE STUDENT", optedInHeader);
+        Assert.Contains("000000000", optedInHeader);
+    }
+
+    [Fact]
     public void PrerequisiteChecks()
     {
         var cs2100 = Key("CS", "2100");

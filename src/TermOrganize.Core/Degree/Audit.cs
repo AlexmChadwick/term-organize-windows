@@ -45,6 +45,7 @@ public sealed partial class DegreeAudit
 
         public string Id => Instance == 0 ? Key.ToString() : $"{Key} ({Instance + 1})";
         public bool IsCompleted => Semester is null;
+        internal bool CanFillRequirement => CountsTowardHours && Credits > 0;
         public bool ViaEquivalence => Satisfies is not null;
         public string? CountsAsLabel => Satisfies is CourseKey key ? $"counts as {key}" : null;
 

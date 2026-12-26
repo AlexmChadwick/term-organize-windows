@@ -106,6 +106,7 @@ public class VariableCreditTests
             var degree = store.AddDegreePlan(new DegreePlan
             {
                 Name = "Scratch",
+                Completed = [new DegreePlanCourse(Readings, "Readings", 0)],
                 Terms = [new DegreePlanTerm
                 {
                     Season = PlanSeason.Spring,
@@ -127,6 +128,7 @@ public class VariableCreditTests
             var narrower = new Course { Subject = "CS", Number = "8982", MinCredits = 2, MaxCredits = 4, DefaultCredits = 4 };
             VariableCredits.ClampStored(migrated, _ => narrower);
             var clamped = new UserDataStore(path);
+            Assert.Equal(0, clamped.DegreePlan(degree.Id)!.Completed.Single().Credits);
             Assert.Equal(4, clamped.Plan(schedule.Id)!.Courses.Single().Credits);
             Assert.Equal(4, clamped.DegreePlan(degree.Id)!.Terms.Single().Courses.Single().Credits);
         }
@@ -173,6 +175,70 @@ public class VariableCreditTests
         var high = new DegreePlanCourse(Readings, "Readings", 8);
         Assert.True(VariableCredits.Fill(high, catalog.Courses[0]));
         Assert.Equal(4, high.Credits);
+    }
+
+    [Theory]
+    [InlineData(1.2, 4.8, 4.9, 2, 10, 4)]
+    [InlineData(4.8, 1.2, 3.5, 4, 0, 2)]
+    [InlineData(1.25, 1.75, 1.5, 1.25, 1.7, 1.75)]
+    [InlineData(0.5, 0.5, 0.5, 0.5, 1, 0.5)]
+    [InlineData(8, 1, 10, 1, 2.5, 3)]
+    public void ChoicesStayInsideFractionalAndReversedBounds(
+        double low, double high, double hours, double start, double requested, double expected)
+    {
+        var span = VariableCredits.FromBanner(hours, low, high);
+        Assert.Equal(start, span.Starting);
+        Assert.Equal(expected, span.Clamp(requested));
+        Assert.True(span.Fits(start));
+        Assert.True(span.Fits(expected));
+    }
+
+    [Fact]
+    public void ExplicitValuesRespectFixedFractionsAndWholeVariableBounds()
+    {
+        var course = new Course { MinCredits = 0.5, MaxCredits = 0.5 };
+        Assert.True(VariableCredits.TryResolve(course, 0.5, out var fixedValue, out _));
+        Assert.Equal(0.5, fixedValue);
+        Assert.False(VariableCredits.TryResolve(course, 1, out _, out _));
+        Assert.False(VariableCredits.TrySet(course, 0.5, out _, out _));
+
+        course.MinCredits = 4.8;
+        course.MaxCredits = 1.2;
+        Assert.Equal("Credits: 4 (1.2 to 4.8)", VariableCredits.Caption(8, VariableCredits.Of(course)));
+        Assert.True(VariableCredits.TrySet(course, 2, out var chosen, out _));
+        Assert.Equal(2, chosen);
+        Assert.True(VariableCredits.TryResolve(course, 4, out _, out _));
+        foreach (var invalid in new[] { 1, 1.2, 2.0000001, 4.8, 5, double.NaN, double.PositiveInfinity })
+        {
+            Assert.False(VariableCredits.TrySet(course, invalid, out _, out _));
+            Assert.False(VariableCredits.TryResolve(course, invalid, out _, out _));
+        }
+        course.MinCredits = 1.8;
+        Assert.False(VariableCredits.TrySet(course, 1, out _, out var error));
+        Assert.Contains("no whole-credit value", error);
+    }
+
+    [Fact]
+    public void AChosenZeroSurvivesSyncAndRefreshIndependentlyOfAnotherCopy()
+    {
+        var course = ReadingsCourse();
+        course.MinCredits = 0;
+        var first = new DegreePlanCourse(Readings, "Readings", 0);
+        var second = new DegreePlanCourse(Readings, "Readings", 3);
+        var schedule = new SchedulePlan { Courses = [new() { Key = Readings, Credits = 6 }] };
+        DegreePlanSchedule.SyncRows(schedule, [first, second]);
+        Assert.Equal([0d, 3d], schedule.Courses.Select(row => row.Credits));
+        Assert.Equal(0, VariableCredits.Exact(course, schedule.Courses[0].Credits));
+        Assert.Equal(4, VariableCredits.Exact(course, null));
+        Assert.False(VariableCredits.Fill(first, course));
+        Assert.False(VariableCredits.Fill(schedule.Courses[0], course));
+
+        course.MinCredits = 1;
+        Assert.True(VariableCredits.Fill(first, course));
+        Assert.Equal(1, first.Credits);
+        Assert.True(VariableCredits.Fill(schedule.Courses[0], course));
+        Assert.Equal(1, schedule.Courses[0].Credits);
+        Assert.False(VariableCredits.Fill(second, course));
     }
 
     static Course ReadingsCourse() => new()

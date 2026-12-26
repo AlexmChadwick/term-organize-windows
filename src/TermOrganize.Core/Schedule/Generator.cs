@@ -662,10 +662,14 @@ public static partial class ScheduleGenerator
         var reports = new List<ScheduleDiagnostics.CourseReport>(courses.Count);
         foreach (var course in courses)
         {
+            var pin = string.IsNullOrWhiteSpace(course.PinnedCrn) ? null : course.PinnedCrn.Trim();
+            var total = 0;
             var remaining = new List<CourseSection>();
             var rejections = new Dictionary<ScheduleFilterReason, int>();
             foreach (var section in course.Sections)
             {
+                if (pin is not null && section.Crn != pin) continue;
+                total++;
                 var reasons = RejectionReasons(section, filters, preferences, course.ExcludedCRNs);
                 if (reasons == 0)
                 {
@@ -680,28 +684,13 @@ public static partial class ScheduleGenerator
                     }
                 }
             }
-            var pin = string.IsNullOrWhiteSpace(course.PinnedCrn) ? null : course.PinnedCrn.Trim();
-            if (pin is not null && course.Sections.All(section => !string.Equals(section.Crn, pin, StringComparison.Ordinal)))
-            {
-                kept.Add([]);
-                reports.Add(new ScheduleDiagnostics.CourseReport
-                {
-                    Key = course.Key,
-                    IsRequired = course.IsRequired,
-                    TotalSections = 0,
-                    RemainingSections = 0,
-                    UnavailableCrn = pin,
-                });
-                continue;
-            }
-            if (pin is not null)
-                remaining.RemoveAll(section => !string.Equals(section.Crn, pin, StringComparison.Ordinal));
             kept.Add(remaining);
             reports.Add(new ScheduleDiagnostics.CourseReport
             {
                 Key = course.Key,
                 IsRequired = course.IsRequired,
-                TotalSections = course.Sections.Count,
+                TotalSections = total,
+                UnavailableCrn = total == 0 ? pin : null,
                 RemainingSections = remaining.Count,
                 Rejections = rejections,
             });

@@ -15,12 +15,13 @@ public static class ScheduleCourseInputs
     {
         var result = new List<ScheduleCourseInput>();
         var onlyCourse = plan.Courses.Count == 1 ? plan.Courses[0] : null;
-        var copies = plan.Courses.GroupBy(item => item.Key).ToDictionary(group => group.Key, group => group.Count());
+        var rows = plan.Courses.ToLookup(item => item.Key);
         foreach (var planCourse in plan.Courses)
         {
-            if (copies[planCourse.Key] > 1)
+            var siblings = rows[planCourse.Key];
+            if (siblings.Count() > 1 || DegreeCourseRepeats.CleanCrn(planCourse.PinnedCrn) is not null)
             {
-                result.Add(OneRow(planCourse, index));
+                result.Add(OneRow(planCourse, index, siblings));
                 continue;
             }
             var course = index.Course(planCourse.Key);
@@ -33,9 +34,8 @@ public static class ScheduleCourseInputs
                 if (resolved.Contains(section.Crn)) continue;
                 resolved.Add(section.Crn);
             }
-            var rowPin = DegreeCourseRepeats.CleanCrn(planCourse.PinnedCrn);
             var missingPins = new List<string>();
-            if (rowPin is null && resolved.Count == 0 && ReferenceEquals(planCourse, onlyCourse))
+            if (resolved.Count == 0 && ReferenceEquals(planCourse, onlyCourse))
             {
                 missingPins = plan.SelectedCRNs
                     .Select(DegreeCourseRepeats.CleanCrn)
@@ -44,8 +44,6 @@ public static class ScheduleCourseInputs
                     .Distinct(StringComparer.Ordinal)
                     .ToList();
             }
-            if (rowPin is not null && !resolved.Contains(rowPin))
-                result.Add(Locked(planCourse, course, rowPin));
             foreach (var pin in missingPins)
                 result.Add(Locked(planCourse, course, pin));
             if (resolved.Count > 0)
@@ -59,7 +57,7 @@ public static class ScheduleCourseInputs
                 }
                 continue;
             }
-            if (rowPin is not null || missingPins.Count > 0) continue;
+            if (missingPins.Count > 0) continue;
             result.Add(Input(planCourse.Key, planCourse.IsRequired, sections, planCourse.ExcludedCRNs, course, null, VariableCredits.Exact(course, planCourse.Credits)));
         }
         return result;
@@ -84,13 +82,18 @@ public static class ScheduleCourseInputs
     }
 
     /// <summary>One slot for one repeated row. Its pin is not shared with the other rows of that course.</summary>
-    private static ScheduleCourseInput OneRow(PlanCourse planCourse, CatalogIndex index)
+    private static ScheduleCourseInput OneRow(PlanCourse planCourse, CatalogIndex index, IEnumerable<PlanCourse> siblings)
     {
         var course = index.Course(planCourse.Key);
         var sections = index.Sections(planCourse.Key);
         var pin = DegreeCourseRepeats.CleanCrn(planCourse.PinnedCrn);
         if (pin is null)
-            return Input(planCourse.Key, planCourse.IsRequired, sections, planCourse.ExcludedCRNs, course, null, VariableCredits.Exact(course, planCourse.Credits));
+        {
+            // A sibling owns its pin even when the section has no meeting time.
+            var taken = siblings.Select(row => DegreeCourseRepeats.CleanCrn(row.PinnedCrn)).ToHashSet();
+            var available = sections.Where(section => !taken.Contains(section.Crn)).ToList();
+            return Input(planCourse.Key, planCourse.IsRequired, available, planCourse.ExcludedCRNs, course, null, VariableCredits.Exact(course, planCourse.Credits));
+        }
         var usable = sections.Where(section => string.Equals(section.Crn, pin, StringComparison.Ordinal)).ToList();
         return usable.Count == 0
             ? Locked(planCourse, course, pin)

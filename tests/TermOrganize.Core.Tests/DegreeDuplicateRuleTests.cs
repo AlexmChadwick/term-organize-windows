@@ -236,6 +236,10 @@ public class DegreeDuplicateRuleTests
         var loaded = AppJson.Deserialize<SchedulePlan>(legacy.ToJsonString(), AppJson.UserData)!;
         Assert.Null(loaded.Courses[1].ConflictingDegreeCrn);
         Assert.Null(loaded.Courses[1].PinnedCrn);
+
+        Assert.Equal("11111", schedule.Courses[1].ConflictingDegreeCrn);
+        schedule.Courses.RemoveAt(0);
+        Assert.Null(schedule.Courses.Single().ConflictingDegreeCrn);
     }
 
     [Fact]

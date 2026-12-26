@@ -76,7 +76,7 @@ public sealed class PlanCourse
     /// </summary>
     public string? PinnedCrn { get; set; }
 
-    private SchedulePlan? _schedule;
+    internal SchedulePlan? Schedule { private get; set; }
     private DegreePlanCourse? _degreeRow;
     private string? _incomingCrn;
 
@@ -86,8 +86,7 @@ public sealed class PlanCourse
         get
         {
             var crn = _degreeRow is null ? _incomingCrn : DegreeCourseRepeats.CleanCrn(_degreeRow.SelectedCrn);
-            if (crn is null || _schedule is null) return crn;
-            return _schedule.PinnedRow(crn) is { } owner && owner.RowId != RowId ? crn : null;
+            return crn is not null && Schedule?.PinnedRow(crn) is { } owner && owner.RowId != RowId ? crn : null;
         }
         // Sync can run with a standalone semester before the store links the rows.
         internal set
@@ -99,7 +98,7 @@ public sealed class PlanCourse
 
     internal void LinkDegreeRow(SchedulePlan schedule, DegreePlanCourse? source)
     {
-        _schedule = schedule;
+        Schedule = schedule;
         if (source is not null) _incomingCrn = null;
         _degreeRow = source;
     }
@@ -158,7 +157,18 @@ public sealed class SchedulePlan : IJsonOnDeserialized
 
     public PlanCourse? CourseRow(Guid rowId) => Courses.FirstOrDefault(c => c.RowId == rowId);
 
-    public PlanCourse? PinnedRow(string crn) => Courses.FirstOrDefault(c => DegreeCourseRepeats.CleanCrn(c.PinnedCrn) == crn);
+    public PlanCourse? PinnedRow(string crn)
+    {
+        // Sync adds rows directly to Courses. Bind all rows during its ownership
+        // check so even a standalone row can recheck the pin after later edits.
+        PlanCourse? owner = null;
+        foreach (var row in Courses)
+        {
+            row.Schedule = this;
+            if (owner is null && DegreeCourseRepeats.CleanCrn(row.PinnedCrn) == crn) owner = row;
+        }
+        return owner;
+    }
 
     [JsonIgnore]
     public int NextColorIndex

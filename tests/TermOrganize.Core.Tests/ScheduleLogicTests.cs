@@ -784,6 +784,37 @@ public class ScheduleReasonTests
 public class ScheduleBlockerTests
 {
     [Fact]
+    public void BlockerSummarySeparatesOverlapFromWalkingTimeAndIgnoresMissingOptionalPin()
+    {
+        var optional = ScheduleFixture.Course("D", "1", false, 4);
+        optional.PinnedCrn = "99999";
+        var courses = new[]
+        {
+            ScheduleFixture.Course("A", "1", ScheduleFixture.Section("A1", "A", "1", [1], 9, 10)),
+            ScheduleFixture.Course("B", "1", ScheduleFixture.Section("B1", "B", "1", [1], 9, 9.5)),
+            ScheduleFixture.Course("C", "1", ScheduleFixture.Section("C1", "C", "1", [1], 10, 11, building: "XYZ")),
+            optional,
+        };
+        var preferences = new SchedulePreferences
+        {
+            Breaks = BreakPreference.AtLeast,
+            MinimumBreakMinutes = 15,
+            MinimumBreakStrength = PreferenceStrength.Required,
+        };
+        var result = ScheduleFixture.Generate(courses, preferences);
+        Assert.Empty(result.Schedules);
+        var reasons = ScheduleNoResultsText.Reasons(result.Diagnostics, "Fall 2026");
+        Assert.Equal(["A 1 and B 1 always overlap", "A 1 and C 1 are always too close together"],
+            reasons.Select(reason => reason.Title));
+        Assert.Contains("15 minutes", reasons[1].Detail);
+        var blockers = ScheduleGenerator.AnalyzeBlockers(courses, new ScheduleFilters(), preferences, result.Diagnostics);
+        var option = Assert.Single(blockers.Options);
+        Assert.Equal([courses[0].Key], option.Courses);
+        Assert.Equal("1 schedule · overlaps B 1 · too little walking time between A 1 and C 1",
+            ScheduleNoResultsText.Detail(option, blockers, "Fall 2026"));
+    }
+
+    [Fact]
     public void FindsTheCourseThatAlwaysClashes()
     {
         var courses = new[]

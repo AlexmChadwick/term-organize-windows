@@ -784,6 +784,37 @@ public class ScheduleReasonTests
 public class ScheduleBlockerTests
 {
     [Fact]
+    public void BlockerSummarySeparatesOverlapFromWalkingTimeAndIgnoresMissingOptionalPin()
+    {
+        var optional = ScheduleFixture.Course("D", "1", false, 4);
+        optional.PinnedCrn = "99999";
+        var courses = new[]
+        {
+            ScheduleFixture.Course("A", "1", ScheduleFixture.Section("A1", "A", "1", [1], 9, 10)),
+            ScheduleFixture.Course("B", "1", ScheduleFixture.Section("B1", "B", "1", [1], 9, 9.5)),
+            ScheduleFixture.Course("C", "1", ScheduleFixture.Section("C1", "C", "1", [1], 10, 11, building: "XYZ")),
+            optional,
+        };
+        var preferences = new SchedulePreferences
+        {
+            Breaks = BreakPreference.AtLeast,
+            MinimumBreakMinutes = 15,
+            MinimumBreakStrength = PreferenceStrength.Required,
+        };
+        var result = ScheduleFixture.Generate(courses, preferences);
+        Assert.Empty(result.Schedules);
+        var reasons = ScheduleNoResultsText.Reasons(result.Diagnostics, "Fall 2026");
+        Assert.Equal(["A 1 and B 1 always overlap", "A 1 and C 1 are always too close together"],
+            reasons.Select(reason => reason.Title));
+        Assert.Contains("15 minutes", reasons[1].Detail);
+        var blockers = ScheduleGenerator.AnalyzeBlockers(courses, new ScheduleFilters(), preferences, result.Diagnostics);
+        var option = Assert.Single(blockers.Options);
+        Assert.Equal([courses[0].Key], option.Courses);
+        Assert.Equal("1 schedule · overlaps B 1 · too little walking time between A 1 and C 1",
+            ScheduleNoResultsText.Detail(option, blockers, "Fall 2026"));
+    }
+
+    [Fact]
     public void FindsTheCourseThatAlwaysClashes()
     {
         var courses = new[]
@@ -1131,5 +1162,119 @@ public class SchedulePreferencesCatalogTests
         Assert.NotEmpty(best.Reasons);
         var scores = ranked.Schedules.Select(s => s.Score).ToArray();
         Assert.Equal(scores.OrderByDescending(s => s), scores);
+    }
+}
+
+public class ScheduleScoringParityTests
+{
+    [Theory]
+    [InlineData(SchedulePreset.MorningPerson, 8, 9, 95, "+All mornings", "+No evenings")]
+    [InlineData(SchedulePreset.MorningPerson, 11.5, 12.5, 93.5, "+No evenings", null)]
+    [InlineData(SchedulePreset.MorningPerson, 16.5, 17.5, 89, "-Includes evenings", null)]
+    [InlineData(SchedulePreset.NightOwl, 18.5, 19.5, 95, "+All afternoons & evenings", "+No mornings")]
+    [InlineData(SchedulePreset.NightOwl, 8, 10, 80, "-Includes mornings", null)]
+    public void PresetsScoreOnlyMinutesInsideBandsAndReplaceComfortHours(
+        SchedulePreset preset, double start, double end, double score, string first, string? second)
+    {
+        var preferences = preset.Toggled(new SchedulePreferences());
+        var section = ScheduleFixture.Section("1", "CS", "3000", [1], start, end);
+        var result = ScheduleFixture.Generate([ScheduleFixture.Course("CS", "3000", section)], preferences);
+        var schedule = Assert.Single(result.Schedules);
+        Assert.Equal(score, schedule.Score);
+        Assert.Equal(new[] { first, second }.OfType<string>(), schedule.Reasons.Select(reason => reason.Id));
+        var favorite = new GeneratedSchedule([section], preferences);
+        Assert.Equal(schedule.Score, favorite.Score);
+        Assert.Equal(schedule.Reasons, favorite.Reasons);
+    }
+
+    [Theory]
+    [InlineData(SchedulePreset.LongWeekends, SchedulePreset.CompactDays)]
+    [InlineData(SchedulePreset.CompactDays, SchedulePreset.LongWeekends)]
+    public void LayoutPresetsShareFewerDaysUntilBothAreCleared(SchedulePreset first, SchedulePreset second)
+    {
+        var original = new SchedulePreferences { DaysOff = DaySet.Monday };
+        var both = second.Toggled(first.Toggled(original));
+        var remaining = first.Toggled(both);
+        Assert.True(first.IsApplied(both));
+        Assert.True(second.IsApplied(both));
+        Assert.False(first.IsApplied(remaining));
+        Assert.True(second.IsApplied(remaining));
+        Assert.Equal(DayLayout.FewerDays, remaining.DayLayout);
+        Assert.Equal(original, second.Toggled(remaining));
+
+        var morning = ScheduleFixture.Section("A", "CS", "3000", [5], 10, 11);
+        var noon = ScheduleFixture.Section("B", "CS", "3001", [5], 12, 13);
+        // One campus day, one missed day off, one hour of compact gaps.
+        Assert.Equal(100 - 14 - 12 - 18, new GeneratedSchedule([morning, noon], both).Score, 8);
+    }
+
+    [Theory]
+    [InlineData(19, 0, 1, 1)]
+    [InlineData(20, 20, 1, 1)]
+    [InlineData(29, 29, 1, 1)]
+    [InlineData(30, 30, 0, 0)]
+    public void GapWalkingAndLunchThresholdsUseExactMinutes(int gap, int counted, int tight, int misses)
+    {
+        var intervals = new ScheduleInterval[]
+        {
+            new(1, true, (short)(720 + gap), 810, 2),
+            new(1, true, 660, 720, 1),
+        };
+        var measure = ScheduleMeasure.Measure(intervals, new ScheduleMeasureOptions
+        {
+            BackToBackBelow = 30,
+            TravelMinutes = 30,
+            Lunch = new LunchBreak { Start = 690, End = 780, Minutes = 30 },
+        });
+        Assert.Equal(counted, measure.GapMinutes);
+        Assert.Equal(tight, measure.BackToBack);
+        Assert.Equal(tight, measure.TightTransitions);
+        Assert.Equal(misses, measure.LunchMisses);
+        var weights = new ScheduleScoring.Weights(new SchedulePreferences
+        {
+            Breaks = BreakPreference.AtLeast,
+            MinimumBreakMinutes = 30,
+            Lunch = new LunchBreak(),
+        });
+        Assert.Equal(92 - counted / 20.0 - 10 * tight - 8 * misses, weights.Score(measure, 0, 10), 8);
+    }
+
+    [Fact]
+    public void SpreadOutBalancesOnlineAndCampusWorkAndCountsEachMissedDayOnce()
+    {
+        var preferences = new SchedulePreferences
+        {
+            DayLayout = DayLayout.SpreadOut,
+            DaysOff = DaySet.FromIndices([1, 2]),
+            Seats = SeatPolicy.WaitlistOK,
+        };
+        var schedule = new GeneratedSchedule([
+            ScheduleFixture.Section("A", "CS", "3000", [1], 9, 10, seats: 0, waitlist: 5),
+            ScheduleFixture.Section("B", "CS", "3001", [1], 10, 11),
+            ScheduleFixture.Section("C", "CS", "3002", [2], 10, 11, method: "Online"),
+        ], preferences);
+        Assert.Equal(1, schedule.DaysOnCampus);
+        Assert.Equal(2, schedule.ClassDays);
+        Assert.Equal(100 + 12 - 3 - 24 - 3, schedule.Score);
+        Assert.Equal(["-Class on Mon, Tue", "-1 waitlisted section"], schedule.Reasons.Select(reason => reason.Id));
+    }
+
+    [Theory]
+    [InlineData(ScheduleSortOption.Best)]
+    [InlineData(ScheduleSortOption.FewestDays)]
+    [InlineData(ScheduleSortOption.LatestStart)]
+    [InlineData(ScheduleSortOption.EarliestFinish)]
+    [InlineData(ScheduleSortOption.FewestGaps)]
+    [InlineData(ScheduleSortOption.MostSeats)]
+    public void BoundedRankingKeepsFirstExactTieAndReplacesWorseEntries(ScheduleSortOption sort)
+    {
+        var course = ScheduleFixture.Course("CS", "3000",
+            ScheduleFixture.Section("low", "CS", "3000", [1], 10, 11, seats: 2),
+            ScheduleFixture.Section("Z", "CS", "3000", [1], 10, 11),
+            ScheduleFixture.Section("A", "CS", "3000", [1], 10, 11));
+        var result = ScheduleFixture.Generate([course], sort: sort, limits: new ScheduleLimits { MaxResults = 1 });
+        Assert.True(result.IsExhaustive);
+        Assert.Equal(3, result.TotalFound);
+        Assert.Equal("Z", Assert.Single(result.Schedules).Id);
     }
 }

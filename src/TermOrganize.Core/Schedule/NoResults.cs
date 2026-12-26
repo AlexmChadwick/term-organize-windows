@@ -88,8 +88,11 @@ public static class ScheduleNoResultsText
         }
         if (option.Courses.Count == 1)
         {
-            var clashes = blockers.Clashes(option.Courses[0]);
-            if (clashes.Count > 0) parts.Add($"overlaps {List(clashes)}");
+            var key = option.Courses[0];
+            var overlaps = blockers.Clashes(key, ScheduleDiagnostics.ConflictCause.Overlap);
+            var walks = blockers.Clashes(key, ScheduleDiagnostics.ConflictCause.TravelTime);
+            if (overlaps.Count > 0) parts.Add($"overlaps {List(overlaps)}");
+            if (walks.Count > 0) parts.Add($"too little walking time between {key} and {List(walks)}");
         }
         return string.Join(" \u00B7 ", parts);
     }
@@ -108,19 +111,18 @@ public static class ScheduleNoResultsText
     public static List<Reason> Reasons(ScheduleDiagnostics diagnostics, string termName)
     {
         var result = new List<Reason>();
-        foreach (var report in diagnostics.Courses)
+        foreach (var report in diagnostics.Courses.Where(r => r.IsBlocked && r.IsRequired))
         {
-            if (!report.IsBlocked || string.IsNullOrEmpty(report.UnavailableCrn)) continue;
-            result.Add(new Reason
+            if (!string.IsNullOrEmpty(report.UnavailableCrn))
             {
-                Symbol = "exclamationmark.triangle",
-                Title = $"CRN {report.UnavailableCrn} is unavailable",
-                Detail = $"{report.Key} stays locked to that section.",
-            });
-        }
-        foreach (var report in diagnostics.Courses.Where(r => r.IsBlocked && r.IsRequired && string.IsNullOrEmpty(r.UnavailableCrn)))
-        {
-            if (report.TotalSections == 0)
+                result.Add(new Reason
+                {
+                    Symbol = "lock",
+                    Title = $"CRN {report.UnavailableCrn} is unavailable",
+                    Detail = $"{report.Key} stays locked to that section.",
+                });
+            }
+            else if (report.TotalSections == 0)
             {
                 result.Add(new Reason
                 {

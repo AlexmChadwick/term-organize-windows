@@ -200,6 +200,49 @@ public class DegreeDuplicateRuleTests
     }
 
     [Fact]
+    public void ConflictIsDerivedFromLinkedDegreeSelectionAndCurrentPinOwner()
+    {
+        var degree = Plan(Directed, "Seminar", "11111", "11111");
+        var schedule = new SchedulePlan();
+        DegreePlanSchedule.SyncRows(schedule, degree.Terms.Single().Courses);
+        Assert.Equal("11111", schedule.Courses[1].ConflictingDegreeCrn);
+
+        var data = new UserData { Plans = [schedule], DegreePlans = [degree] };
+        var json = AppJson.Serialize(data, AppJson.UserData);
+        Assert.DoesNotContain("conflictingDegreeCrn", json, StringComparison.OrdinalIgnoreCase);
+        var legacy = JsonNode.Parse(json)!;
+        legacy["plans"]![0]!["courses"]![1]!["conflictingDegreeCrn"] = "99999";
+        var loaded = AppJson.Deserialize<UserData>(legacy.ToJsonString(), AppJson.UserData)!;
+        var rows = loaded.Plans.Single().Courses;
+        Assert.Null(rows[0].ConflictingDegreeCrn);
+        Assert.Equal("11111", rows[1].ConflictingDegreeCrn);
+        rows[0].PinnedCrn = "22222";
+        Assert.Null(rows[1].ConflictingDegreeCrn);
+        loaded.DegreePlans.Single().Terms.Single().Courses[1].SelectedCrn = " 22222 ";
+        Assert.Equal("22222", rows[1].ConflictingDegreeCrn);
+        rows.RemoveAt(0);
+        Assert.Null(rows.Single().ConflictingDegreeCrn);
+    }
+
+    [Fact]
+    public void StandaloneScheduleIgnoresLegacyConflictWithoutDegreeSelection()
+    {
+        var schedule = new SchedulePlan();
+        DegreePlanSchedule.SyncRows(schedule, Plan(Directed, "Seminar", "11111", "11111").Terms.Single().Courses);
+        var json = AppJson.Serialize(schedule, AppJson.UserData);
+        Assert.DoesNotContain("conflictingDegreeCrn", json, StringComparison.OrdinalIgnoreCase);
+        var legacy = JsonNode.Parse(json)!;
+        legacy["courses"]![1]!["conflictingDegreeCrn"] = "11111";
+        var loaded = AppJson.Deserialize<SchedulePlan>(legacy.ToJsonString(), AppJson.UserData)!;
+        Assert.Null(loaded.Courses[1].ConflictingDegreeCrn);
+        Assert.Null(loaded.Courses[1].PinnedCrn);
+
+        Assert.Equal("11111", schedule.Courses[1].ConflictingDegreeCrn);
+        schedule.Courses.RemoveAt(0);
+        Assert.Null(schedule.Courses.Single().ConflictingDegreeCrn);
+    }
+
+    [Fact]
     public void OpeningSemesterWithSharedPinKeepsBothRowsAndReopensTheSameSchedule()
     {
         var path = Path.Combine(Path.GetTempPath(), $"UserData-{Guid.NewGuid():N}.json");

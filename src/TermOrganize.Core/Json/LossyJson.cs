@@ -116,6 +116,7 @@ public sealed class UserDataConverter : JsonConverter<UserData>
         data.Watchlist = Each<WatchItem>(root, "watchlist", inner);
         data.SearchHistory = Each<string>(root, "searchHistory", inner);
         data.DegreePlans = Each<DegreePlan>(root, "degreePlans", inner);
+        data.LinkDegreeRows();
         return data;
     }
 

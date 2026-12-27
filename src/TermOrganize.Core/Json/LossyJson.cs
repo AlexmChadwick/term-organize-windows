@@ -100,7 +100,11 @@ public sealed class UserDataConverter : JsonConverter<UserData>
     public override UserData Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         using var doc = JsonDocument.ParseValue(ref reader);
-        var root = doc.RootElement;
+        return ReadObject(doc.RootElement, options);
+    }
+
+    internal static UserData ReadObject(JsonElement root, JsonSerializerOptions options)
+    {
         var inner = DegreePlanConverter.Without<UserDataConverter>(options);
         var data = new UserData();
         if (root.ValueKind != JsonValueKind.Object) return data;

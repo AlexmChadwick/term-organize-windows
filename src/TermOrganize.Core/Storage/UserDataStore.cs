@@ -19,6 +19,7 @@ public sealed class UserDataStore
     private readonly object _gate = new();
     private bool _applyingRemote;
     private bool _writing;
+    private int _version = UserData.SupportedVersion;
     private UserData _baseline = new();
     private string _diskHash = "";
     private DateTime _diskWriteTimeUtc;
@@ -96,6 +97,7 @@ public sealed class UserDataStore
 
     public UserData Data() => new()
     {
+        Version = _version,
         Preferences = Preferences,
         Saved = Saved,
         Recents = Recents,
@@ -403,8 +405,30 @@ public sealed class UserDataStore
 
     public void ImportReplacing(string path)
     {
-        var data = JsonSerializer.Deserialize<UserData>(File.ReadAllText(path), AppJson.UserData) ?? new UserData();
+        var data = ReadFileData(File.ReadAllBytes(path));
         Apply(data, remote: false);
+    }
+
+    private static UserData ReadFileData(ReadOnlyMemory<byte> bytes)
+    {
+        if (bytes.Span.StartsWith(System.Text.Encoding.UTF8.Preamble))
+            bytes = bytes[System.Text.Encoding.UTF8.Preamble.Length..];
+        using var document = JsonDocument.Parse(bytes, new JsonDocumentOptions
+        {
+            AllowTrailingCommas = AppJson.UserData.AllowTrailingCommas,
+            CommentHandling = AppJson.UserData.ReadCommentHandling,
+        });
+        var root = document.RootElement;
+        // A replacement must have at least one recognizable section, even for an empty export.
+        if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any(property => property.Name switch
+        {
+            "preferences" => property.Value.ValueKind == JsonValueKind.Object,
+            "saved" or "recents" or "plans" or "watchlist" or "searchHistory" or "degreePlans"
+                => property.Value.ValueKind == JsonValueKind.Array,
+            _ => false,
+        }))
+            throw new JsonException("Expected a Term Organize user data file.");
+        return UserDataConverter.ReadObject(root, AppJson.UserData);
     }
 
     public void FlushNow() => Save(report: true);
@@ -435,13 +459,7 @@ public sealed class UserDataStore
     {
         var plansChanged = !SamePlans(data.Plans, Plans);
         _applyingRemote = remote;
-        Preferences = data.Preferences;
-        Saved = data.Saved;
-        Recents = data.Recents;
-        Plans = data.Plans;
-        Watchlist = data.Watchlist;
-        SearchHistory = data.SearchHistory;
-        DegreePlans = data.DegreePlans;
+        AssignFrom(data);
         _applyingRemote = false;
         var merged = WriteFile();
         if (!remote) DidChange?.Invoke();
@@ -530,20 +548,19 @@ public sealed class UserDataStore
             Adopt(new UserData(), "");
             return;
         }
+        byte[] bytes;
         try
         {
-            var bytes = File.ReadAllBytes(_path);
-            var data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData();
-            Adopt(data, Hash(bytes));
-        }
-        catch (JsonException)
-        {
-            Adopt(new UserData(), Hash(File.ReadAllBytes(_path)));
+            bytes = File.ReadAllBytes(_path);
         }
         catch (IOException)
         {
             Adopt(new UserData(), "");
+            return;
         }
+        var hash = Hash(bytes);
+        try { Adopt(ReadFileData(bytes), hash); }
+        catch (JsonException) { Adopt(new UserData(), hash); }
     }
 
     private void OnDiskEvent(object? sender, FileSystemEventArgs e) => ScheduleReload();
@@ -616,7 +633,7 @@ public sealed class UserDataStore
             return true;
         }
         changed = true;
-        try { data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData(); }
+        try { data = ReadFileData(bytes); }
         catch (JsonException) { unreadable = true; }
         return true;
     }
@@ -632,6 +649,7 @@ public sealed class UserDataStore
 
     private void AssignFrom(UserData data)
     {
+        _version = data.Version;
         Preferences = data.Preferences;
         Saved = data.Saved;
         Recents = data.Recents;

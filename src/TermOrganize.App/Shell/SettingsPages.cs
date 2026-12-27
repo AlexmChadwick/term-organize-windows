@@ -201,8 +201,19 @@ public sealed class SettingsPage : UserControl
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
         var file = await picker.PickSingleFileAsync();
         if (file is null) return;
-        _session.Store.ImportReplacing(file.Path);
-        _window.SetStatus("Imported " + file.Name);
+        try
+        {
+            _session.Store.ImportReplacing(file.Path);
+            _window.SetStatus("Imported " + file.Name);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            _window.SetStatus("Could not import this file. Choose a Term Organize JSON export.");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _window.SetStatus("Could not read or save the selected data file.");
+        }
     }
 
     private sealed record HourChoice(int Hour)

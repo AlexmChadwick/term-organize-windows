@@ -485,7 +485,7 @@ internal sealed class AuditEngine
             detail = "No co-op in the plan";
             if (NUpathRequirement.SatisfiedThroughCoop(note) is NUPath path)
             {
-                var course = SortedPool().Where(use => Nupaths(use)?.Contains(path) == true)
+                var course = SortedPool().Where(use => use.Credits > 0 && Nupaths(use)?.Contains(path) == true)
                     .OrderBy(use => use.IsCompleted ? 0 : 1).ThenBy(use => use.Order).FirstOrDefault();
                 if (course is not null)
                 {

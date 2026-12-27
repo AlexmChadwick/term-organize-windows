@@ -263,6 +263,7 @@ public class PreferenceParserTests
     [Theory]
     [InlineData("I don't want online classes")]
     [InlineData("avoid hybrid")]
+    [InlineData("I prefer not to take online classes")]
     [InlineData("not in person")]
     [InlineData("remotely")]
     [InlineData("virtualization")]
@@ -293,5 +294,34 @@ public class PreferenceParserTests
         Assert.True(PreferenceParser.Interpret($" {text} ").Succeeded);
         Assert.False(PreferenceParser.Interpret(text + "x").Succeeded);
         Assert.False(PreferenceParser.Interpret(null).Succeeded);
+    }
+
+    [Theory]
+    [InlineData("No classes before 9 or after 5")]
+    [InlineData("Nothing before 9am and after 5pm")]
+    public void SharedExclusionSetsBothLimits(string text)
+    {
+        var p = PreferenceParser.Interpret(text).Preferences;
+        Assert.Equal(new TimeLimit(540), p.EarliestStart);
+        Assert.Equal(new TimeLimit(1020), p.LatestEnd);
+    }
+
+    [Fact]
+    public void NoonInACommitmentDoesNotSelectMidday()
+    {
+        var result = PreferenceParser.Interpret("I work Mon, Wed and Fri from noon to 5pm");
+        var block = Assert.Single(result.Preferences.BlockedTimes);
+        Assert.Equal(DaySet.Monday | DaySet.Wednesday | DaySet.Friday, block.Days);
+        Assert.Equal((720, 1020), (block.Start, block.End));
+        Assert.Equal(1, result.ChangedCount);
+    }
+
+    [Fact]
+    public void UnknownTextDoesNotNormalizeUnrelatedSavedSettings()
+    {
+        var original = new SchedulePreferences { Campus = " Boston " };
+        var result = PreferenceParser.Interpret("hello", original);
+        Assert.False(result.Succeeded);
+        Assert.Equal(original, result.Preferences);
     }
 }

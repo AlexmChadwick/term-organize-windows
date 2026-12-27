@@ -47,15 +47,21 @@ public static partial class PreferenceParser
         var next = baseline.Clone();
         var clauses = Clauses(description);
         ApplyTimeLimits(next, clauses);
-        ApplyDaysOff(next, clauses);
-        foreach (var clause in clauses)
+        for (var i = 0; i < clauses.Count; i++)
         {
-            ApplyClause(next, clause);
-            if (next.BlockedTimes.Count - baseline.BlockedTimes.Count < MaxNewBlocks)
-                ApplyBlocked(next, clause);
+            var block = BlockedPattern().Match(clauses[i]);
+            if (block.Success)
+            {
+                if (next.BlockedTimes.Count - baseline.BlockedTimes.Count < MaxNewBlocks)
+                    ApplyBlocked(next, block);
+                // A commitment is neither a day off nor a preferred time band.
+                clauses[i] = clauses[i].Remove(block.Index, block.Length);
+            }
+            ApplyClause(next, clauses[i]);
         }
+        ApplyDaysOff(next, clauses);
 
-        next = next.Normalized();
+        if (!next.Equals(baseline)) next = next.Normalized();
         var changed = next.ChangedFields(baseline).Count;
         if (changed == 0)
         {
@@ -116,7 +122,7 @@ public static partial class PreferenceParser
         foreach (var clause in clauses)
         {
             var mentioned = DaysIn(clause);
-            if (mentioned.IsEmpty || LimitPattern().IsMatch(clause) || BlockedPattern().IsMatch(clause)) continue;
+            if (mentioned.IsEmpty || LimitPattern().IsMatch(clause)) continue;
             var firm = IsFirm(clause);
             var excluded = Regex.IsMatch(clause, @"\b(?:no class(?:es)?(?: on)?|nothing on|no)\s+" + Day + @"\b");
             if (!excluded && !Regex.IsMatch(clause, @"\b(?:off|free|without class(?:es)?|skip|avoid)\b")
@@ -131,7 +137,7 @@ public static partial class PreferenceParser
 
     private static void ApplyBands(SchedulePreferences preferences, string clause)
     {
-        var avoid = ContainsAny(clause, "avoid", "no ", "not ", "don't", "do not", "without");
+        var avoid = ContainsAny(clause, "avoid", "no ", "not ", "don't", "do not", "without", "never");
         foreach (var (cue, band) in Bands)
         {
             if (!Regex.IsMatch(clause, $@"\b{cue}s?\b")) continue;
@@ -146,7 +152,7 @@ public static partial class PreferenceParser
         // format or assume which of the other two the student would accept.
         foreach (Match match in FormatPattern().Matches(clause))
         {
-            if (Regex.IsMatch(clause[..match.Index], @"\b(?:no|not|avoid|without|never|don't want|can't do|do not want)\s+(?:any\s+)?$"))
+            if (Regex.IsMatch(clause[..match.Index], @"\b(?:no|not|avoid|without|never|don't|can't|cannot|do not)\s+(?:(?:want|do|take|to|any|more|like|prefer)\s+)*$"))
                 continue;
             preferences.Format = match.Value switch
             {
@@ -223,9 +229,9 @@ public static partial class PreferenceParser
         }
     }
 
-    private static void ApplyBlocked(SchedulePreferences preferences, string clause)
+    private static void ApplyBlocked(SchedulePreferences preferences, Match match)
     {
-        if (!TryBlockedRange(clause, out var label, out var days, out var start, out var end)) return;
+        if (!TryBlockedRange(match, out var label, out var days, out var start, out var end)) return;
         var block = new BlockedTime { Label = label, Days = days, Start = start, End = end };
         if (!block.IsValid) return;
         var duplicate = preferences.BlockedTimes.Any(existing =>
@@ -234,14 +240,12 @@ public static partial class PreferenceParser
         if (!duplicate) preferences.BlockedTimes.Add(block);
     }
 
-    private static bool TryBlockedRange(string clause, out string label, out DaySet days, out int start, out int end)
+    private static bool TryBlockedRange(Match match, out string label, out DaySet days, out int start, out int end)
     {
         label = "";
         days = DaySet.None;
         start = 0;
         end = 0;
-        var match = BlockedPattern().Match(clause);
-        if (!match.Success) return false;
         days = DaysIn(match.Groups["days"].Value);
         if (days.IsEmpty) return false;
         var startToken = match.Groups["start"].Value;
@@ -351,6 +355,9 @@ public static partial class PreferenceParser
     {
         var lowered = NormalizeMeridians(text.ToLowerInvariant());
         lowered = Regex.Replace(lowered, @"[ \t]+", " ");
+        // A shared exclusion applies to both sides of "nothing before 9 or after 5".
+        lowered = Regex.Replace(lowered,
+            @"\b((?:no class(?:es)?|nothing|not) before " + Clock + @") (?:or|and) after\b", "$1 nothing after");
         // Keep lists like "Mon, Wed, and Fri" together for both days off and blocks.
         lowered = Regex.Replace(lowered, @"\b(" + Day + @")\s*,\s*(?:and\s+)?(?=" + Day + @"\b)", "$1 and ");
         var clauses = new List<string>();
@@ -406,6 +413,6 @@ public static partial class PreferenceParser
     private static partial Regex DayPattern();
 
     [GeneratedRegex(@"\b(?:(?<label>[a-z][a-z ]{1,40}?)??\s+)?(?<days>" + Day + @"(?:\s*(?:,|and)\s*" + Day
-        + @")*)\s+(?<start>" + Clock + @")\s*(?:-|to)\s*(?<end>" + Clock + ")")]
+        + @")*)\s+(?:from\s+)?(?<start>" + Clock + @")\s*(?:-|to)\s*(?<end>" + Clock + ")")]
     private static partial Regex BlockedPattern();
 }

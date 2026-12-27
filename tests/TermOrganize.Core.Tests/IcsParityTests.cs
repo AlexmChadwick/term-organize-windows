@@ -51,6 +51,74 @@ public class IcsParityTests
         EndDate = endDate,
     };
 
+    private static (SchedulePlan Plan, CatalogIndex Index) Schedule(params CourseSection[] sections)
+    {
+        var plan = new SchedulePlan { Name = "Primary", TermCode = Fall.Code };
+        plan.Courses.Add(new PlanCourse { Key = new CourseKey("CS", "2500") });
+        foreach (var section in sections) plan.SelectedCRNs.Add(section.Crn);
+        var index = CatalogIndex.Build(new TermCatalog { Term = Fall, Sections = [.. sections] });
+        return (plan, index);
+    }
+
+    [Theory]
+    [InlineData("2026-03-02", "2026-03-08", -5, -4, "20260309T035959Z")]
+    [InlineData("2026-10-26", "2026-11-01", -4, -5, "20261102T045959Z")]
+    public void PlanAndAppointmentsUseEasternOffsetsAtEachBoundary(
+        string start, string end, int startOffset, int endOffset, string until)
+    {
+        var section = Section(Weekly(start, end));
+        section.InstructionMethod = "Online";
+        var (plan, index) = Schedule(section);
+        var (events, _) = ScheduleExporter.Events(plan, index);
+        var item = Assert.Single(events);
+        Assert.Equal(TimeSpan.FromHours(startOffset), item.StartTime.Offset);
+        Assert.Equal(10, item.StartTime.Hour);
+        Assert.Equal(TimeSpan.FromHours(endOffset), item.Until!.Value.Offset);
+        Assert.Equal(TimeSpan.FromHours(1), item.Duration);
+
+        var ics = IcsWriter.Write(plan, index, DateTimeOffset.UnixEpoch);
+        Assert.Contains("X-WR-CALNAME:Primary - Fall 2026 Semester", Lines(ics));
+        Assert.Contains("LOCATION:Online", Lines(ics));
+        Assert.Contains($"RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL={until}", Lines(ics));
+        Assert.Equal(IcsWriter.Write("Primary - Fall 2026 Semester", Fall, [section], DateTimeOffset.UnixEpoch, plan.Id), ics);
+    }
+
+    [Fact]
+    public void FinalsWithoutWeeklyClassesAreStandaloneAndKeepTheirDates()
+    {
+        var timed = Section(new Meeting { Kind = "Final", StartDate = "2026-12-14", Start = 540, End = 660 });
+        var untimed = Section(new Meeting { Kind = "Final", StartDate = "2026-12-15", Start = 540 });
+        untimed.Crn = "12346";
+        untimed.Campus = "Online";
+        var (plan, index) = Schedule(timed, untimed);
+        var (events, summary) = ScheduleExporter.Events(plan, index);
+        Assert.Equal(2, summary.FinalExams);
+        Assert.Equal(0, summary.WeeklyMeetings);
+        Assert.Equal(new DateTimeOffset(2026, 12, 15, 0, 0, 0, TimeSpan.FromHours(-5)), summary.LastClassDay);
+        Assert.All(events, item => Assert.Null(item.Until));
+        Assert.False(events[0].IsAllDay);
+        Assert.Equal(TimeSpan.FromHours(2), events[0].Duration);
+        Assert.True(events[1].IsAllDay);
+        Assert.Equal(new DateTime(2026, 12, 15), events[1].StartTime.Date);
+        Assert.Equal(TimeSpan.FromDays(1), events[1].Duration);
+
+        var blocks = EventBlocks(IcsWriter.Write(plan, index));
+        Assert.DoesNotContain(blocks[0], line => line.StartsWith("LOCATION:", StringComparison.Ordinal));
+        Assert.Contains("DTSTART;TZID=America/New_York:20261214T090000", blocks[0]);
+        Assert.Contains("LOCATION:Online", blocks[1]);
+        Assert.Contains("DTEND;VALUE=DATE:20261216", blocks[1]);
+    }
+
+    [Fact]
+    public void NoDatesOrOnlyUntimedSectionsCannotOverwriteACalendar()
+    {
+        var (plan, index) = Schedule(Section(new Meeting(), Weekly(null, null)));
+        var (events, summary) = ScheduleExporter.Events(plan, index);
+        Assert.Equal(1, summary.SkippedMeetings);
+        Assert.Empty(events);
+        Assert.Throws<ScheduleExportException>(() => ScheduleExporter.WriteIcs(plan, index));
+    }
+
     private static string[] Lines(string ics) => ics.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
 
     private static List<List<string>> EventBlocks(string ics)

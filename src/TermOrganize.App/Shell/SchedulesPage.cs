@@ -3,7 +3,6 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using System.Text;
 using TermOrganize.Core;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -80,32 +79,32 @@ public sealed class SchedulesPage : UserControl
 
     public void ExportIcs()
     {
-        if (_plan is null || _session.Term is null) return;
-        var calendarName = ScheduleExporter.CalendarName(_plan.Name, _session.Term.Name);
-        string text;
-        if (_session.Index is not null)
+        if (_plan is null || _session.Index is not { } index) return;
+        var (events, _) = ScheduleExporter.Events(_plan, index);
+        SaveCalendar(events, ScheduleExporter.CalendarName(_plan.Name, index.Term.Name));
+    }
+
+    private void SaveCalendar(List<ScheduleExportEvent> events, string name)
+    {
+        try
         {
-            var (events, _) = ScheduleExporter.Events(_plan, _session.Index);
-            text = ScheduleExporter.IcsString(events, calendarName);
+            var path = ScheduleExporter.WriteIcs(events, name, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            _window.SetStatus("Wrote " + path);
         }
-        else
+        catch (Exception ex) when (ex is ScheduleExportException or IOException or UnauthorizedAccessException)
         {
-            var sections = SelectedSections().ToList();
-            text = IcsWriter.Write(calendarName, _session.Term, sections, planId: _plan.Id, titleOf: key => _session.Index?.Course(key)?.Title);
+            _window.SetStatus(ex.Message);
         }
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ScheduleExporter.FileName(calendarName, "ics"));
-        File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        _window.SetStatus("Wrote " + path);
     }
 
     private async Task AddToCalendarAsync()
     {
-        if (_plan is null || _session.Term is null || _session.Index is null) return;
-        var term = _session.Term;
-        var sections = SelectedSections().ToList();
-        var result = await WindowsCalendar.AddAsync(term, sections, key => _session.Index?.Course(key)?.Title);
-        if (result.UsedIcsFallback) ExportIcs();
-        _window.SetStatus(result.Message);
+        if (_plan is null || _session.Index is not { } index) return;
+        var (events, _) = ScheduleExporter.Events(_plan, index);
+        var name = ScheduleExporter.CalendarName(_plan.Name, index.Term.Name);
+        var result = await WindowsCalendar.AddAsync(events);
+        if (result.UsedIcsFallback) SaveCalendar(events, name);
+        else _window.SetStatus(result.Message);
     }
 
     private async Task SurveyAsync()

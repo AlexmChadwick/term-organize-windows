@@ -19,11 +19,10 @@ internal static class WindowsCalendar
         public bool UsedIcsFallback { get; init; }
     }
 
-    public static async Task<Result> AddAsync(Term term, IReadOnlyList<CourseSection> sections, Func<CourseKey, string?>? titleOf)
+    public static async Task<Result> AddAsync(IReadOnlyList<ScheduleExportEvent> events)
     {
-        var drafts = CalendarEventDrafts.FromSections(term, sections, titleOf);
-        if (drafts.Count == 0)
-            return new Result { Message = "Those sections have no weekly meeting to put on the calendar." };
+        if (events.Count == 0)
+            return new Result { Message = ScheduleExportException.NothingToExport.Message };
         try
         {
             var store = await AppointmentManager.RequestStoreAsync(AppointmentStoreAccessType.AppCalendarsReadWrite);
@@ -33,30 +32,31 @@ internal static class WindowsCalendar
                 if (existing.DisplayName == "Term Organize") calendar = existing;
             }
             calendar ??= await store.CreateAppointmentCalendarAsync("Term Organize");
-            foreach (var draft in drafts)
+            foreach (var draft in events)
             {
                 var appointment = new Appointment
                 {
-                    Subject = draft.Subject,
-                    Location = draft.Location,
-                    Details = draft.Details,
-                    StartTime = draft.Start,
+                    Subject = draft.Title,
+                    Location = draft.Location ?? "",
+                    Details = draft.Notes,
+                    StartTime = draft.StartTime,
+                    AllDay = draft.IsAllDay,
                     Duration = draft.Duration,
                 };
-                if (draft.Until is DateTimeOffset until && !draft.Days.IsEmpty)
+                if (draft.Until is DateTimeOffset until)
                 {
                     appointment.Recurrence = new AppointmentRecurrence
                     {
                         Unit = AppointmentRecurrenceUnit.Weekly,
                         Interval = 1,
-                        DaysOfWeek = Days(draft.Days),
+                        DaysOfWeek = Days(DaySet.FromIndices(draft.Weekdays)),
                         Until = until,
                     };
                 }
                 await calendar.SaveAppointmentAsync(appointment);
             }
-            var noun = drafts.Count == 1 ? "event" : "events";
-            return new Result { Added = drafts.Count, Message = $"Added {drafts.Count} {noun} to the Term Organize calendar." };
+            var noun = events.Count == 1 ? "event" : "events";
+            return new Result { Added = events.Count, Message = $"Added {events.Count} {noun} to the Term Organize calendar." };
         }
         catch (Exception ex)
         {

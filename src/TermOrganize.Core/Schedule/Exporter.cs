@@ -321,6 +321,20 @@ public sealed class ScheduleExportEvent : IEquatable<ScheduleExportEvent>
     public bool IsFinalExam { get; set; }
     public bool IsRecurring => Weekdays.Count > 0 && LastDate is not null;
 
+    public bool IsAllDay => StartMinute is null || EndMinute is null;
+    // All-day appointments belong to the displayed date in the device's time zone.
+    public DateTimeOffset StartTime => IsAllDay
+        ? new DateTimeOffset(FirstDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Local))
+        : EasternTime(FirstDate, StartMinute!.Value);
+    public TimeSpan Duration => IsAllDay ? TimeSpan.FromDays(1) : EasternTime(FirstDate, EndMinute!.Value) - StartTime;
+    public DateTimeOffset? Until => IsRecurring ? EasternTime(LastDate!.Value, 24 * 60 - 1).AddSeconds(59) : null;
+
+    private static DateTimeOffset EasternTime(DateOnly day, int minutes)
+    {
+        var local = day.ToDateTime(TimeOnly.MinValue).AddMinutes(minutes);
+        return new DateTimeOffset(local, TermCalendar.NewYork.GetUtcOffset(local));
+    }
+
     public bool Equals(ScheduleExportEvent? other) =>
         other is not null && Uid == other.Uid && Title == other.Title && Location == other.Location && Notes == other.Notes
         && FirstDate == other.FirstDate && StartMinute == other.StartMinute && EndMinute == other.EndMinute
@@ -475,7 +489,7 @@ public static partial class ScheduleExporter
             lines.Add("BEGIN:VEVENT");
             lines.Add("UID:" + calendarEvent.Uid);
             lines.Add("DTSTAMP:" + stamp);
-            var isTimed = calendarEvent.StartMinute is int start && calendarEvent.EndMinute is int end;
+            var isTimed = !calendarEvent.IsAllDay;
             if (isTimed)
             {
                 lines.Add("DTSTART;TZID=America/New_York:" + LocalStamp(calendarEvent.FirstDate, calendarEvent.StartMinute!.Value));
@@ -489,7 +503,7 @@ public static partial class ScheduleExporter
             if (calendarEvent.IsRecurring && calendarEvent.LastDate is DateOnly last)
             {
                 var days = string.Join(',', calendarEvent.Weekdays.Select(day => WeekdayCodes[day]));
-                var until = isTimed ? UntilStamp(last) : DateStamp(last);
+                var until = isTimed ? UtcStamp(calendarEvent.Until!.Value.UtcDateTime) : DateStamp(last);
                 lines.Add($"RRULE:FREQ=WEEKLY;BYDAY={days};UNTIL={until}");
             }
             lines.Add("SUMMARY:" + Escape(calendarEvent.Title));
@@ -506,10 +520,14 @@ public static partial class ScheduleExporter
     public static string WriteIcs(SchedulePlan plan, CatalogIndex index)
     {
         var (events, _) = Events(plan, index);
+        return WriteIcs(events, CalendarName(plan.Name, index.Term.Name), Path.GetTempPath());
+    }
+
+    public static string WriteIcs(IReadOnlyList<ScheduleExportEvent> events, string name, string directory)
+    {
         if (events.Count == 0) throw ScheduleExportException.NothingToExport;
-        var name = CalendarName(plan.Name, index.Term.Name);
         var text = IcsString(events, name);
-        var path = Path.Combine(Path.GetTempPath(), FileName(name, "ics"));
+        var path = Path.Combine(directory, FileName(name, "ics"));
         File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return path;
     }
@@ -688,13 +706,6 @@ public static partial class ScheduleExporter
     private static string DateStamp(DateOnly day) => day.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
     private static string LocalStamp(DateOnly day, int minute) => $"{DateStamp(day)}T{minute / 60:00}{minute % 60:00}00";
     private static string UtcStamp(DateTime utc) => utc.ToString("yyyyMMdd'T'HHmmss'Z'", CultureInfo.InvariantCulture);
-
-    private static string UntilStamp(DateOnly lastDay)
-    {
-        var local = new DateTime(lastDay.Year, lastDay.Month, lastDay.Day, 23, 59, 59, DateTimeKind.Unspecified);
-        try { return UtcStamp(TimeZoneInfo.ConvertTimeToUtc(local, TermCalendar.NewYork)); }
-        catch (ArgumentException) { return UtcStamp(DateTime.UtcNow); }
-    }
 
     private readonly record struct Rgb(byte R, byte G, byte B);
 

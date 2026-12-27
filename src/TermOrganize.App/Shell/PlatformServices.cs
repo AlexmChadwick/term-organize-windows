@@ -75,6 +75,7 @@ public static class PlatformServices
         try
         {
             var outcome = await SeatCheckHost.RunAsync(session.Store);
+            window.DispatcherQueue.TryEnqueue(() => window.RefreshWatchPage());
             var alert = outcome.Alerts.FirstOrDefault();
             if (alert is null) return;
             window.DispatcherQueue.TryEnqueue(() => window.SetUpNext(alert.Title + " \u2014 " + alert.Body));

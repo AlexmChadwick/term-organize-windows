@@ -210,6 +210,7 @@ public sealed class WatchItem
     public int OpenSeats => LastWaitlistCount > 0 ? 0 : Math.Max(0, LastSeatsRemaining);
     public int SeatCapacity { get; set; }
     public DateTimeOffset? LastCheckedAt { get; set; }
+    [JsonIgnore] public bool? MissingFromLastCheck { get; set; }
     public bool NotifyOnWaitlist { get; set; }
     public DateTimeOffset? LastNotifiedAt { get; set; }
     [JsonIgnore] public string Id => $"{TermCode}|{Crn}";

@@ -24,11 +24,7 @@ public sealed class WatchPage : UserControl
         var bar = new WrapLayout { Spacing = 8 };
         bar.Children.Add(Chrome.Heading("Watchlist"));
         var check = new Button { Content = "Check now", VerticalAlignment = VerticalAlignment.Center };
-        check.Click += (_, _) =>
-        {
-            PlatformServices.CheckSeats(session, window);
-            Show();
-        };
+        check.Click += (_, _) => PlatformServices.CheckSeats(session, window);
         bar.Children.Add(check);
         var print = new Button { Content = "Print", VerticalAlignment = VerticalAlignment.Center };
         print.Click += (_, _) => Print(WinRT.Interop.WindowNative.GetWindowHandle(_window));
@@ -50,9 +46,9 @@ public sealed class WatchPage : UserControl
                 PaintDetail();
             }
         };
-        _table.RowOpened += tag =>
+        _table.RowOpened += async tag =>
         {
-            if (tag is WatchItem item) CourseWindow.Open(session, item.CourseKey);
+            if (tag is WatchItem item) await window.OpenWatchAsync(item);
         };
         Show();
     }
@@ -70,7 +66,7 @@ public sealed class WatchPage : UserControl
         else _window.SetStatus("Print was canceled.");
     }
 
-    private void Show()
+    internal void Show()
     {
         var items = _session.Store.Watchlist;
         if (items.Count == 0)
@@ -94,7 +90,7 @@ public sealed class WatchPage : UserControl
     {
         var loaded = _session.Index is not null && _session.Index.Term.Code == item.TermCode;
         var section = loaded ? _session.Index!.Section(item.Crn) : null;
-        var status = WatchlistStatusInfo.For(item, loaded && section is null);
+        var status = WatchlistStatusInfo.For(item, item.MissingFromLastCheck ?? (loaded && section is null));
         var term = _session.KnownTerms.FirstOrDefault(candidate => candidate.Code == item.TermCode)?.Name
             ?? (_session.Term?.Code == item.TermCode ? _session.Term.Name : item.TermCode);
         return new SortableTable.Row
@@ -149,7 +145,7 @@ public sealed class WatchPage : UserControl
         }
         var loaded = _session.Index is not null && _session.Index.Term.Code == item.TermCode;
         var section = loaded ? _session.Index!.Section(item.Crn) : null;
-        var status = WatchlistStatusInfo.For(item, loaded && section is null);
+        var status = WatchlistStatusInfo.For(item, item.MissingFromLastCheck ?? (loaded && section is null));
         _detail.Children.Add(Chrome.Heading(item.CourseKey.ToString()));
         _detail.Children.Add(Chrome.Body(item.CourseTitle));
         _detail.Children.Add(Chrome.Body($"{item.SectionLabel} \u00b7 CRN {item.Crn}"));
@@ -171,7 +167,7 @@ public sealed class WatchPage : UserControl
         _detail.Children.Add(alerts);
         var actions = new WrapLayout { Spacing = 8 };
         var open = new Button { Content = "Open course" };
-        open.Click += (_, _) => CourseWindow.Open(_session, item.CourseKey);
+        open.Click += async (_, _) => await _window.OpenWatchAsync(item);
         var copy = new Button { Content = "Copy CRN" };
         copy.Click += (_, _) =>
         {
@@ -192,7 +188,7 @@ public sealed class WatchPage : UserControl
         actions.Children.Add(stop);
         _detail.Children.Add(actions);
         var watched = new List<CourseSection>();
-        if (_session.Index is not null)
+        if (loaded && _session.Index is not null)
         {
             foreach (var other in _session.Store.Watchlist.Where(candidate => candidate.TermCode == _session.Index.Term.Code))
             {
@@ -206,8 +202,10 @@ public sealed class WatchPage : UserControl
 
     private void SaveAlert(WatchItem item, bool waitlist)
     {
-        item.NotifyOnWaitlist = waitlist;
-        _session.Store.UpdateWatchItem(item);
+        var current = _session.Store.Watchlist.FirstOrDefault(row => row.Id == item.Id);
+        if (current is null) return;
+        current.NotifyOnWaitlist = waitlist;
+        _session.Store.UpdateWatchItem(current);
         Show();
     }
 }

@@ -49,6 +49,16 @@ public class ShellSupportTests
         var item = WatchItem(crn: "99999", seats: 1);
         var outcome = WatchlistCheck.Compare([item], Live(Section(3)), Now);
         Assert.Contains(item.Id, outcome.MissingIds);
+        Assert.Null(item.MissingFromLastCheck);
+        Assert.True(outcome.Items[0].MissingFromLastCheck);
+        var offline = WatchlistCheck.Compare(outcome.Items,
+            new Dictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>(), Now);
+        Assert.True(offline.Items[0].MissingFromLastCheck);
+        var returned = Section(2);
+        returned.Crn = item.Crn;
+        var restored = WatchlistCheck.Compare(offline.Items, Live(returned), Now);
+        Assert.False(restored.Items[0].MissingFromLastCheck);
+        Assert.Empty(restored.Alerts);
         Assert.Empty(outcome.Alerts);
         Assert.Equal(1, outcome.Items[0].LastSeatsRemaining);
     }

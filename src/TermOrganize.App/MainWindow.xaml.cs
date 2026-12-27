@@ -227,6 +227,35 @@ public sealed partial class MainWindow : Window
     private async void TermChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_fillingTerms || TermPicker.SelectedItem is not TermChoice choice) return;
+        await SelectTermAsync(choice);
+    }
+
+    internal void RefreshWatchPage()
+    {
+        if (Host.Children.FirstOrDefault() is WatchPage watch) watch.Show();
+    }
+
+    internal async Task OpenWatchAsync(WatchItem item)
+    {
+        var session = App.Session;
+        if (session.Index?.Term.Code != item.TermCode)
+        {
+            var choice = TermPicker.Items.OfType<TermChoice>().FirstOrDefault(row => row.Term.Code == item.TermCode);
+            if (choice is null)
+            {
+                SetStatus($"Term {item.TermCode} is unavailable.");
+                return;
+            }
+            _fillingTerms = true;
+            TermPicker.SelectedItem = choice;
+            _fillingTerms = false;
+            await SelectTermAsync(choice);
+        }
+        if (session.Index?.Term.Code == item.TermCode) CourseWindow.Open(session, item.CourseKey);
+    }
+
+    private async Task SelectTermAsync(TermChoice choice)
+    {
         var generation = ++_termGeneration;
         App.Session.Store.ReplacePreferences(CopyPrefs(prefs => prefs.SelectedTermCode = choice.Term.Code));
         await App.Session.SelectAsync(choice.Term, progress: text => DispatcherQueue.TryEnqueue(() =>

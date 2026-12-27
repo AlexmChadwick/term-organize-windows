@@ -117,6 +117,7 @@ public static class WatchlistComparison
             CourseSection? section = null;
             if (termSections.TryGetValue(item.CourseKey, out var courseSections))
                 section = courseSections.FirstOrDefault(candidate => candidate.Crn == item.Crn);
+            item.MissingFromLastCheck = section is null;
             if (section is null)
             {
                 missing.Add(item.Id);
@@ -180,6 +181,7 @@ public static class WatchlistComparison
         LastWaitlistCount = item.LastWaitlistCount,
         SeatCapacity = item.SeatCapacity,
         LastCheckedAt = item.LastCheckedAt,
+        MissingFromLastCheck = item.MissingFromLastCheck,
         NotifyOnWaitlist = item.NotifyOnWaitlist,
         LastNotifiedAt = item.LastNotifiedAt,
     };

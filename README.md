@@ -42,6 +42,8 @@ Bundled catalogs are Fall 2026 (`term-202710`, gzip and the Mac LZFSE `.catalog`
 
 ## Keyboard
 
+The menus show these shortcuts. In a course, professor, or watchlist table, Enter opens the selected row. Shortcuts work in the main window and pause while a dialog is open.
+
 Ctrl+1 through Ctrl+8 switch the sidebar, in the order listed above. Ctrl+N new schedule, Ctrl+Shift+N new degree plan, Ctrl+O import a degree-audit PDF, Ctrl+E export, Ctrl+P print, Ctrl+R reload the term, Ctrl+, settings, Alt+Ctrl+0 show or hide the sidebar.
 
 ## Build, test, and run

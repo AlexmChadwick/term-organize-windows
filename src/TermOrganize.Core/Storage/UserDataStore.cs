@@ -77,6 +77,7 @@ public sealed class UserDataStore
         watcher.Changed += OnDiskEvent;
         watcher.Created += OnDiskEvent;
         watcher.Renamed += OnDiskEvent;
+        watcher.Error += OnWatcherError;
         _watcher = watcher;
     }
 
@@ -88,6 +89,7 @@ public sealed class UserDataStore
             _watcher.Changed -= OnDiskEvent;
             _watcher.Created -= OnDiskEvent;
             _watcher.Renamed -= OnDiskEvent;
+            _watcher.Error -= OnWatcherError;
             _watcher.Dispose();
             _watcher = null;
         }
@@ -679,6 +681,9 @@ public sealed class UserDataStore
 
     private void OnDiskEvent(object? sender, FileSystemEventArgs e) => ScheduleReload();
 
+    // Events were dropped, and one of them may have been for this file.
+    private void OnWatcherError(object? sender, ErrorEventArgs e) => ScheduleReload();
+
     private void ScheduleReload()
     {
         try { _reloadTimer?.Change(_reloadDelay, Timeout.InfiniteTimeSpan); }
@@ -696,8 +701,13 @@ public sealed class UserDataStore
                 ScheduleReload();
                 return;
             }
-            if (!TryReadDisk(out var hash, out var disk, out var changed, out var unreadable) || unreadable || !changed)
+            if (!TryReadDisk(out var hash, out var disk, out var changed, out var unreadable))
+            {
+                // The writer still has the file open. Closing it may not raise another event.
+                ScheduleReload();
                 return;
+            }
+            if (unreadable || !changed) return;
             if (disk is null)
             {
                 Adopt(new UserData(), "");

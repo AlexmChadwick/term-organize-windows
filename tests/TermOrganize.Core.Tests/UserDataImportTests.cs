@@ -184,6 +184,34 @@ public sealed class UserDataImportTests : IDisposable
     }
 
     [Fact]
+    public async Task TheWatcherRetriesAFileThatWasLockedWhenTheEventArrived()
+    {
+        var store = StoreWithPlan();
+        var edited = File.ReadAllBytes(store.FilePath);
+        edited = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(edited).Replace("Original", "Outside"));
+        var reloaded = new TaskCompletionSource();
+        store.ExternalEditApplied += () => reloaded.TrySetResult();
+        store.WatchForExternalEdits(TimeSpan.FromMilliseconds(20));
+        try
+        {
+            using (var writer = new FileStream(store.FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                writer.SetLength(0);
+                writer.Write(edited);
+                writer.Flush();
+                await Task.Delay(300);
+                Assert.False(reloaded.Task.IsCompleted);
+            }
+            await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("Outside", Assert.Single(store.Plans).Name);
+        }
+        finally
+        {
+            store.StopWatching();
+        }
+    }
+
+    [Fact]
     public void MalformedTextInOneEntryKeepsTheOthers()
     {
         var store = new UserDataStore(Write("UserData.json", """

@@ -49,12 +49,46 @@ public class CpsRestrictionTests
 
         Assert.Equal(CpsNotes.Restricted, CpsNotes.ForCourse([cps, Section("34090", true)]));
         Assert.Equal(CpsNotes.Some, CpsNotes.ForCourse([cps, open]));
-        Assert.Null(CpsNotes.ForCourse([cps, unknown]));
+        Assert.Equal(CpsNotes.Some, CpsNotes.ForCourse([cps, unknown]));
         Assert.Null(CpsNotes.ForCourse([open, unknown]));
         Assert.Null(CpsNotes.ForCourse([unknown]));
         Assert.Equal(true, CpsNotes.Flag([cps, Section("34092", true)]));
         Assert.Equal(false, CpsNotes.Flag([cps, open]));
         Assert.Null(CpsNotes.Flag([cps, unknown]));
+        Assert.False(CpsNotes.Flag([unknown, open]));
+        Assert.False(CpsNotes.Flag([open, unknown, cps]));
+        Assert.Null(CpsNotes.Flag([]));
+        Assert.Null(CpsNotes.ForCourse([]));
+    }
+
+    [Theory]
+    [InlineData(" cps ", true)]
+    [InlineData("CPS-Graduate", true)]
+    [InlineData("CPS - Undergraduate", true)]
+    [InlineData("College of Professional Studies (CPS)", true)]
+    [InlineData("CPSA", false)]
+    [InlineData("CPS<br>Engineering", false)]
+    public void CollegeLabelsMustAllIdentifyCps(string values, bool expected)
+    {
+        var lists = SectionRestrictions.Parse($"Must be enrolled in one of the following Colleges:<br>{values}");
+        Assert.Equal(expected, SectionRestrictions.CpsOnly(lists));
+    }
+
+    [Fact]
+    public void BannerCommentsAndEmptyListsDoNotChangeTheBadge()
+    {
+        var lists = SectionRestrictions.Parse("""
+            Must be enrolled in one of the following Programs:<br>
+            Must be enrolled in one of the following Levels :<br class="break">
+            CPS&amp;nbsp;- Undergraduate
+            <!-- <div>Graduate</div> -->
+            """);
+        Assert.Equal("Levels", Assert.Single(lists).Category);
+        Assert.True(SectionRestrictions.CpsOnly(lists));
+        lists[0].Values = ["  CPS - Undergraduate "];
+        Assert.True(SectionRestrictions.CpsOnly(lists));
+        lists.Add(new SectionRestriction { Kind = RestrictionKind.Must, Category = "levels", Values = ["Graduate"] });
+        Assert.False(SectionRestrictions.CpsOnly(lists));
     }
 
     static CourseSection Section(string crn, bool? cps) => new()

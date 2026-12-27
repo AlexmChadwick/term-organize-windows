@@ -23,15 +23,13 @@ public static partial class SectionRestrictions
 {
     /// <summary>
     /// Parses the HTML from <c>searchResults/getRestrictions</c>.
-    /// An empty document is a loaded section with no lists. A null document stays unknown.
+    /// An empty document is a loaded section with no lists. Failed requests stay unknown upstream.
     /// </summary>
     public static List<SectionRestriction> Parse(string? html)
     {
         if (string.IsNullOrWhiteSpace(html)) return [];
         var text = BlockBreaks().Replace(html, "\n");
-        text = Breaks().Replace(text, "\n");
-        text = Tags().Replace(text, "");
-        text = HtmlText.DecodeEntities(text).Replace('\u00a0', ' ');
+        text = HtmlText.PlainText(text).ReplaceLineEndings("\n");
         var result = new List<SectionRestriction>();
         SectionRestriction? current = null;
         foreach (var raw in text.Split('\n'))
@@ -46,12 +44,13 @@ public static partial class SectionRestrictions
                     Kind = heading.Groups[1].Value.StartsWith('M') || heading.Groups[1].Value.StartsWith('m')
                         ? RestrictionKind.Must
                         : RestrictionKind.Cannot,
-                    Category = heading.Groups["category"].Value.Trim().TrimEnd(':'),
+                    Category = heading.Groups["category"].Value.TrimEnd(':').Trim(),
                 };
-                result.Add(current);
                 continue;
             }
-            current?.Values.Add(line);
+            if (current is null) continue;
+            if (current.Values.Count == 0) result.Add(current);
+            current.Values.Add(line);
         }
         return result;
     }
@@ -64,15 +63,24 @@ public static partial class SectionRestrictions
     {
         if (restrictions is null) return null;
         if (Must(restrictions, "Levels") is { Count: > 0 } levels
-            && levels.All(value => value.StartsWith("CPS -", StringComparison.Ordinal)))
+            && levels.All(value => value.Trim().StartsWith("CPS -", StringComparison.Ordinal)))
             return true;
         if (Must(restrictions, "Colleges") is { Count: > 0 } colleges
-            && colleges.All(value => value.Equals("College of Professional Studies", StringComparison.OrdinalIgnoreCase)))
+            && colleges.All(IsProfessionalStudiesCollege))
             return true;
         return false;
     }
 
-    private static List<string>? Must(IReadOnlyList<SectionRestriction> restrictions, string category)
+    private static bool IsProfessionalStudiesCollege(string value)
+    {
+        var name = value.Trim();
+        return name.Equals("CPS", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("CPS -", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("CPS-", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("College of Professional Studies", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static List<string> Must(IReadOnlyList<SectionRestriction> restrictions, string category)
     {
         var values = restrictions
             .Where(item => item.Kind == RestrictionKind.Must && item.Category.Equals(category, StringComparison.OrdinalIgnoreCase))
@@ -81,14 +89,8 @@ public static partial class SectionRestrictions
         return values;
     }
 
-    [GeneratedRegex("(?i)<br\\s*/?>", RegexOptions.CultureInvariant)]
-    private static partial Regex Breaks();
-
-    [GeneratedRegex("(?i)</(p|div|li|tr|h[1-6])>", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"<br\b[^>]*>|</(p|div|li|tr|h[1-6])\s*>", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex BlockBreaks();
-
-    [GeneratedRegex("<[^>]+>", RegexOptions.CultureInvariant)]
-    private static partial Regex Tags();
 
     [GeneratedRegex(@"^(Must|Cannot) be enrolled in one of the following (?<category>.+?):?\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Heading();
@@ -99,38 +101,31 @@ public static class CpsNotes
     public const string Restricted = "Restricted to CPS (College of Professional Studies) students";
     public const string Some = "Some sections are CPS only";
 
-    /// <summary>
-    /// The course caption. All known sections CPS-only uses the full sentence. A mix uses the shorter note.
-    /// Any unknown section, with no known non-CPS section beside a CPS section, shows nothing.
-    /// </summary>
+    /// <summary>Show the full caption only when every section is known to be CPS-only.</summary>
     public static string? ForCourse(IEnumerable<CourseSection> sections)
     {
-        var anyTrue = false;
-        var anyFalse = false;
-        var anyUnknown = false;
+        var anyCps = false;
+        var allCps = true;
         foreach (var section in sections)
         {
-            switch (section.CpsOnly)
-            {
-                case true: anyTrue = true; break;
-                case false: anyFalse = true; break;
-                default: anyUnknown = true; break;
-            }
+            var cps = section.CpsOnly == true;
+            anyCps |= cps;
+            allCps &= cps;
         }
-        if (!anyTrue) return null;
-        if (anyFalse) return Some;
-        return anyUnknown ? null : Restricted;
+        if (!anyCps) return null;
+        return allCps ? Restricted : Some;
     }
 
-    /// <summary>True when every section is known and CPS-only, false when every section is known and one is not, null when any section is unknown.</summary>
+    /// <summary>One known non-CPS section rules out an all-CPS course even if others are unknown.</summary>
     public static bool? Flag(IReadOnlyList<CourseSection> sections)
     {
         if (sections.Count == 0) return null;
-        var all = true;
+        bool? all = true;
         foreach (var section in sections)
         {
-            if (section.CpsOnly is not bool value) return null;
-            all &= value;
+            var cps = section.CpsOnly;
+            if (cps == false) return false;
+            if (cps is null) all = null;
         }
         return all;
     }

@@ -12,24 +12,31 @@ namespace TermOrganize;
 /// <summary>The course page the Mac opens in its own window, also used as the search preview.</summary>
 internal static class CourseDetail
 {
-    private static readonly HashSet<string> Busy = new(StringComparer.Ordinal);
+    private static readonly SharedRequests Requests = new();
 
-    // The course each host was last asked to show. A slow Banner lookup checks this
+    // What each host was last asked to show. A slow Banner lookup checks its ticket
     // before it writes, so fast navigation never shows the wrong course.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Grid, System.Runtime.CompilerServices.StrongBox<CourseKey>> Showing = new();
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Grid, CoursePreview> Previews = new();
 
-    private static bool IsShowing(Grid host, CourseKey key) =>
-        Showing.TryGetValue(host, out var box) && box.Value == key;
+    private static CoursePreview PreviewFor(Grid host) => Previews.GetOrCreateValue(host);
 
-    public static void Show(Grid host, AppSession session, CourseKey key, bool inWindow, bool allowLiveRefresh = true)
+    /// <summary>Call before the host shows anything other than a course.</summary>
+    public static void Leave(Grid host) => PreviewFor(host).Leave();
+
+    public static void Show(Grid host, AppSession session, CourseKey key, bool inWindow)
     {
-        Showing.AddOrUpdate(host, new System.Runtime.CompilerServices.StrongBox<CourseKey>(key));
-        var index = session.Index;
-        if (index is null)
+        if (session.Index is not CatalogIndex index)
         {
+            Leave(host);
             Chrome.Fill(host, key.ToString(), "The catalog is still loading.");
             return;
         }
+        Render(host, session, PreviewFor(host).Begin(index.Term.Code, key), index, inWindow, allowLiveRefresh: true);
+    }
+
+    private static void Render(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index, bool inWindow, bool allowLiveRefresh)
+    {
+        var key = ticket.Key;
         var course = index.Course(key);
         if (course is null)
         {
@@ -51,7 +58,7 @@ internal static class CourseDetail
             }
 
             Chrome.Fill(host, key.ToString(), "Checking Banner\u2019s catalog\u2026");
-            _ = LoadMissingCourseAsync(host, session, key, index, inWindow);
+            _ = LoadMissingCourseAsync(host, session, ticket, index, inWindow);
             return;
         }
         session.Store.RecordView(key, index.Term.Code);
@@ -85,7 +92,7 @@ internal static class CourseDetail
             session.Store.AddCourse(key, plan.Id, credits: course.IsVariableCredit ? course.StartingCredits : null);
         };
         var refresh = new Button { Content = "Refresh seats" };
-        refresh.Click += async (_, _) => await RefreshAsync(host, session, course, index.Term.Code, inWindow);
+        refresh.Click += async (_, _) => await RefreshAsync(host, session, course, ticket, inWindow);
         actions.Children.Add(save);
         actions.Children.Add(add);
         actions.Children.Add(refresh);
@@ -119,10 +126,10 @@ internal static class CourseDetail
             || index.Sections(key).Any(section => section.Instructors is null)
             || index.Sections(key).Any(section => section.Restrictions is null)
             || (course.SpecialTopics && index.Sections(key).Any(section => string.IsNullOrWhiteSpace(section.Description)));
-        if (session.Store.Preferences.AutoRefreshSeats)
-            _ = RefreshAsync(host, session, course, index.Term.Code, inWindow);
+        if (session.Store.Preferences.AutoRefreshSeats || Requests.IsRunning(RefreshToken(ticket)))
+            _ = RefreshAsync(host, session, course, ticket, inWindow);
         else if (needsDetails)
-            _ = DetailsAsync(host, session, course, index.Term.Code, index.Sections(key).FirstOrDefault()?.Crn, inWindow);
+            _ = DetailsAsync(host, session, course, ticket, index.Sections(key).FirstOrDefault()?.Crn, inWindow);
     }
 
     private static ListView SectionsList(AppSession session, IReadOnlyList<CourseSection> sections, string title, string term)
@@ -151,70 +158,61 @@ internal static class CourseDetail
         return list;
     }
 
-    private static async Task RefreshAsync(Grid host, AppSession session, Course course, string term, bool inWindow)
+    private static string RefreshToken(CoursePreview.Ticket ticket) => ticket.Term + "|" + ticket.Key;
+
+    private static Task RefreshAsync(Grid host, AppSession session, Course course, CoursePreview.Ticket ticket, bool inWindow)
     {
-        var token = term + "|" + course.Key;
-        if (!Busy.Add(token)) return;
-        try
-        {
-            var live = await BannerClient.Shared.FetchSectionsAsync(term, [course.Key]);
-            if (live.TryGetValue(course.Key, out var banner))
-            {
-                try
-                {
-                    await BannerClient.Shared.AttachFacultyAsync(term, banner, 12);
-                }
-                catch (BannerException)
-                {
-                    // Seat counts still apply when the faculty endpoint is down.
-                }
-                session.RefreshCourse(course.Key, banner);
-                var current = session.Course(course.Key) ?? course;
-                try
-                {
-                    await FillDetailsAsync(session, current, term, banner.FirstOrDefault()?.CourseReferenceNumber);
-                }
-                catch (BannerException)
-                {
-                    // Sections are already refreshed. The description can load on the next open.
-                }
-                Show(host, session, course.Key, inWindow, allowLiveRefresh: false);
-            }
-        }
-        catch (Exception ex)
-        {
-            if (host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel header })
-                header.Children.Insert(0, Chrome.Body("Banner didn\u2019t answer: " + ex.Message));
-        }
-        finally
-        {
-            Busy.Remove(token);
-        }
+        var request = Requests.Run(RefreshToken(ticket), () => FetchRefreshAsync(session, course, ticket.Term));
+        return ApplyWhenDone(host, session, ticket, request, inWindow, "Banner didn\u2019t answer: ");
     }
 
-    private static async Task DetailsAsync(Grid host, AppSession session, Course course, string term, string? crn, bool inWindow)
+    private static Task DetailsAsync(Grid host, AppSession session, Course course, CoursePreview.Ticket ticket, string? crn, bool inWindow)
     {
-        var token = "details|" + term + "|" + course.Key;
-        if (!Busy.Add(token)) return;
+        var request = Requests.Run("details|" + RefreshToken(ticket), () => FillDetailsAsync(session, course, ticket.Term, crn));
+        return ApplyWhenDone(host, session, ticket, request, inWindow, "Banner didn\u2019t return the description: ");
+    }
+
+    private static Task ApplyWhenDone(Grid host, AppSession session, CoursePreview.Ticket ticket, Task request, bool inWindow, string failure) =>
+        PreviewFor(host).ApplyAsync(ticket, request, () => session.Index?.Term.Code, error =>
+        {
+            if (session.Index is not CatalogIndex index) return;
+            // Drawing again first also clears an earlier failure line.
+            Render(host, session, ticket, index, inWindow, allowLiveRefresh: false);
+            if (error is not null && host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel header })
+                header.Children.Insert(0, Chrome.Body(failure + error.Message));
+        });
+
+    private static bool IsTerm(AppSession session, string term) => session.Index?.Term.Code == term;
+
+    private static async Task FetchRefreshAsync(AppSession session, Course course, string term)
+    {
+        var live = await BannerClient.Shared.FetchSectionsAsync(term, [course.Key]);
+        if (!live.TryGetValue(course.Key, out var banner)) return;
         try
         {
-            await FillDetailsAsync(session, course, term, crn);
-            Show(host, session, course.Key, inWindow, allowLiveRefresh: false);
+            await BannerClient.Shared.AttachFacultyAsync(term, banner, 12);
         }
-        catch (BannerException ex)
+        catch (BannerException)
         {
-            if (host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel header })
-                header.Children.Insert(0, Chrome.Body("Banner didn\u2019t return the description: " + ex.Message));
+            // Seat counts still apply when the faculty endpoint is down.
         }
-        finally
+        // The session writes to its current catalog, which may be another term by now.
+        if (!IsTerm(session, term)) return;
+        session.RefreshCourse(course.Key, banner);
+        var current = session.Course(course.Key) ?? course;
+        try
         {
-            Busy.Remove(token);
+            await FillDetailsAsync(session, current, term, banner.FirstOrDefault()?.CourseReferenceNumber);
+        }
+        catch (BannerException)
+        {
+            // Sections are already refreshed. The description can load on the next open.
         }
     }
 
     private static async Task FillDetailsAsync(AppSession session, Course course, string term, string? crn)
     {
-        if (session.Index is null) return;
+        if (session.Index is null || !IsTerm(session, term)) return;
         var changed = false;
         if ((!course.DetailsLoaded || !course.DescriptionLoaded || string.IsNullOrWhiteSpace(course.Description)) && crn is not null)
         {
@@ -225,6 +223,7 @@ internal static class CourseDetail
                 new BannerParsers.SubjectLookup(session.Index.Catalog.Subjects));
             CatalogBuilder.ApplyCourseDetails(course, detailed);
             changed = true;
+            if (!IsTerm(session, term)) return;
         }
         var sections = session.Index.Sections(course.Key);
         if (course.SpecialTopics)
@@ -261,8 +260,9 @@ internal static class CourseDetail
                 catch (Exception) { }
             }
         }
+        if (!IsTerm(session, term)) return;
         if (await FillRestrictionsAsync(session, course.Key, term)) changed = true;
-        if (!changed) return;
+        if (!changed || !IsTerm(session, term)) return;
         session.Index.Catalog.RecomputePostreqs();
         try { TermCatalogCache.Save(session.Index.Catalog); } catch (Exception) { }
     }
@@ -301,14 +301,16 @@ internal static class CourseDetail
         return (null, null);
     }
 
-    private static async Task LoadMissingCourseAsync(Grid host, AppSession session, CourseKey key, CatalogIndex index, bool inWindow)
+    private static async Task LoadMissingCourseAsync(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index, bool inWindow)
     {
-        var termCode = index.Term.Code;
+        var key = ticket.Key;
+        var termCode = ticket.Term;
+        bool IsCurrent() => PreviewFor(host).IsCurrent(ticket, session.Index?.Term.Code);
         const string NotListed = "Banner\u2019s recent course catalogs don\u2019t list it either, so the course code may have changed.";
         try
         {
             var exists = await BannerClient.Shared.CatalogListsAsync(key, termCode);
-            if (!IsShowing(host, key)) return;
+            if (!IsCurrent()) return;
             if (!exists)
             {
                 Chrome.Fill(host, $"{key} Isn\u2019t Offered in {index.Term.Name}", NotListed);
@@ -318,7 +320,7 @@ internal static class CourseDetail
                 key,
                 termCode,
                 _ => Task.FromResult(new BannerParsers.SubjectLookup(index.Catalog.Subjects)));
-            if (!IsShowing(host, key)) return;
+            if (!IsCurrent()) return;
             if (info is null)
             {
                 Chrome.Fill(host, $"{key} Isn\u2019t Offered in {index.Term.Name}", NotListed);
@@ -328,7 +330,7 @@ internal static class CourseDetail
         }
         catch (Exception ex)
         {
-            if (!IsShowing(host, key)) return;
+            if (!IsCurrent()) return;
             // A failed request says nothing about whether the course is offered.
             Chrome.Fill(host, $"{key} \u00b7 Couldn\u2019t check {index.Term.Name}", "Banner\u2019s course catalog didn\u2019t answer, so the course\u2019s details couldn\u2019t be checked. Check your connection and open the course again. (" + ex.Message + ")");
         }

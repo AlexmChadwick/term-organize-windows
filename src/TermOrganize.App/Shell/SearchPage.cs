@@ -104,7 +104,7 @@ public sealed class SearchPage : UserControl
         var index = _session.Index;
         if (index is null)
         {
-            Chrome.Fill(_detail, "Catalog", _session.Error ?? "Loading the catalog\u2026");
+            ShowMessage("Catalog", _session.Error ?? "Loading the catalog\u2026");
             return;
         }
         ReadQuickFilters();
@@ -126,9 +126,9 @@ public sealed class SearchPage : UserControl
         else if (rows.Count > 0)
             ShowCourse((CourseKey)rows[0].Tag);
         else if (_response.Instructors.Count > 0)
-            Chrome.Fill(_detail, "Professors", "Select a professor to see their sections and weekly schedule.");
+            ShowMessage("Professors", "Select a professor to see their sections and weekly schedule.");
         else if (text.Trim().Length > 0)
-            Chrome.Fill(_detail, "No matches", "Try a course code, a nickname like orgo or linalg, or a professor\u2019s last name.");
+            ShowMessage("No matches", "Try a course code, a nickname like orgo or linalg, or a professor\u2019s last name.");
         else
             ShowEmpty();
         if (text.Trim().Length >= 2) _session.Store.RecordSearch(text);
@@ -152,6 +152,12 @@ public sealed class SearchPage : UserControl
     }
 
     public void ShowCourse(CourseKey key) => CourseDetail.Show(_detail, _session, key, inWindow: false);
+
+    private void ShowMessage(string title, string message)
+    {
+        CourseDetail.Leave(_detail);
+        Chrome.Fill(_detail, title, message);
+    }
 
     private void Apply()
     {
@@ -416,7 +422,7 @@ public sealed class SearchPage : UserControl
     {
         if (_session.Index is null)
         {
-            Chrome.Fill(_detail, "Catalog", _session.Error ?? "Loading the catalog\u2026");
+            ShowMessage("Catalog", _session.Error ?? "Loading the catalog\u2026");
             return;
         }
         var panel = new StackPanel { Spacing = 8 };
@@ -428,6 +434,7 @@ public sealed class SearchPage : UserControl
             button.Click += (_, _) => Run(example.Caption);
             panel.Children.Add(button);
         }
+        CourseDetail.Leave(_detail);
         _detail.Children.Clear();
         _detail.RowDefinitions.Clear();
         _detail.Children.Add(panel);

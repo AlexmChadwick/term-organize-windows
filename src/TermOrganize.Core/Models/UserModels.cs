@@ -191,10 +191,23 @@ public sealed class WatchItem
     public string CourseTitle { get; set; } = "";
     public string SectionLabel { get; set; } = "";
     public DateTimeOffset AddedAt { get; set; } = DateTimeOffset.UtcNow;
-    public int LastSeatsRemaining { get; set; }
+
+    // Swift reads lastSeatsRemaining as immediately available seats. Keep the raw
+    // Banner count separately for Windows, including when reading older Windows files.
+    public WatchItem() { }
+
+    [JsonConstructor]
+    internal WatchItem(int openSeats, int? lastRawSeatsRemaining) =>
+        LastSeatsRemaining = lastRawSeatsRemaining ?? openSeats;
+
+    [JsonIgnore] public int LastSeatsRemaining { get; set; }
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal int? LastRawSeatsRemaining => LastSeatsRemaining == OpenSeats ? null : LastSeatsRemaining;
+
     public int LastWaitlistRemaining { get; set; }
     public int LastWaitlistCount { get; set; }
-    [JsonIgnore] public int OpenSeats => LastWaitlistCount > 0 ? 0 : Math.Max(0, LastSeatsRemaining);
+    [JsonPropertyName("lastSeatsRemaining")]
+    public int OpenSeats => LastWaitlistCount > 0 ? 0 : Math.Max(0, LastSeatsRemaining);
     public int SeatCapacity { get; set; }
     public DateTimeOffset? LastCheckedAt { get; set; }
     public bool NotifyOnWaitlist { get; set; }

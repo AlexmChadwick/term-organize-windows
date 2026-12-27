@@ -24,6 +24,7 @@ public sealed class SearchPage : UserControl
     private readonly RadioButton _divisionAll = new() { Content = "All", IsChecked = true };
     private readonly RadioButton _divisionUndergrad = new() { Content = "Undergrad" };
     private readonly RadioButton _divisionGrad = new() { Content = "Grad" };
+    private readonly WrapLayout _hits = new();
     private readonly SortableTable _results = new();
     private readonly Grid _detail = new() { Padding = new Thickness(24, 0, 24, 0) };
     private SearchFilters _filters = new();
@@ -58,8 +59,11 @@ public sealed class SearchPage : UserControl
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         left.Children.Add(_query);
-        Grid.SetRow(filters, 1);
-        left.Children.Add(filters);
+        var controls = new StackPanel { Spacing = 8 };
+        controls.Children.Add(filters);
+        controls.Children.Add(new ScrollViewer { Content = _hits, MaxHeight = 112 });
+        Grid.SetRow(controls, 1);
+        left.Children.Add(controls);
         Grid.SetRow(_results, 2);
         left.Children.Add(_results);
         Content = new PaneSplit(left, _detail, 420) { Padding = Chrome.PagePadding };
@@ -105,6 +109,7 @@ public sealed class SearchPage : UserControl
         }
         ReadQuickFilters();
         _response = SearchEngine.Search(text, index, _filters);
+        ShowHits(_response);
         var savedAt = new Dictionary<CourseKey, DateTimeOffset>();
         foreach (var item in _session.Store.SavedCourses(index.Term.Code)) savedAt[item.Key] = item.SavedAt;
         var rows = new List<SortableTable.Row>();
@@ -120,11 +125,30 @@ public sealed class SearchPage : UserControl
             ShowCourse(section.CourseKey);
         else if (rows.Count > 0)
             ShowCourse((CourseKey)rows[0].Tag);
+        else if (_response.Instructors.Count > 0)
+            Chrome.Fill(_detail, "Professors", "Select a professor to see their sections and weekly schedule.");
         else if (text.Trim().Length > 0)
             Chrome.Fill(_detail, "No matches", "Try a course code, a nickname like orgo or linalg, or a professor\u2019s last name.");
         else
             ShowEmpty();
         if (text.Trim().Length >= 2) _session.Store.RecordSearch(text);
+    }
+
+    private void ShowHits(SearchResponse response)
+    {
+        _hits.Children.Clear();
+        if (response.CrnMatch is CourseSection section)
+        {
+            var button = new Button { Content = $"CRN {section.Crn} · {section.CourseKey} · {section.SectionNumber}" };
+            button.Click += (_, _) => CourseWindow.Open(_session, section.CourseKey);
+            _hits.Children.Add(button);
+        }
+        foreach (var instructor in response.Instructors)
+        {
+            var button = new Button { Content = $"Professor {instructor.DisplayName}" };
+            button.Click += (_, _) => ProfessorWindow.Open(_session, ProfessorDirectoryEntry.FromSummary(instructor));
+            _hits.Children.Add(button);
+        }
     }
 
     public void ShowCourse(CourseKey key) => CourseDetail.Show(_detail, _session, key, inWindow: false);

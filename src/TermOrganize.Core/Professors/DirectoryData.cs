@@ -25,16 +25,18 @@ public sealed class ProfessorDirectoryEntry : IEquatable<ProfessorDirectoryEntry
     public static List<ProfessorDirectoryEntry> Build(CatalogIndex index)
     {
         var order = StringComparer.Create(CultureInfo.CurrentCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
-        return index.Instructors.Select(summary => new ProfessorDirectoryEntry
-        {
-            Id = summary.Name,
-            DisplayName = summary.DisplayName,
-            SectionCount = summary.Crns.Count,
-            CourseSummary = SummarizeCourses(summary.CourseKeys),
-            Letter = LetterFor(summary.Name),
-            SearchText = Fold($"{summary.DisplayName} {summary.Name} {string.Join(" ", summary.CourseKeys)}"),
-        }).OrderBy(entry => entry.Id, order).ToList();
+        return index.Instructors.Select(FromSummary).OrderBy(entry => entry.Id, order).ToList();
     }
+
+    public static ProfessorDirectoryEntry FromSummary(InstructorSummary summary) => new()
+    {
+        Id = summary.Name,
+        DisplayName = summary.DisplayName,
+        SectionCount = summary.Crns.Count,
+        CourseSummary = SummarizeCourses(summary.CourseKeys),
+        Letter = LetterFor(summary.Name),
+        SearchText = Fold($"{summary.DisplayName} {summary.Name} {string.Join(" ", summary.CourseKeys)}"),
+    };
 
     private static string SummarizeCourses(IReadOnlyList<CourseKey> keys)
     {

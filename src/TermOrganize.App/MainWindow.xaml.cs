@@ -249,21 +249,24 @@ public sealed partial class MainWindow : Window
             _fillingTerms = true;
             TermPicker.SelectedItem = choice;
             _fillingTerms = false;
-            await SelectTermAsync(choice);
+            // The picker may have moved on while this term downloaded.
+            if (!await SelectTermAsync(choice)) return;
         }
-        if (session.Index?.Term.Code == item.TermCode) CourseWindow.Open(session, item.CourseKey);
+        if (session.Index?.Term.Code == item.TermCode) CourseWindow.Open(session, item.CourseKey, item.TermCode);
     }
 
-    private async Task SelectTermAsync(TermChoice choice)
+    /// <summary>False when a later selection replaced this one.</summary>
+    private async Task<bool> SelectTermAsync(TermChoice choice)
     {
         var generation = ++_termGeneration;
         App.Session.Store.ReplacePreferences(CopyPrefs(prefs => prefs.SelectedTermCode = choice.Term.Code));
-        await App.Session.SelectAsync(choice.Term, progress: text => DispatcherQueue.TryEnqueue(() =>
+        var current = await App.Session.SelectAsync(choice.Term, progress: text => DispatcherQueue.TryEnqueue(() =>
         {
             if (generation == _termGeneration) SetStatus(text);
         }));
-        if (generation != _termGeneration) return;
+        if (!current || generation != _termGeneration) return false;
         Show(_area);
+        return true;
     }
 
     private async Task ReloadTermAsync()

@@ -7,12 +7,12 @@ namespace TermOrganize;
 
 public sealed class AppSession
 {
-    private readonly Dictionary<string, CatalogIndex> _indexes = new(StringComparer.Ordinal);
+    private readonly CatalogSession _catalogs = new();
 
     public UserDataStore Store { get; } = new();
-    public CatalogIndex? Index { get; private set; }
-    public Term? Term { get; private set; }
-    public string? Error { get; private set; }
+    public CatalogIndex? Index => _catalogs.Index;
+    public Term? Term => _catalogs.Term;
+    public string? Error => _catalogs.Error;
     public IReadOnlyList<Term> KnownTerms { get; private set; } = [];
     public event Action? Changed;
     /// <summary>Increments when UserData.json is reloaded after another process writes it.</summary>
@@ -32,17 +32,16 @@ public sealed class AppSession
 
     public async Task LoadAsync()
     {
+        var selection = _catalogs.Begin();
         try
         {
             var catalog = await Task.Run(() => OpenStartupCatalog(Store.Preferences.SelectedTermCode)).ConfigureAwait(false);
-            Remember(catalog);
-            Error = null;
+            Publish(selection, CatalogIndex.Build(catalog));
         }
         catch (Exception ex)
         {
-            Error = ex.Message;
+            if (_catalogs.Fail(selection, null, ex.Message)) Changed?.Invoke();
         }
-        Changed?.Invoke();
     }
 
     public void RememberTerms(IReadOnlyList<Term> terms) => KnownTerms = terms;
@@ -50,32 +49,22 @@ public sealed class AppSession
     /// <summary>
     /// Switches to a Banner term. A term already in memory, in the download cache, or
     /// bundled with the app opens immediately. Anything else is downloaded and kept.
+    /// Returns false when a later selection replaced this one, which then changes nothing on screen.
     /// </summary>
-    public async Task SelectAsync(Term term, bool force = false, Action<string>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<bool> SelectAsync(Term term, bool force = false, Action<string>? progress = null, CancellationToken cancellationToken = default)
     {
-        if (!force && _indexes.TryGetValue(term.Code, out var loaded))
-        {
-            Use(loaded, null);
-            return;
-        }
+        var selection = _catalogs.Begin();
+        if (!force && _catalogs.IndexFor(term.Code) is CatalogIndex loaded) return Publish(selection, loaded);
         if (!force)
         {
             TermCatalog? disk = null;
             try { disk = TermCatalogCache.TryLoad(term.Code); }
             catch (Exception) { disk = null; }
-            if (disk is not null)
-            {
-                Remember(disk);
-                return;
-            }
+            if (disk is not null) return Publish(selection, CatalogIndex.Build(disk));
             try
             {
                 var bundled = BundledCatalog.TryLoad(term.Code);
-                if (bundled is not null)
-                {
-                    Remember(bundled);
-                    return;
-                }
+                if (bundled is not null) return Publish(selection, CatalogIndex.Build(bundled));
             }
             catch (Exception) { /* a damaged snapshot falls through to Banner */ }
         }
@@ -86,36 +75,31 @@ public sealed class AppSession
                 term,
                 progress: (done, total) => progress?.Invoke(total <= 0 ? $"Downloading {term.Name}\u2026" : $"Downloading {term.Name}\u2026 {done:N0} sections"),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
-            Remember(catalog);
+            return Publish(selection, CatalogIndex.Build(catalog));
         }
         catch (Exception ex)
         {
-            Index = null;
-            Term = term;
-            Error = $"Couldn\u2019t download {term.Name}. {ex.Message}";
+            if (!_catalogs.Fail(selection, term, $"Couldn\u2019t download {term.Name}. {ex.Message}")) return false;
             Changed?.Invoke();
+            return true;
         }
     }
 
     public Course? Course(CourseKey key) => Index?.Course(key);
 
     /// <summary>Every term kept in memory, newest code first, for NUpath lookups.</summary>
-    public IReadOnlyList<CatalogIndex> IndexesNewestFirst() =>
-        _indexes.Values.OrderByDescending(index => index.Term.Code, StringComparer.Ordinal).ToList();
+    public IReadOnlyList<CatalogIndex> IndexesNewestFirst() => _catalogs.NewestFirst();
+
+    /// <summary>One term's catalog, whether or not it is the selected term.</summary>
+    public CatalogIndex? IndexFor(string? termCode) => _catalogs.IndexFor(termCode);
 
     /// <summary>
-    /// Replaces one course's sections with a live Banner response and rebuilds the lookup tables.
+    /// Replaces one course's sections in one term with a live Banner response and rebuilds the lookup tables.
     /// Seat counts, schedules, and rooms then see the same sections.
     /// </summary>
-    public void RefreshCourse(CourseKey key, IReadOnlyList<BannerSection> sections)
+    public void RefreshCourse(string termCode, CourseKey key, IReadOnlyList<BannerSection> sections)
     {
-        if (Index is null) return;
-        CatalogBuilder.ApplyCourseRefresh(Index.Catalog, key, sections);
-        var rebuilt = CatalogIndex.Build(Index.Catalog);
-        _indexes[rebuilt.Term.Code] = rebuilt;
-        Index = rebuilt;
-        Term = rebuilt.Term;
-        ClampCredits();
+        if (_catalogs.RefreshCourse(termCode, key, sections) is not null) ClampCredits();
     }
 
     public IReadOnlyList<CourseSection> Sections(CourseKey key) => Index?.Sections(key) ?? [];
@@ -142,12 +126,12 @@ public sealed class AppSession
         return BundledCatalog.Load();
     }
 
-    private void Remember(TermCatalog catalog)
+    private bool Publish(int selection, CatalogIndex index)
     {
-        var index = CatalogIndex.Build(catalog);
-        _indexes[catalog.Term.Code] = index;
-        Use(index, null);
+        if (!_catalogs.Publish(selection, index)) return false;
+        Changed?.Invoke();
         ClampCredits();
+        return true;
     }
 
     private void ClampCredits()
@@ -159,13 +143,5 @@ public sealed class AppSession
                 if (index.Course(key) is Course course) return course;
             return null;
         });
-    }
-
-    private void Use(CatalogIndex index, string? error)
-    {
-        Index = index;
-        Term = index.Term;
-        Error = error;
-        Changed?.Invoke();
     }
 }

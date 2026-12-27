@@ -10,13 +10,13 @@ namespace TermOrganize;
 /// <summary>The course page's prerequisite and corequisite trees.</summary>
 internal static class RequisiteTreeView
 {
-    public static UIElement? Build(Requisite? requisite, AppSession session, string heading)
+    public static UIElement? Build(Requisite? requisite, UserDataStore store, CatalogIndex index, string heading)
     {
-        if (requisite is null || session.Index is null) return null;
+        if (requisite is null) return null;
         var node = RequisiteNode.Create(
             requisite,
-            key => session.Index.Course(key) is not null,
-            key => session.Store.CompletionFor(key));
+            key => index.Course(key) is not null,
+            key => store.CompletionFor(key));
         if (node is null) return null;
         var panel = new StackPanel { Spacing = 4 };
         panel.Children.Add(new TextBlock { Text = heading, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });

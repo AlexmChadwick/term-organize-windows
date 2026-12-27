@@ -37,6 +37,8 @@ internal sealed class SortableTable : UserControl
     {
         public required string[] Cells { get; init; }
         public required object Tag { get; init; }
+        /// <summary>Identifies the row across refreshes, so selection, scroll position and focus survive one.</summary>
+        public string? Key { get; init; }
         /// <summary>Sort keys aligned with the columns. Null uses the cell text.</summary>
         public double?[] Sort { get; init; } = [];
     }
@@ -64,6 +66,7 @@ internal sealed class SortableTable : UserControl
     private readonly Grid _header = new() { Height = 36 };
     private IReadOnlyList<Column> _columns = [];
     private List<Row> _rows = [];
+    private List<string?> _paintedKeys = [];
     private int _sortColumn = -1;
     private bool _sortDescending;
     private bool _syncingScroll;
@@ -125,13 +128,47 @@ internal sealed class SortableTable : UserControl
         return new Size(Math.Max(0, width), Math.Max(0, height));
     }
 
-    public void Show(Column[] columns, IReadOnlyList<Row> rows)
+    public void Show(Column[] columns, IReadOnlyList<Row> rows, string? selectedKey = null)
     {
+        var sameColumns = _columns.Count == columns.Length && _columns.Zip(columns).All(pair =>
+            pair.First.Title == pair.Second.Title && pair.First.Width == pair.Second.Width && pair.First.Numeric == pair.Second.Numeric);
         _columns = columns;
         _rows = rows.ToList();
         if (_sortColumn >= _columns.Count) _sortColumn = -1;
+        if (!sameColumns) PaintHeader();
+        PaintRows(selectedKey);
+    }
+
+    public string? SelectedKey =>
+        _list.SelectedIndex >= 0 && _list.SelectedIndex < _paintedKeys.Count ? _paintedKeys[_list.SelectedIndex] : null;
+
+    /// <summary>Moves keyboard focus to the selected row, or to the list when nothing is selected.</summary>
+    public bool FocusSelection()
+    {
+        _list.UpdateLayout();
+        return (_list.SelectedItem is ListViewItem item && item.Focus(FocusState.Programmatic))
+            || _list.Focus(FocusState.Programmatic);
+    }
+
+    public bool HasRowFocus => ContainsFocus(_list);
+
+    internal void SortBy(int index)
+    {
+        if (_sortColumn == index) _sortDescending = !_sortDescending;
+        else
+        {
+            _sortColumn = index;
+            _sortDescending = false;
+        }
         PaintHeader();
         PaintRows();
+    }
+
+    internal bool Select(string key)
+    {
+        var index = _paintedKeys.IndexOf(key);
+        if (index >= 0) _list.SelectedIndex = index;
+        return index >= 0;
     }
 
     private void PaintHeader()
@@ -154,24 +191,14 @@ internal sealed class SortableTable : UserControl
             };
             QuietButton(button);
             var index = i;
-            button.Click += (_, _) =>
-            {
-                if (_sortColumn == index) _sortDescending = !_sortDescending;
-                else
-                {
-                    _sortColumn = index;
-                    _sortDescending = false;
-                }
-                PaintHeader();
-                PaintRows();
-            };
+            button.Click += (_, _) => SortBy(index);
             Grid.SetColumn(button, i);
             _header.Children.Add(button);
         }
         _header.Width = _columns.Sum(column => column.Width);
     }
 
-    private void PaintRows()
+    private void PaintRows(string? selectedKey = null)
     {
         IEnumerable<Row> ordered = _rows;
         if (_sortColumn >= 0 && _sortColumn < _columns.Count)
@@ -182,38 +209,91 @@ internal sealed class SortableTable : UserControl
                 ? _rows.OrderByDescending(row => Key(row, index, numeric))
                 : _rows.OrderBy(row => Key(row, index, numeric));
         }
+        var shown = ordered.ToList();
+        var keys = shown.Select(row => row.Key).ToList();
+        var keyed = keys.Count > 0 && keys.All(key => key is not null);
+        selectedKey ??= SelectedKey;
         _painting = true;
-        _list.Items.Clear();
-        foreach (var row in ordered)
+        if (keyed && keys.SequenceEqual(_paintedKeys) && _list.Items.Count == keys.Count)
         {
-            var grid = new Grid { Width = _header.Width, MinHeight = 32 };
-            for (var i = 0; i < _columns.Count; i++)
+            // The same rows in the same order keep their containers, and so their scroll position and focus.
+            for (var i = 0; i < shown.Count; i++)
             {
-                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_columns[i].Width) });
-                var text = i < row.Cells.Length ? row.Cells[i] : "";
-                var block = new TextBlock
-                {
-                    Text = text,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(8, 4, 8, 4),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = text.Contains('\n') ? TextWrapping.Wrap : TextWrapping.NoWrap,
-                    MaxLines = text.Contains('\n') ? 3 : 1,
-                };
-                Grid.SetColumn(block, i);
-                grid.Children.Add(block);
+                if (_list.Items[i] is not ListViewItem item) continue;
+                item.Tag = shown[i].Tag;
+                item.Content = RowContent(shown[i]);
             }
-            _list.Items.Add(new ListViewItem
+            SelectPainted(selectedKey);
+        }
+        else
+        {
+            var restore = keyed && keys.Intersect(_paintedKeys).Any();
+            var focused = restore && ContainsFocus(_list);
+            var across = _bodyScroll?.HorizontalOffset;
+            var down = _bodyScroll?.VerticalOffset;
+            _list.Items.Clear();
+            _paintedKeys = keys;
+            foreach (var row in shown)
             {
-                Content = grid,
-                Tag = row.Tag,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(0),
-            });
+                _list.Items.Add(new ListViewItem
+                {
+                    Content = RowContent(row),
+                    Tag = row.Tag,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    Padding = new Thickness(0),
+                });
+            }
+            if (keyed) SelectPainted(selectedKey);
+            if (restore)
+            {
+                _list.UpdateLayout();
+                _bodyScroll?.ChangeView(across, down, null, true);
+                if (focused) FocusSelection();
+            }
         }
         _empty.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _painting = false;
         AttachBodyScroll();
+    }
+
+    private void SelectPainted(string? key)
+    {
+        var index = key is null ? -1 : _paintedKeys.IndexOf(key);
+        if (_list.SelectedIndex != index) _list.SelectedIndex = index;
+    }
+
+    private Grid RowContent(Row row)
+    {
+        var grid = new Grid { Width = _header.Width, MinHeight = 32 };
+        for (var i = 0; i < _columns.Count; i++)
+        {
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(_columns[i].Width) });
+            var text = i < row.Cells.Length ? row.Cells[i] : "";
+            var block = new TextBlock
+            {
+                Text = text,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 4, 8, 4),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = text.Contains('\n') ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                MaxLines = text.Contains('\n') ? 3 : 1,
+            };
+            Grid.SetColumn(block, i);
+            grid.Children.Add(block);
+        }
+        return grid;
+    }
+
+    internal static bool ContainsFocus(UIElement root)
+    {
+        if (root.XamlRoot is null) return false;
+        var element = FocusManager.GetFocusedElement(root.XamlRoot) as DependencyObject;
+        while (element is not null)
+        {
+            if (ReferenceEquals(element, root)) return true;
+            element = VisualTreeHelper.GetParent(element);
+        }
+        return false;
     }
 
     /// <summary>The list's own scroller moves the header. Arrow keys stay inside the list.</summary>

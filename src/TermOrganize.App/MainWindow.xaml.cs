@@ -194,6 +194,16 @@ public sealed partial class MainWindow : Window
             foreach (var term in BundledCatalog.PickerTerms(session.Term, []))
                 TermPicker.Items.Add(new TermChoice(term));
         }
+        if (_area == "watch" && Host.Children.FirstOrDefault() is WatchPage watch)
+        {
+            // Another process's check or edit refreshes the rows without replacing the page.
+            _shownIndex = session.Index;
+            _shownError = session.Error;
+            _shownDataRevision = session.ExternalDataRevision;
+            watch.Show();
+            RefreshUpNext();
+            return;
+        }
         if (!ReferenceEquals(_shownIndex, session.Index) || _shownError != session.Error || _shownDataRevision != session.ExternalDataRevision)
             Show(_area);
         else
@@ -676,6 +686,15 @@ public sealed partial class MainWindow : Window
                 break;
         }
         ClearCaptureFocus();
+    }
+
+    public async Task VerifyWatchRefreshAsync()
+    {
+        if (App.Session.Index is null) return;
+        SeedWatchItems();
+        Select("watch");
+        await Task.Delay(100);
+        if (Host.Children.FirstOrDefault() is WatchPage watch) await watch.VerifyRefreshAsync();
     }
 
     public void ApplyCaptureTheme(ElementTheme theme) => ApplyTheme(theme);

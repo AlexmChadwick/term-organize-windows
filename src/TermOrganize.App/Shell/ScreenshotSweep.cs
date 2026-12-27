@@ -237,6 +237,7 @@ internal static class ScreenshotSweep
             }
         }
         window.HideCaptureOverlay();
+        await window.VerifyWatchRefreshAsync();
         Log("capture finished");
     }
 

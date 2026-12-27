@@ -15,6 +15,11 @@ public sealed class WatchPage : UserControl
     private readonly SortableTable _table = new();
     private readonly StackPanel _detail = new() { Spacing = 8 };
     private readonly WeekCalendarView _week = new();
+    // These stay in place while a check refreshes the text above them, so keyboard focus is kept.
+    private readonly StackPanel _facts = new() { Spacing = 8 };
+    private readonly CheckBox _alerts = new() { Content = "Also alert for a waitlist spot" };
+    private readonly WrapLayout _actions = new() { Spacing = 8 };
+    private bool _syncingAlerts;
     private WatchItem? _selected;
 
     public WatchPage(AppSession session, MainWindow window)
@@ -50,6 +55,7 @@ public sealed class WatchPage : UserControl
         {
             if (tag is WatchItem item) await window.OpenWatchAsync(item);
         };
+        BuildDetailControls();
         Show();
     }
 
@@ -75,9 +81,8 @@ public sealed class WatchPage : UserControl
             PaintEmpty();
             return;
         }
-        var rows = items.Select(Row).ToList();
-        _table.Show(Columns(), rows);
         _selected = items.FirstOrDefault(item => item.Id == _selected?.Id) ?? items[0];
+        _table.Show(Columns(), items.Select(Row).ToList(), _selected.Id);
         PaintDetail();
     }
 
@@ -96,6 +101,7 @@ public sealed class WatchPage : UserControl
         return new SortableTable.Row
         {
             Tag = item,
+            Key = item.Id,
             Cells =
             [
                 item.CourseKey.ToString(),
@@ -135,42 +141,19 @@ public sealed class WatchPage : UserControl
         _detail.Children.Add(find);
     }
 
-    private void PaintDetail()
+    private void BuildDetailControls()
     {
-        _detail.Children.Clear();
-        if (_selected is not WatchItem item)
-        {
-            PaintEmpty();
-            return;
-        }
-        var loaded = _session.Index is not null && _session.Index.Term.Code == item.TermCode;
-        var section = loaded ? _session.Index!.Section(item.Crn) : null;
-        var status = WatchlistStatusInfo.For(item, item.MissingFromLastCheck ?? (loaded && section is null));
-        _detail.Children.Add(Chrome.Heading(item.CourseKey.ToString()));
-        _detail.Children.Add(Chrome.Body(item.CourseTitle));
-        _detail.Children.Add(Chrome.Body($"{item.SectionLabel} \u00b7 CRN {item.Crn}"));
-        _detail.Children.Add(new TextBlock
-        {
-            Text = status.Detail(item),
-            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap,
-        });
-        if (section is not null)
-        {
-            _detail.Children.Add(Chrome.Body(section.ScheduleSummary));
-            _detail.Children.Add(Chrome.Body(section.InstructorLabel));
-            _detail.Children.Add(Chrome.Body(Places(section)));
-        }
-        var alerts = new CheckBox { Content = "Also alert for a waitlist spot", IsChecked = item.NotifyOnWaitlist };
-        alerts.Checked += (_, _) => SaveAlert(item, true);
-        alerts.Unchecked += (_, _) => SaveAlert(item, false);
-        _detail.Children.Add(alerts);
-        var actions = new WrapLayout { Spacing = 8 };
+        _alerts.Checked += (_, _) => SaveAlert(true);
+        _alerts.Unchecked += (_, _) => SaveAlert(false);
         var open = new Button { Content = "Open course" };
-        open.Click += async (_, _) => await _window.OpenWatchAsync(item);
+        open.Click += async (_, _) =>
+        {
+            if (_selected is WatchItem item) await _window.OpenWatchAsync(item);
+        };
         var copy = new Button { Content = "Copy CRN" };
         copy.Click += (_, _) =>
         {
+            if (_selected is not WatchItem item) return;
             var package = new DataPackage();
             package.SetText(item.Crn);
             Clipboard.SetContent(package);
@@ -179,14 +162,55 @@ public sealed class WatchPage : UserControl
         var stop = new Button { Content = "Stop watching" };
         stop.Click += (_, _) =>
         {
+            if (_selected is not WatchItem item) return;
             _session.Store.Unwatch(item.Crn, item.TermCode);
             _selected = null;
             Show();
+            // Leave this button, so a second key press does not remove the next watch.
+            if (_selected is not null) _table.FocusSelection();
         };
-        actions.Children.Add(open);
-        actions.Children.Add(copy);
-        actions.Children.Add(stop);
-        _detail.Children.Add(actions);
+        _actions.Children.Add(open);
+        _actions.Children.Add(copy);
+        _actions.Children.Add(stop);
+    }
+
+    private void PaintDetail()
+    {
+        if (_selected is not WatchItem item)
+        {
+            PaintEmpty();
+            return;
+        }
+        var loaded = _session.Index is not null && _session.Index.Term.Code == item.TermCode;
+        var section = loaded ? _session.Index!.Section(item.Crn) : null;
+        var status = WatchlistStatusInfo.For(item, item.MissingFromLastCheck ?? (loaded && section is null));
+        if (_detail.Children.Count == 0 || !ReferenceEquals(_detail.Children[0], _facts))
+        {
+            _detail.Children.Clear();
+            _detail.Children.Add(_facts);
+            _detail.Children.Add(_alerts);
+            _detail.Children.Add(_actions);
+            _detail.Children.Add(_week);
+        }
+        _facts.Children.Clear();
+        _facts.Children.Add(Chrome.Heading(item.CourseKey.ToString()));
+        _facts.Children.Add(Chrome.Body(item.CourseTitle));
+        _facts.Children.Add(Chrome.Body($"{item.SectionLabel} \u00b7 CRN {item.Crn}"));
+        _facts.Children.Add(new TextBlock
+        {
+            Text = status.Detail(item),
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        });
+        if (section is not null)
+        {
+            _facts.Children.Add(Chrome.Body(section.ScheduleSummary));
+            _facts.Children.Add(Chrome.Body(section.InstructorLabel));
+            _facts.Children.Add(Chrome.Body(Places(section)));
+        }
+        _syncingAlerts = true;
+        _alerts.IsChecked = item.NotifyOnWaitlist;
+        _syncingAlerts = false;
         var watched = new List<CourseSection>();
         if (loaded && _session.Index is not null)
         {
@@ -197,12 +221,50 @@ public sealed class WatchPage : UserControl
             }
         }
         _week.Show(watched, key => CourseColor.ForCourse(key).Index, 8, 18, _session.Store.Preferences.ShowWeekends);
-        _detail.Children.Add(_week);
     }
 
-    private void SaveAlert(WatchItem item, bool waitlist)
+    private void SaveAlert(bool waitlist)
     {
+        if (_syncingAlerts || _selected is not WatchItem item) return;
         _session.Store.SetWaitlistAlert(item.Id, waitlist);
         Show();
+    }
+
+    /// <summary>
+    /// The UI sweep runs this on a real window: a refresh keeps the selected row and the focused control
+    /// of a sorted list, both when the rows stay put and when they change order.
+    /// </summary>
+    internal async Task VerifyRefreshAsync()
+    {
+        var items = _session.Store.Watchlist;
+        if (items.Count < 3) throw new InvalidOperationException("The watch refresh check needs three watches.");
+        var id = items[1].Id;
+        _table.SortBy(TableSortKeys.WatchNotifyColumn);
+        _table.Select(id);
+        UpdateLayout();
+        await Task.Delay(100);
+        Require(_selected?.Id == id, "selecting a row fills the detail pane");
+
+        var focused = _alerts.Focus(FocusState.Programmatic) && SortableTable.ContainsFocus(_alerts);
+        Show();
+        await Task.Delay(100);
+        Require(_table.SelectedKey == id && _selected?.Id == id, "a refresh keeps the selected row");
+        if (focused) Require(SortableTable.ContainsFocus(_alerts), "a refresh keeps focus on the waitlist checkbox");
+
+        var rowFocused = _table.FocusSelection() && _table.HasRowFocus;
+        var before = items.First(item => item.Id == id).NotifyOnWaitlist;
+        _session.Store.SetWaitlistAlert(id, !before);
+        Show();
+        await Task.Delay(100);
+        Require(_table.SelectedKey == id && _selected?.Id == id, "a reordered list keeps the selected row");
+        if (rowFocused) Require(_table.HasRowFocus, "a reordered list keeps row focus");
+        _session.Store.SetWaitlistAlert(id, before);
+        Show();
+        ScreenshotSweep.Log($"watch refresh ok (checkbox focus tested: {focused}, row focus tested: {rowFocused})");
+    }
+
+    private static void Require(bool condition, string rule)
+    {
+        if (!condition) throw new InvalidOperationException("Watch refresh check failed: " + rule + ".");
     }
 }

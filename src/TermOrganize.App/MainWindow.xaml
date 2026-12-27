@@ -31,27 +31,27 @@
 
         <MenuBar x:Name="Commands" Grid.Row="1" VerticalAlignment="Top" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
             <MenuBarItem Title="File">
-                <MenuFlyoutItem Text="New Schedule" Click="MenuNewSchedule" />
-                <MenuFlyoutItem Text="New Degree Plan" Click="MenuNewDegree" />
-                <MenuFlyoutItem Text="Import Degree Plan…" Click="MenuImport" />
-                <MenuFlyoutItem Text="Export" Click="MenuExport" />
-                <MenuFlyoutItem Text="Print…" Click="MenuPrint" />
+                <MenuFlyoutItem Text="New Schedule" Tag="new-schedule" Click="MenuNewSchedule" />
+                <MenuFlyoutItem Text="New Degree Plan" Tag="new-degree" Click="MenuNewDegree" />
+                <MenuFlyoutItem Text="Import Degree Plan…" Tag="import" Click="MenuImport" />
+                <MenuFlyoutItem Text="Export" Tag="export" Click="MenuExport" />
+                <MenuFlyoutItem Text="Print…" Tag="print" Click="MenuPrint" />
             </MenuBarItem>
             <MenuBarItem Title="View">
-                <MenuFlyoutItem Text="Search" Click="MenuSearch" />
-                <MenuFlyoutItem Text="Subjects" Click="MenuSubjects" />
-                <MenuFlyoutItem Text="Saved" Click="MenuSaved" />
-                <MenuFlyoutItem Text="Professors" Click="MenuProfessors" />
-                <MenuFlyoutItem Text="Free Rooms" Click="MenuRooms" />
-                <MenuFlyoutItem Text="Schedules" Click="MenuSchedules" />
-                <MenuFlyoutItem Text="Degree Plans" Click="MenuDegree" />
-                <MenuFlyoutItem Text="Watchlist" Click="MenuWatch" />
+                <MenuFlyoutItem Text="Search" Tag="search" Click="MenuSearch" />
+                <MenuFlyoutItem Text="Subjects" Tag="subjects" Click="MenuSubjects" />
+                <MenuFlyoutItem Text="Saved" Tag="saved" Click="MenuSaved" />
+                <MenuFlyoutItem Text="Professors" Tag="professors" Click="MenuProfessors" />
+                <MenuFlyoutItem Text="Free Rooms" Tag="rooms" Click="MenuRooms" />
+                <MenuFlyoutItem Text="Schedules" Tag="schedules" Click="MenuSchedules" />
+                <MenuFlyoutItem Text="Degree Plans" Tag="degree" Click="MenuDegree" />
+                <MenuFlyoutItem Text="Watchlist" Tag="watch" Click="MenuWatch" />
                 <MenuFlyoutSeparator />
-                <MenuFlyoutItem Text="Reload" Click="MenuReload" />
-                <MenuFlyoutItem Text="Show or Hide Sidebar" Click="MenuPane" />
+                <MenuFlyoutItem Text="Reload" Tag="reload" Click="MenuReload" />
+                <MenuFlyoutItem Text="Show or Hide Sidebar" Tag="sidebar" Click="MenuPane" />
             </MenuBarItem>
             <MenuBarItem Title="Help">
-                <MenuFlyoutItem Text="Settings" Click="MenuSettings" />
+                <MenuFlyoutItem Text="Settings" Tag="settings" Click="MenuSettings" />
             </MenuBarItem>
         </MenuBar>
 

@@ -4,6 +4,7 @@
 using H.NotifyIcon;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -446,41 +447,52 @@ public sealed partial class MainWindow : Window
     private void WireKeys()
     {
         var root = (FrameworkElement)Content;
-        void Go(VirtualKey key, string tag, VirtualKeyModifiers mods = VirtualKeyModifiers.Control)
+        // The bindings sit on the window's root. Without this, hovering anywhere shows one of them as a tooltip.
+        root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        foreach (var shortcut in ShellShortcuts.All)
         {
-            var accel = new KeyboardAccelerator { Key = key, Modifiers = mods };
-            accel.Invoked += (_, args) => { args.Handled = true; Select(tag); };
+            var modifiers = VirtualKeyModifiers.Control;
+            if (shortcut.Shift) modifiers |= VirtualKeyModifiers.Shift;
+            if (shortcut.Alt) modifiers |= VirtualKeyModifiers.Menu;
+            var accel = new KeyboardAccelerator { Key = (VirtualKey)shortcut.VirtualKey, Modifiers = modifiers };
+            accel.Invoked += (_, args) =>
+            {
+                args.Handled = true;
+                if (!IsDialogOpen(root)) RunShortcut(shortcut);
+            };
             root.KeyboardAccelerators.Add(accel);
         }
-        Go(VirtualKey.Number1, "search");
-        Go(VirtualKey.Number2, "subjects");
-        Go(VirtualKey.Number3, "saved");
-        Go(VirtualKey.Number4, "professors");
-        Go(VirtualKey.Number5, "rooms");
-        Go(VirtualKey.Number6, "schedules");
-        Go(VirtualKey.Number7, "degree");
-        Go(VirtualKey.Number8, "watch");
-        // VK_OEM_COMMA. Windows.System.VirtualKey has no OemComma member.
-        var comma = new KeyboardAccelerator { Key = (VirtualKey)188, Modifiers = VirtualKeyModifiers.Control };
-        comma.Invoked += (_, args) => { args.Handled = true; Select("settings"); };
-        root.KeyboardAccelerators.Add(comma);
-        Command(VirtualKey.N, NewSchedule);
-        Command(VirtualKey.N, NewDegree, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
-        Command(VirtualKey.O, () => _ = ImportDegreeAsync());
-        Command(VirtualKey.E, async () => await ExportAsync());
-        Command(VirtualKey.P, Print);
-        Command(VirtualKey.R, () => _ = ReloadTermAsync());
-        var pane = new KeyboardAccelerator { Key = VirtualKey.Number0, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu };
-        pane.Invoked += (_, args) => { args.Handled = true; Nav.IsPaneOpen = !Nav.IsPaneOpen; };
-        root.KeyboardAccelerators.Add(pane);
+        foreach (var item in Commands.Items.SelectMany(menu => menu.Items).OfType<MenuFlyoutItem>())
+        {
+            if (ShellShortcuts.For(item.Tag as string) is not ShellShortcut shortcut) continue;
+            item.KeyboardAcceleratorTextOverride = shortcut.Text;
+            AutomationProperties.SetAcceleratorKey(item, shortcut.Text);
+        }
     }
 
-    private void Command(VirtualKey key, Action action, VirtualKeyModifiers mods = VirtualKeyModifiers.Control)
+    private void RunShortcut(ShellShortcut shortcut)
     {
-        var accel = new KeyboardAccelerator { Key = key, Modifiers = mods };
-        accel.Invoked += (_, args) => { args.Handled = true; action(); };
-        ((FrameworkElement)Content).KeyboardAccelerators.Add(accel);
+        if (shortcut.IsPage)
+        {
+            Select(shortcut.Id);
+            return;
+        }
+        switch (shortcut.Id)
+        {
+            case ShellShortcuts.NewSchedule: NewSchedule(); break;
+            case ShellShortcuts.NewDegreePlan: NewDegree(); break;
+            case ShellShortcuts.Import: _ = ImportDegreeAsync(); break;
+            case ShellShortcuts.Export: MenuExport(this, new RoutedEventArgs()); break;
+            case ShellShortcuts.Print: Print(); break;
+            case ShellShortcuts.Reload: _ = ReloadTermAsync(); break;
+            case ShellShortcuts.Sidebar: Nav.IsPaneOpen = !Nav.IsPaneOpen; break;
+        }
     }
+
+    /// <summary>A shortcut must not replace the page or add a plan behind an open dialog.</summary>
+    private static bool IsDialogOpen(FrameworkElement root) =>
+        root.XamlRoot is XamlRoot xamlRoot
+        && VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Any(popup => popup.Child is ContentDialog);
 
     private void MenuNewSchedule(object sender, RoutedEventArgs e) => NewSchedule();
     private void MenuNewDegree(object sender, RoutedEventArgs e) => NewDegree();

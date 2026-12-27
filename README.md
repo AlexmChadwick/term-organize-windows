@@ -14,7 +14,7 @@ The window has one sidebar: Search, Subjects, Saved, Professors, Free Rooms, Sch
 
 **Seats.** A section with anyone on the waitlist is not open: a freed seat goes to the waitlist first, so the open count is zero while the waitlist count is above zero. The seat line is "Full" when no seats remain and a capacity is listed, "N seats" when no capacity is listed, and otherwise "N of M open". When a waitlist exists it adds the size, "Waitlist 7/10", or "Waitlist 7" when Banner sends a count and no capacity. The spoken seat line says "N of M seats open" with a listed capacity or "N seats open" (singular "1 seat open") when capacity is unknown. With unknown capacity, no remaining seats, and no queue, it says "No seat limit listed". A queue takes priority when seats remain or capacity is unknown, yielding "Waitlist, N of M spots taken" or "Waitlist, N waiting". With a listed capacity and no remaining seats, it says "Full", adding open waitlist spots when the waitlist capacity is listed or the number waiting when only the count is available.
 
-A watch row's detail says "N of M open" or "N open" for Open status, "Full" for Full status, and "No longer listed" for Missing status. For Waitlist status it shows the number of waitlist spots open, prefixed with "Full · " if no seats remain, or "Waitlist full" if there are no waitlist spots.
+A watch row's detail says "N of M open" or "N open" for Open status, "Full" for Full status, "No longer listed" for Missing status, and "Not checked" for a synced watch this PC has not checked yet. The first check of a synced watch records its counts and sends no alert. For Waitlist status it shows the number of waitlist spots open, prefixed with "Full · " if no seats remain, or "Waitlist full" if there are no waitlist spots.
 
 **Schedules.** Generate a week from the courses on a plan, with filters for full sections, honors, online, minimum seats, campus, and a free day. The page can copy CRNs, print, export an image, write an `.ics` file to the desktop, or add the meetings to a Windows calendar named Term Organize. If Calendar refuses the events, the app writes the `.ics` file instead. A variable-credit course has a credit box. The value has to be a whole number inside Banner's range. A blank choice uses the catalog default when that default is inside the range, otherwise the low end.
 
@@ -36,7 +36,7 @@ The app does not collect student personal data. There is no account, no analytic
 
 ## Your data
 
-Plans, the watchlist, saved courses, and settings are `%LOCALAPPDATA%\TermOrganize\UserData.json`. Settings can export and import that file. An MSIX install virtualizes `LocalApplicationData`; the path the MCP server uses is described in [docs/MCP.md](docs/MCP.md).
+Plans, the watchlist, saved courses, and settings are `%LOCALAPPDATA%\TermOrganize\UserData.json`. Settings can export and import that file. An import replaces your data, keeps the previous file as `UserData.json.bak`, and asks first if the file has entries it can't read or is missing a section you use. If it can't be saved, nothing changes. An MSIX install virtualizes `LocalApplicationData`; the path the MCP server uses is described in [docs/MCP.md](docs/MCP.md).
 
 Bundled catalogs are Fall 2026 (`term-202710`, gzip and the Mac LZFSE `.catalog`) and Spring 2027 (`term-202730.json.gz`). The loader reads gzip before `.catalog`. A fresh launch opens the newest bundled term. Live sections come from `nubanner.neu.edu`.
 

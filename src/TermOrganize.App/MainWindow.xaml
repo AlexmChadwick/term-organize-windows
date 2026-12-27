@@ -23,8 +23,8 @@
             <Grid x:Name="DragRegion" Background="Transparent" MinWidth="132">
                 <TextBlock Text="Term Organize" VerticalAlignment="Center" FontSize="12" />
             </Grid>
-            <ComboBox x:Name="TermPicker" Grid.Column="1" MinWidth="160" MaxWidth="320" Margin="12,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" PlaceholderText="Term" SelectionChanged="TermChanged" />
-            <Button x:Name="ThemeButton" Grid.Column="2" Click="ToggleTheme" VerticalAlignment="Center" Margin="0,0,8,0" AutomationProperties.Name="Theme">
+            <ComboBox x:Name="TermPicker" Grid.Column="1" MinWidth="160" MaxWidth="320" Margin="12,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" PlaceholderText="Term" AutomationProperties.Name="Term" SelectionChanged="TermChanged" />
+            <Button x:Name="ThemeButton" Grid.Column="2" Click="ToggleTheme" VerticalAlignment="Center" Margin="0,0,8,0" AutomationProperties.Name="Switch light or dark theme">
                 <FontIcon Glyph="&#xE706;" FontSize="16" />
             </Button>
         </Grid>
@@ -153,7 +153,7 @@
             <Grid x:Name="Host" />
         </NavigationView>
 
-        <TextBlock x:Name="Disclaimer" Grid.Row="3" Margin="24,12,24,16" TextWrapping="Wrap" Opacity="0.75" FontSize="12" />
+        <TextBlock x:Name="Disclaimer" AutomationProperties.LiveSetting="Polite" Grid.Row="3" Margin="24,12,24,16" TextWrapping="Wrap" Opacity="0.75" FontSize="12" />
         <Grid x:Name="CaptureLayer" Grid.RowSpan="4" Visibility="Collapsed" />
     </Grid>
 </Window>

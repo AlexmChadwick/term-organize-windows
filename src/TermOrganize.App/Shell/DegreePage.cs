@@ -28,6 +28,7 @@ public sealed class DegreePage : UserControl
     {
         _session = session;
         _window = window;
+        _plans.Named("Degree plan");
         _requirements = new DegreeRequirementsPane(session, window, PaintTerms);
         var bar = new WrapLayout { Spacing = 8 };
         bar.Children.Add(_plans);
@@ -249,6 +250,7 @@ public sealed class DegreePage : UserControl
                 foreach (var reason in suggestion.Reasons) row.Children.Add(Chrome.Body(reason));
                 var apply = new Button { Content = "Apply this move", HorizontalAlignment = HorizontalAlignment.Left };
                 var captured = suggestion;
+                apply.NamedFor("Apply this move", suggestion.Title);
                 apply.Click += (_, _) =>
                 {
                     _session.Store.UpdateDegreePlan(_plan.Id, plan => DegreePlanReordering.Apply(captured, plan));
@@ -271,7 +273,7 @@ public sealed class DegreePage : UserControl
         drop.DragOver += AcceptDegreeDrag;
         drop.Drop += (_, args) => DropDegreeCourse(args, endId, end);
         block.Children.Add(drop);
-        var remove = new Button { Content = "Remove semester", HorizontalAlignment = HorizontalAlignment.Left };
+        var remove = new Button { Content = "Remove semester", HorizontalAlignment = HorizontalAlignment.Left }.NamedFor("Remove semester", term.Name);
         var termId = term.Id;
         remove.Click += (_, _) =>
         {
@@ -325,7 +327,7 @@ public sealed class DegreePage : UserControl
         var id = course.Id;
         if (!completed)
         {
-            var mark = new Button { Content = "Mark completed" };
+            var mark = new Button { Content = "Mark completed" }.NamedFor("Mark completed", line);
             mark.Click += (_, _) =>
             {
                 if (_plan is null) return;
@@ -334,7 +336,7 @@ public sealed class DegreePage : UserControl
             };
             buttons.Children.Add(mark);
         }
-        var remove = new Button { Content = "Remove" };
+        var remove = new Button { Content = "Remove" }.NamedFor("Remove", line);
         remove.Click += (_, _) =>
         {
             if (_plan is null) return;
@@ -349,8 +351,8 @@ public sealed class DegreePage : UserControl
         row.Children.Add(buttons);
         if (course.Key is CourseKey key)
         {
-            var counts = new TextBox { PlaceholderText = "Counts as, for example CS 2500", Width = 220 };
-            var save = new Button { Content = "Save renumbering" };
+            var counts = new TextBox { PlaceholderText = "Counts as, for example CS 2500", Width = 220 }.Named($"Course that {line} counts as");
+            var save = new Button { Content = "Save renumbering" }.NamedFor("Save renumbering", line);
             save.Click += (_, _) =>
             {
                 if (_plan is null || CourseKey.Parse(counts.Text) is not CourseKey countsAs) return;
@@ -430,14 +432,14 @@ public sealed class DegreePage : UserControl
 
     private WrapLayout AddCourseRow()
     {
-        var add = new TextBox { PlaceholderText = "Add a course, such as CS 3000", MinWidth = 160 };
-        var termBox = new ComboBox { MinWidth = 140 };
+        var add = new TextBox { PlaceholderText = "Add a course, such as CS 3000", MinWidth = 160 }.Named("Course to add");
+        var termBox = new ComboBox { MinWidth = 140 }.Named("Semester for the new course");
         if (_plan is not null)
         {
             foreach (var term in _plan.Terms) termBox.Items.Add(new TermChoice(term));
             if (termBox.Items.Count > 0) termBox.SelectedIndex = termBox.Items.Count - 1;
         }
-        var button = new Button { Content = "Add" };
+        var button = new Button { Content = "Add" }.Named("Add course");
         button.Click += (_, _) =>
         {
             if (_plan is null || CourseKey.Parse(add.Text) is not CourseKey key || termBox.SelectedItem is not TermChoice choice) return;
@@ -466,10 +468,10 @@ public sealed class DegreePage : UserControl
 
     private WrapLayout AddTermRow()
     {
-        var season = new ComboBox();
+        var season = new ComboBox().Named("Season of the new semester");
         foreach (var value in Enum.GetValues<PlanSeason>()) season.Items.Add(new SeasonChoice(value));
         season.SelectedIndex = 0;
-        var year = new NumberBox { Value = DateTime.Now.Year, Minimum = 1990, Maximum = 2045, Width = 100, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+        var year = new NumberBox { Value = DateTime.Now.Year, Minimum = 1990, Maximum = 2045, Width = 100, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline }.Named("Year of the new semester");
         var button = new Button { Content = "Add semester" };
         button.Click += (_, _) =>
         {

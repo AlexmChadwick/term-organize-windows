@@ -31,6 +31,7 @@ public sealed class SchedulesPage : UserControl
     {
         _session = session;
         _window = window;
+        _plans.Named("Schedule");
         var bar = new WrapLayout { Spacing = 8 };
         bar.Children.Add(_plans);
         bar.Children.Add(Button("Generate", (_, _) => Generate()));
@@ -243,7 +244,7 @@ public sealed class SchedulesPage : UserControl
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
         });
-        var required = new CheckBox { Content = "Required", IsChecked = course.IsRequired, VerticalAlignment = VerticalAlignment.Center };
+        var required = new CheckBox { Content = "Required", IsChecked = course.IsRequired, VerticalAlignment = VerticalAlignment.Center }.NamedFor("Required", course.Key.ToString());
         var key = course.Key;
         var rowId = course.RowId;
         var planId = _plan!.Id;
@@ -253,7 +254,7 @@ public sealed class SchedulesPage : UserControl
         });
         required.Checked += (_, _) => EditRow(row => row.IsRequired = true);
         required.Unchecked += (_, _) => EditRow(row => row.IsRequired = false);
-        var colors = new ComboBox { MinWidth = 90 };
+        var colors = new ComboBox { MinWidth = 90 }.NamedFor("Color", course.Key.ToString());
         for (var i = 0; i < CourseColorPalette.Count; i++) colors.Items.Add(new ColorChoice(i));
         colors.SelectedIndex = Math.Clamp(course.ColorIndex, 0, CourseColorPalette.Count - 1);
         colors.SelectionChanged += (_, _) =>
@@ -262,7 +263,7 @@ public sealed class SchedulesPage : UserControl
                 EditRow(row => row.ColorIndex = color.Index);
             ShowPlan();
         };
-        var remove = new Button { Content = "Remove" };
+        var remove = new Button { Content = "Remove" }.NamedFor("Remove", course.Key.ToString());
         remove.Click += (_, _) =>
         {
             _session.Store.RemoveCourseRow(rowId, planId, index.Sections(key).Select(section => section.Crn));
@@ -287,7 +288,7 @@ public sealed class SchedulesPage : UserControl
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             var crn = section.Crn;
-            var consider = new CheckBox { Content = "Consider", IsChecked = !course.ExcludedCRNs.Contains(crn) };
+            var consider = new CheckBox { Content = "Consider", IsChecked = !course.ExcludedCRNs.Contains(crn) }.NamedFor("Consider", $"{course.Key} CRN {crn}");
             consider.Checked += (_, _) => EditRow(row => row.ExcludedCRNs.Remove(crn));
             consider.Unchecked += (_, _) => EditRow(row => row.ExcludedCRNs.Add(crn));
             var pinnedRow = _plan.PinnedRow(crn);
@@ -296,7 +297,7 @@ public sealed class SchedulesPage : UserControl
                 Content = "On the calendar",
                 IsChecked = PlanEditing.IsSectionOnRow(crn, course, _plan),
                 IsEnabled = pinnedRow is null || pinnedRow.RowId == rowId,
-            };
+            }.NamedFor("On the calendar", $"{course.Key} CRN {crn}");
             void SelectSection(bool selected)
             {
                 _session.Store.UpdatePlan(planId, plan => PlanEditing.SetRowSection(rowId, crn, crns, plan, selected, topics));
@@ -413,6 +414,7 @@ public sealed class SchedulesPage : UserControl
             if (schedule.Reasons.Count > 0) panel.Children.Add(Chrome.Body(string.Join(" \u00b7 ", schedule.Reasons)));
             var use = new Button { Content = "Use these sections", HorizontalAlignment = HorizontalAlignment.Left };
             var crns = schedule.Crns.ToList();
+            use.NamedFor("Use these sections", string.Join(", ", schedule.Sections.Select(section => $"{section.CourseKey} {section.Crn}")));
             use.Click += (_, _) =>
             {
                 _session.Store.UpdatePlan(_plan.Id, plan => PlanEditing.ApplyGeneratedSchedule(crns, index, plan));

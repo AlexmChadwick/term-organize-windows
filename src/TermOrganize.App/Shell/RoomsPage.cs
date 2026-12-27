@@ -35,6 +35,8 @@ public sealed class RoomsPage : UserControl
     public RoomsPage(AppSession session)
     {
         _session = session;
+        _buildings.Named("Buildings");
+        _search.Named("Search buildings and rooms");
         _index = session.Index;
         var filters = new WrapLayout { Spacing = 8 };
         filters.Children.Add(_when);
@@ -306,11 +308,11 @@ public sealed class RoomsPage : UserControl
                 Message = RoomsText.OutsideHours,
             });
 
-        var mode = new ComboBox { MinWidth = 120 };
+        var mode = new ComboBox { MinWidth = 120 }.Named("Room calendar view");
         mode.Items.Add("Day");
         mode.Items.Add("Week");
         mode.SelectedIndex = 0;
-        var dayBox = new ComboBox { MinWidth = 140 };
+        var dayBox = new ComboBox { MinWidth = 140 }.Named("Day");
         foreach (var weekday in new[] { 1, 2, 3, 4, 5, 6, 0 })
             dayBox.Items.Add(new DayChoice(weekday));
         for (var i = 0; i < dayBox.Items.Count; i++)
@@ -391,6 +393,11 @@ public sealed class RoomsPage : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
         var course = booking.Course;
+        button.Named(string.Join(", ", new[]
+        {
+            course.ToString(), section?.ClassType, title, $"{TimeOfDay.Label(booking.Start)} to {TimeOfDay.Label(booking.End)}",
+            current ? (_followNow ? "In progress" : "At this time") : null,
+        }.Where(part => !string.IsNullOrWhiteSpace(part))));
         button.Click += (_, _) => CourseWindow.Open(_session, course);
         return button;
     }
@@ -417,11 +424,11 @@ public sealed class RoomsPage : UserControl
         public override string ToString() => Label;
     }
 
-    private static ListViewItem BuildingItem(BuildingChoice choice) => new()
+    private static ListViewItem BuildingItem(BuildingChoice choice) => new ListViewItem
     {
         Content = new TextBlock { Text = choice.Label, TextWrapping = TextWrapping.Wrap },
         Tag = choice,
-    };
+    }.Named(choice.Label);
 }
 
 /// <summary>One room's school day: free stretches in green, classes in gray, a line at the chosen time.</summary>
@@ -562,7 +569,7 @@ internal sealed class RoomDayColumn : UserControl
                 BorderThickness = new Thickness(3, 1, 1, 1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(4, 2, 4, 2),
-                Child = new TextBlock { Text = item.Title, FontSize = 11, TextWrapping = TextWrapping.Wrap },
+                Child = new TextBlock { Text = item.Title, FontSize = 11, TextWrapping = TextWrapping.Wrap }.Named(AccessibleText.CalendarBlock(item.Title, item.Day, item.Start, item.End)),
             };
             Canvas.SetLeft(card, axis + 4);
             Canvas.SetTop(card, top);

@@ -11,7 +11,7 @@ public sealed class SubjectsPage : UserControl
 {
     public SubjectsPage(AppSession session)
     {
-        var list = new ListView();
+        var list = new ListView().Named("Subjects");
         var detail = new StackPanel { Spacing = 6 };
         var split = Split(list, Chrome.Details(detail));
         Content = split;
@@ -29,7 +29,7 @@ public sealed class SubjectsPage : UserControl
             {
                 Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap },
                 Tag = label,
-            });
+            }.Named(label));
         }
         list.SelectionChanged += (_, _) =>
         {
@@ -80,13 +80,14 @@ public sealed class ProfessorsPage : UserControl
 {
     private readonly AppSession _session;
     private readonly TextBox _query = new() { PlaceholderText = "Search professors" };
-    private readonly SortableTable _table = new();
+    private readonly SortableTable _table = new("Professors");
     private readonly TextBlock _count = new() { Opacity = 0.75 };
     private List<ProfessorDirectoryEntry> _entries = [];
 
     public ProfessorsPage(AppSession session)
     {
         _session = session;
+        _query.Named("Search professors");
         var root = new Grid { Padding = Chrome.PagePadding, RowSpacing = 8 };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -112,7 +113,7 @@ public sealed class ProfessorsPage : UserControl
         {
             if (tag is ProfessorDirectoryEntry entry) ProfessorWindow.Open(_session, entry);
         };
-        _count.Text = "Double-click a name to open their sections and week.";
+        _count.Text = "Double-click a name, or press Enter on it, to open their sections and week.";
         Show("");
     }
 
@@ -140,6 +141,6 @@ public sealed class ProfessorsPage : UserControl
         ], rows);
         _count.Text = matches.Count == 0
             ? "No professors match."
-            : $"{matches.Count:N0} professors \u00b7 double-click a name to open their window.";
+            : $"{matches.Count:N0} professors \u00b7 double-click a name, or press Enter on it, to open their window.";
     }
 }

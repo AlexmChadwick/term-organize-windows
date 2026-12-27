@@ -5,6 +5,7 @@ using H.NotifyIcon;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -150,10 +151,14 @@ public sealed partial class MainWindow : Window
 
     public void SetUpNext(string text) => _upNext.Text = text;
 
-    public void SetStatus(string text) =>
+    public void SetStatus(string text)
+    {
         Disclaimer.Text = string.IsNullOrWhiteSpace(text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
             : text + "  " + LegalText.UnofficialNotice;
+        // Copy, export, and print report only here, so a screen reader has to be told the line changed.
+        FrameworkElementAutomationPeer.CreatePeerForElement(Disclaimer)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
 
     private void Show(string tag)
     {

@@ -132,7 +132,7 @@ internal static class CourseDetail
             SelectionMode = ListViewSelectionMode.Single,
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
-        };
+        }.Named("Sections");
         foreach (var section in sections)
         {
             list.Items.Add(new ListViewItem
@@ -141,7 +141,7 @@ internal static class CourseDetail
                 Tag = section.Crn,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(0, 4, 0, 4),
-            });
+            }.Named($"{section.ClassType} {section.SectionNumber}, CRN {section.Crn}, {section.ScheduleSummary}, {section.InstructorLabel}, {section.Campus}, {section.CourseSeatsSpoken()}"));
         }
         list.SelectionChanged += (_, _) =>
         {
@@ -444,15 +444,22 @@ internal static class CourseDetail
         });
         panel.Children.Add(Chrome.Body($"{section.ScheduleSummary} \u00b7 {section.InstructorLabel} \u00b7 {section.Campus}"));
         var seats = Chrome.Body(section.SeatsLabel);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(seats, section.CourseSeatsSpoken());
+        seats.Named(section.CourseSeatsSpoken());
         panel.Children.Add(seats);
         if (section.CpsOnly == true)
             panel.Children.Add(Chrome.Caption(CpsNotes.Restricted));
-        var watch = new Button { Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats", HorizontalAlignment = HorizontalAlignment.Left };
+        var watch = new Button { HorizontalAlignment = HorizontalAlignment.Left };
+        void LabelWatch()
+        {
+            var label = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats";
+            watch.Content = label;
+            watch.NamedFor(label, "CRN " + section.Crn);
+        }
+        LabelWatch();
         watch.Click += (_, _) =>
         {
             session.Store.ToggleWatch(section, title, term);
-            watch.Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats";
+            LabelWatch();
         };
         panel.Children.Add(watch);
         return Chrome.Card(panel);
@@ -573,7 +580,7 @@ internal sealed class ProfessorWindow : Window
         var sections = summary is null || index is null
             ? new List<CourseSection>()
             : ProfessorPage.Sections(summary, index);
-        var table = new SortableTable();
+        var table = new SortableTable("Sections");
         var rows = sections.Select(section => new SortableTable.Row
         {
             Tag = section.CourseKey,

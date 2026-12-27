@@ -7,77 +7,43 @@ using Windows.ApplicationModel.Appointments;
 namespace TermOrganize;
 
 /// <summary>
-/// Writes a schedule into an app calendar named Term Organize.
-/// If the Appointments API refuses, the caller still has the .ics export.
+/// Writes a schedule into an app calendar named Term Organize, one appointment per class date.
+/// Weekly recurrence is not used: its zone is up to the provider, and a class must stay at its
+/// Eastern time across a clock change.
 /// </summary>
-internal static class WindowsCalendar
+internal sealed class WindowsCalendar : IScheduleCalendarStore
 {
-    public sealed class Result
+    /// <summary>Shared by every schedules page, so leaving the page cannot start a second batch.</summary>
+    public static ScheduleCalendarSaver Saver { get; } = new();
+
+    private readonly AppointmentCalendar _calendar;
+
+    private WindowsCalendar(AppointmentCalendar calendar) => _calendar = calendar;
+
+    public static Task<ScheduleCalendarSave> AddAsync(IReadOnlyList<ScheduleExportEvent> events) =>
+        Saver.AddAsync(events, OpenAsync);
+
+    private static async Task<IScheduleCalendarStore> OpenAsync()
     {
-        public int Added { get; init; }
-        public required string Message { get; init; }
-        public bool UsedIcsFallback { get; init; }
+        var store = await AppointmentManager.RequestStoreAsync(AppointmentStoreAccessType.AppCalendarsReadWrite)
+            ?? throw new UnauthorizedAccessException();
+        AppointmentCalendar? calendar = null;
+        foreach (var existing in await store.FindAppointmentCalendarsAsync())
+        {
+            if (existing.DisplayName == "Term Organize") calendar = existing;
+        }
+        calendar ??= await store.CreateAppointmentCalendarAsync("Term Organize");
+        return new WindowsCalendar(calendar);
     }
 
-    public static async Task<Result> AddAsync(IReadOnlyList<ScheduleExportEvent> events)
-    {
-        if (events.Count == 0)
-            return new Result { Message = ScheduleExportException.NothingToExport.Message };
-        try
+    public async Task SaveAsync(ScheduleExportEvent appointment) =>
+        await _calendar.SaveAppointmentAsync(new Appointment
         {
-            var store = await AppointmentManager.RequestStoreAsync(AppointmentStoreAccessType.AppCalendarsReadWrite);
-            AppointmentCalendar? calendar = null;
-            foreach (var existing in await store.FindAppointmentCalendarsAsync())
-            {
-                if (existing.DisplayName == "Term Organize") calendar = existing;
-            }
-            calendar ??= await store.CreateAppointmentCalendarAsync("Term Organize");
-            foreach (var draft in events)
-            {
-                var appointment = new Appointment
-                {
-                    Subject = draft.Title,
-                    Location = draft.Location ?? "",
-                    Details = draft.Notes,
-                    StartTime = draft.StartTime,
-                    AllDay = draft.IsAllDay,
-                    Duration = draft.Duration,
-                };
-                if (draft.Until is DateTimeOffset until)
-                {
-                    appointment.Recurrence = new AppointmentRecurrence
-                    {
-                        Unit = AppointmentRecurrenceUnit.Weekly,
-                        Interval = 1,
-                        DaysOfWeek = Days(DaySet.FromIndices(draft.Weekdays)),
-                        Until = until,
-                    };
-                }
-                await calendar.SaveAppointmentAsync(appointment);
-            }
-            var noun = events.Count == 1 ? "event" : "events";
-            return new Result { Added = events.Count, Message = $"Added {events.Count} {noun} to the Term Organize calendar." };
-        }
-        catch (Exception ex)
-        {
-            return new Result
-            {
-                UsedIcsFallback = true,
-                Message = "Windows Calendar didn\u2019t take the events (" + ex.Message + "). Export .ics and open that file in Calendar.",
-            };
-        }
-    }
-
-    private static AppointmentDaysOfWeek Days(DaySet days)
-    {
-        AppointmentDaysOfWeek mask = 0;
-        if (days.Contains(0)) mask |= AppointmentDaysOfWeek.Sunday;
-        if (days.Contains(1)) mask |= AppointmentDaysOfWeek.Monday;
-        if (days.Contains(2)) mask |= AppointmentDaysOfWeek.Tuesday;
-        if (days.Contains(3)) mask |= AppointmentDaysOfWeek.Wednesday;
-        if (days.Contains(4)) mask |= AppointmentDaysOfWeek.Thursday;
-        if (days.Contains(5)) mask |= AppointmentDaysOfWeek.Friday;
-        if (days.Contains(6)) mask |= AppointmentDaysOfWeek.Saturday;
-        return mask;
-    }
+            Subject = appointment.Title,
+            Location = appointment.Location ?? "",
+            Details = appointment.Notes,
+            StartTime = appointment.StartTime,
+            AllDay = appointment.IsAllDay,
+            Duration = appointment.Duration,
+        });
 }

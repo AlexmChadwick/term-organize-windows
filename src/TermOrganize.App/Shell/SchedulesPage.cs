@@ -17,6 +17,14 @@ public sealed class SchedulesPage : UserControl
     private readonly StackPanel _results = new() { Spacing = 8 };
     private readonly WeekCalendarView _week = new();
     private readonly TextBlock _conflicts = new() { TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _hint = Chrome.Caption("");
+    private readonly Button _generate;
+    private readonly Button _copy;
+    private readonly Button _ics;
+    private readonly Button _print;
+    private readonly Button _image;
+    private readonly Button _add;
+    private bool _dialogOpen;
     private CheckBox? _hideFull;
     private CheckBox? _includeHonors;
     private CheckBox? _includeOnline;
@@ -32,16 +40,25 @@ public sealed class SchedulesPage : UserControl
         _window = window;
         var bar = new WrapLayout { Spacing = 8 };
         bar.Children.Add(_plans);
-        bar.Children.Add(Button("Generate", (_, _) => Generate()));
+        _generate = Button("Generate", (_, _) => Generate());
+        _copy = Button("Copy CRNs", (_, _) => CopyCrns());
+        _ics = Button("Export .ics", (_, _) => _ = ExportIcsAsync());
+        _print = Button("Print", (_, _) => Print(WinRT.Interop.WindowNative.GetWindowHandle(_window)));
+        _image = Button("Export image", (_, _) => ExportImage());
+        _add = Button("Add to Windows Calendar", (_, _) => _ = AddToCalendarAsync());
+        bar.Children.Add(_generate);
         bar.Children.Add(Button("Ideal week\u2026", (_, _) => _ = SurveyAsync()));
-        bar.Children.Add(Button("Copy CRNs", (_, _) => CopyCrns()));
-        bar.Children.Add(Button("Export .ics", (_, _) => ExportIcs()));
-        bar.Children.Add(Button("Print", (_, _) => Print(WinRT.Interop.WindowNative.GetWindowHandle(_window))));
-        bar.Children.Add(Button("Export image", (_, _) => ExportImage()));
-        bar.Children.Add(Button("Add to Windows Calendar", (_, _) => _ = AddToCalendarAsync()));
+        foreach (var action in new[] { _copy, _ics, _print, _image, _add }) bar.Children.Add(action);
+        Loaded += (_, _) =>
+        {
+            WindowsCalendar.Saver.SavingChanged += UpdateActions;
+            UpdateActions();
+        };
+        Unloaded += (_, _) => WindowsCalendar.Saver.SavingChanged -= UpdateActions;
         var left = new StackPanel { Spacing = 12 };
         left.Children.Add(Chrome.Heading("Schedules"));
         left.Children.Add(bar);
+        left.Children.Add(_hint);
         left.Children.Add(Filters());
         left.Children.Add(_courses);
         left.Children.Add(_conflicts);
@@ -61,56 +78,127 @@ public sealed class SchedulesPage : UserControl
         ReloadPlans();
     }
 
+    /// <summary>Matches the buttons to the current plan. Menu commands check the same state and explain it.</summary>
+    private void UpdateActions()
+    {
+        var actions = ScheduleActions.For(_plan, _session.Index);
+        _generate.IsEnabled = _print.IsEnabled = actions.IsReady;
+        _copy.IsEnabled = _ics.IsEnabled = _image.IsEnabled = actions.HasSelection;
+        _add.IsEnabled = actions.HasSelection && !WindowsCalendar.Saver.IsSaving;
+        _hint.Text = actions.Hint ?? "";
+        _hint.Visibility = actions.Hint is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private bool TryReady(bool needsSelection, out SchedulePlan plan, out CatalogIndex index)
+    {
+        plan = _plan!;
+        index = _session.Index!;
+        var actions = ScheduleActions.For(_plan, _session.Index);
+        if (needsSelection ? actions.HasSelection : actions.IsReady) return true;
+        _window.SetStatus(actions.Hint ?? "");
+        return false;
+    }
+
     public void Print(nint owner)
     {
-        if (_plan is null)
-        {
-            _window.SetStatus("Open a schedule, then press Ctrl+P.");
-            return;
-        }
-        if (_session.Index is not { } index)
-        {
-            _window.SetStatus("Wait for the course catalog to load before printing.");
-            return;
-        }
-        var lines = ScheduleExporter.PrintLines(_plan, index);
-        if (NativePrint.Show(owner, _plan.Name, lines)) _window.SetStatus("Sent the schedule to the printer.");
-        else _window.SetStatus("Print was canceled.");
+        if (!TryReady(needsSelection: false, out var plan, out var index)) return;
+        _window.SetStatus(NativePrint.Show(owner, plan.Name, ScheduleExporter.PrintLines(plan, index)).Status("schedule"));
     }
 
-    public void ExportIcs()
+    public async Task ExportIcsAsync()
     {
-        if (_plan is null || _session.Index is not { } index) return;
-        var (events, _) = ScheduleExporter.Events(_plan, index);
-        SaveCalendar(events, ScheduleExporter.CalendarName(_plan.Name, index.Term.Name));
+        if (!TryReady(needsSelection: true, out var plan, out var index)) return;
+        var (events, summary) = ScheduleExporter.Events(plan, index);
+        if (!await ConfirmAsync("Export .ics", "Save to Desktop", events.Count > 0, ScheduleExportReview.Text(summary),
+            "The file is saved to your Desktop and replaces one with the same name. Importing or adding the same schedule twice creates duplicates.")) return;
+        SaveCalendar(events, ScheduleExporter.CalendarName(plan.Name, index.Term.Name), ScheduleExportReview.Text(summary));
     }
 
-    private void SaveCalendar(List<ScheduleExportEvent> events, string name)
+    private void SaveCalendar(IReadOnlyList<ScheduleExportEvent> events, string name, string details) =>
+        WriteToDesktop(desktop => ScheduleExporter.WriteIcs(events, name, desktop), details);
+
+    private void WriteToDesktop(Func<string, string> write, string details = "")
     {
         try
         {
-            var path = ScheduleExporter.WriteIcs(events, name, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
-            _window.SetStatus("Wrote " + path);
+            var path = write(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            _window.SetStatus($"Wrote {path}. {details}".TrimEnd());
         }
-        catch (Exception ex) when (ex is ScheduleExportException or IOException or UnauthorizedAccessException)
+        catch (ScheduleExportException ex)
         {
             _window.SetStatus(ex.Message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _window.SetStatus("Couldn't save to the Desktop. " + ex.Message);
         }
     }
 
     private async Task AddToCalendarAsync()
     {
-        if (_plan is null || _session.Index is not { } index) return;
-        var (events, _) = ScheduleExporter.Events(_plan, index);
-        var name = ScheduleExporter.CalendarName(_plan.Name, index.Term.Name);
-        var result = await WindowsCalendar.AddAsync(events);
-        if (result.UsedIcsFallback) SaveCalendar(events, name);
-        else _window.SetStatus(result.Message);
+        if (!TryReady(needsSelection: true, out var plan, out var index)) return;
+        var (events, summary) = ScheduleExporter.Events(plan, index);
+        var details = ScheduleExportReview.Text(summary);
+        if (!await ConfirmAsync("Add to Windows Calendar", "Add", events.Count > 0, details,
+            "Each class date becomes its own appointment, at its Eastern time. Holidays and breaks are not skipped. Importing or adding the same schedule twice creates duplicates.")) return;
+        _window.SetStatus("Adding appointments to Windows Calendar.");
+        var save = await WindowsCalendar.AddAsync(events);
+        _window.SetStatus($"{save.Message} {details}");
+        if (save.Outstanding.Count == 0) return;
+        var partial = save.Outcome is ScheduleCalendarOutcome.Partial;
+        if (!await ConfirmAsync("Windows Calendar did not finish", "Save .ics to Desktop", true, $"{save.Message} {details}",
+            partial
+                ? "You can save only the unconfirmed appointments as an .ics file, or choose Add to Windows Calendar again to retry them. Do one, not both. Check the calendar for the first unconfirmed date before importing."
+                : "You can save the same events as an .ics file and import that instead.")) return;
+        var name = ScheduleExporter.CalendarName(plan.Name, index.Term.Name);
+        SaveCalendar(save.Outstanding, partial ? name + " remaining" : name,
+            partial ? "It holds only the appointments that were not confirmed." : details);
+    }
+
+    /// <summary>Shows what will be written first. With nothing to write it only explains why.</summary>
+    private async Task<bool> ConfirmAsync(string title, string action, bool canCommit, string details, string note)
+    {
+        if (_dialogOpen) return false;
+        _dialogOpen = true;
+        try
+        {
+            var body = new StackPanel { Spacing = 12 };
+            body.Children.Add(Chrome.Body(details));
+            if (canCommit) body.Children.Add(Chrome.Body(note));
+            var dialog = new ContentDialog
+            {
+                Title = title,
+                CloseButtonText = canCommit ? "Cancel" : "Close",
+                XamlRoot = _window.Content.XamlRoot,
+                Content = body,
+            };
+            if (canCommit)
+            {
+                dialog.PrimaryButtonText = action;
+                dialog.DefaultButton = ContentDialogButton.Primary;
+            }
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // WinUI allows one dialog per window. Keep the details visible when another is open.
+            _window.SetStatus(details + " Close the open dialog, then try again.");
+            return false;
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
     }
 
     private async Task SurveyAsync()
     {
-        if (_plan is null) return;
+        if (_plan is null)
+        {
+            _window.SetStatus("Open a schedule first.");
+            return;
+        }
+        if (_dialogOpen) return;
         var campuses = _session.Index?.CampusNames.ToList() ?? [];
         var survey = new PreferencesSurvey(_plan.Preferences ?? new SchedulePreferences(), campuses);
         var windowHeight = XamlRoot?.Size.Height ?? _window.Content.XamlRoot?.Size.Height ?? 0;
@@ -193,6 +281,7 @@ public sealed class SchedulesPage : UserControl
         _plan = _plans.SelectedItem is PlanChoice choice ? _session.Store.Plan(choice.Plan.Id) : null;
         _courses.Children.Clear();
         _results.Children.Clear();
+        UpdateActions();
         if (_plan is null || _session.Index is null)
         {
             _courses.Children.Add(Chrome.Body(_session.Error ?? "The catalog is still loading."));
@@ -426,6 +515,7 @@ public sealed class SchedulesPage : UserControl
         {
             var crns = result.Schedules[0].Crns.ToList();
             _session.Store.UpdatePlan(_plan.Id, plan => PlanEditing.ApplyGeneratedSchedule(crns, index, plan));
+            UpdateActions();
             var selected = SelectedSections().ToList();
             _week.ShowSections(selected, section => (_plan.PinnedRow(section.Crn) ?? _plan.Course(section.CourseKey))?.ColorIndex ?? 0, _session.Store.Preferences.CalendarStartHour, _session.Store.Preferences.CalendarEndHour, _session.Store.Preferences.ShowWeekends);
         }
@@ -433,13 +523,8 @@ public sealed class SchedulesPage : UserControl
 
     private void CopyCrns()
     {
-        if (_plan is null || _session.Index is not { } index) return;
-        var crns = new ResolvedPlan(_plan, index).CrnsForRegistration;
-        if (crns.Count == 0)
-        {
-            _window.SetStatus("Pick sections first.");
-            return;
-        }
+        if (!TryReady(needsSelection: true, out var plan, out var index)) return;
+        var crns = new ResolvedPlan(plan, index).CrnsForRegistration;
         var package = new DataPackage();
         package.SetText(ScheduleExporter.CrnText(crns));
         Clipboard.SetContent(package);
@@ -448,11 +533,8 @@ public sealed class SchedulesPage : UserControl
 
     private void ExportImage()
     {
-        if (_plan is null || _session.Index is null) return;
-        var name = ScheduleExporter.CalendarName(_plan.Name, _session.Index.Term.ShortName);
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ScheduleExporter.FileName(name, "png"));
-        File.WriteAllBytes(path, ScheduleExporter.PngBytes(_plan, _session.Index));
-        _window.SetStatus("Wrote " + path);
+        if (!TryReady(needsSelection: true, out var plan, out var index)) return;
+        WriteToDesktop(desktop => ScheduleExporter.WritePng(plan, index, desktop));
     }
 
     private IEnumerable<CourseSection> SelectedSections()

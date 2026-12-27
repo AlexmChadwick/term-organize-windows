@@ -66,8 +66,7 @@ public sealed class WatchPage : UserControl
             lines.Add(string.Join(" \u00b7 ", row.Cells.Where(cell => cell.Length > 0)));
         }
         if (lines.Count == 1) lines.Add("Nothing is watched.");
-        if (NativePrint.Show(owner, "Watchlist", lines)) _window.SetStatus("Sent the watchlist to the printer.");
-        else _window.SetStatus("Print was canceled.");
+        _window.SetStatus(NativePrint.Show(owner, "Watchlist", lines).Status("watchlist"));
     }
 
     private void Show()

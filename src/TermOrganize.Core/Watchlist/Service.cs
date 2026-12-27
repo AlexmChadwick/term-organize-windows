@@ -65,12 +65,7 @@ public sealed class WatchlistService
             if (!savedById.TryGetValue(item.Id, out var newer) || newer.LastCheckedAt is not DateTimeOffset savedCheck)
                 continue;
             if (savedCheck <= (item.LastCheckedAt ?? DateTimeOffset.MinValue)) continue;
-            item.LastSeatsRemaining = newer.LastSeatsRemaining;
-            item.LastWaitlistRemaining = newer.LastWaitlistRemaining;
-            item.LastWaitlistCount = newer.LastWaitlistCount;
-            item.SeatCapacity = newer.SeatCapacity;
-            item.LastCheckedAt = newer.LastCheckedAt;
-            item.LastNotifiedAt = newer.LastNotifiedAt;
+            item.CopyCheckFrom(newer);
             _store.UpdateWatchItem(item);
         }
     }

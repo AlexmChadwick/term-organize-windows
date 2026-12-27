@@ -116,7 +116,9 @@ public sealed class UserDataConverter : JsonConverter<UserData>
         data.Watchlist = Each<WatchItem>(root, "watchlist", inner)
             .Where(item => !string.IsNullOrWhiteSpace(item.TermCode) && !string.IsNullOrWhiteSpace(item.Crn)
                 && !string.IsNullOrWhiteSpace(item.CourseKey.Subject) && !string.IsNullOrWhiteSpace(item.CourseKey.Number))
-            .DistinctBy(item => item.Id)
+            .GroupBy(item => item.Id, StringComparer.Ordinal)
+            // A row that lost its label must not displace a complete copy of the same watch.
+            .Select(copies => copies.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.SectionLabel)) ?? copies.First())
             .ToList();
         data.SearchHistory = Each<string>(root, "searchHistory", inner);
         data.DegreePlans = Each<DegreePlan>(root, "degreePlans", inner);

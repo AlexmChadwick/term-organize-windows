@@ -84,6 +84,10 @@ public static class WatchlistStatusInfo
 
 public static class WatchlistFormat
 {
+    /// <summary>The Section column: Lecture 02 rather than Lecture · Section 02.</summary>
+    public static string SectionCell(WatchItem item) =>
+        item.SectionLabel.Replace(" \u00b7 Section ", " ", StringComparison.Ordinal);
+
     /// <summary>just now, 5 min ago, 3 hr ago, yesterday, 4 days ago.</summary>
     public static string Ago(DateTimeOffset date, DateTimeOffset now)
     {

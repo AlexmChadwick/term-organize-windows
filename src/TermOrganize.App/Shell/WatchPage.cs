@@ -99,7 +99,7 @@ public sealed class WatchPage : UserControl
             Cells =
             [
                 item.CourseKey.ToString(),
-                item.SectionLabel.Replace(" \u00b7 Section ", " ", StringComparison.Ordinal),
+                WatchlistFormat.SectionCell(item),
                 item.Crn,
                 section?.InstructorLabel ?? "\u2014",
                 section?.ScheduleSummary ?? "\u2014",

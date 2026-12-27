@@ -69,6 +69,102 @@ public class WatchlistTests
         Assert.Equal(2, items[1].OpenSeats);
     }
 
+    [Theory]
+    [InlineData("253402300800")]
+    [InlineData("253402300799.99999999")]
+    [InlineData("-62135596801")]
+    [InlineData("1e300")]
+    [InlineData("1e999")]
+    [InlineData("-1e999")]
+    public void AnUnusableNumericDateSkipsOnlyItsOwnRow(string date)
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        File.WriteAllText(path, $$"""
+            {"watchlist":[
+              {"termCode":"202710","crn":"11111","courseKey":{"subject":"CS","number":"3000"},"addedAt":{{date}}},
+              {"termCode":"202710","crn":"22222","courseKey":{"subject":"CS","number":"3000"},"addedAt":1790000000.5}],
+             "plans":[
+              {"id":"00000000-0000-0000-0000-000000000001","name":"Bad","termCode":"202710","createdAt":{{date}}},
+              {"id":"not a uuid","name":"Bad id","termCode":"202710"},
+              {"id":"00000000-0000-0000-0000-000000000002","name":"Good","termCode":"202710"}]}
+            """);
+        var store = new UserDataStore(path);
+        var watch = Assert.Single(store.Watchlist);
+        Assert.Equal("22222", watch.Crn);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(1_790_000_000_500), watch.AddedAt);
+        Assert.Equal("Good", Assert.Single(store.Plans).Name);
+    }
+
+    [Theory]
+    [InlineData("-62135596800")]
+    [InlineData("253402300799")]
+    public void TheFirstAndLastUnixSecondsStillDecode(string date) =>
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(long.Parse(date, System.Globalization.CultureInfo.InvariantCulture)),
+            JsonSerializer.Deserialize<DateTimeOffset>(date, AppJson.UserData));
+
+    [Fact]
+    public void ANullLabelNeitherBreaksTheRowNorDisplacesACompleteDuplicate()
+    {
+        const string json = """
+            {"watchlist":[
+              {"termCode":"202710","crn":"12345","courseKey":{"subject":"CS","number":"3000"},
+               "courseTitle":null,"sectionLabel":null},
+              {"termCode":"202710","crn":"12345","courseKey":{"subject":"CS","number":"3000"},
+               "courseTitle":"Algorithms","sectionLabel":"Lecture \u00b7 Section 02"},
+              {"termCode":"202710","crn":"67890","courseKey":{"subject":"CS","number":"3500"},
+               "courseTitle":null,"sectionLabel":null}
+            ]}
+            """;
+        var items = JsonSerializer.Deserialize<UserData>(json, AppJson.UserData)!.Watchlist;
+        Assert.Equal(["12345", "67890"], items.Select(item => item.Crn));
+        Assert.Equal("Algorithms", items[0].CourseTitle);
+        Assert.Equal("Lecture 02", WatchlistFormat.SectionCell(items[0]));
+        Assert.Equal("", items[1].CourseTitle);
+        Assert.Equal("", WatchlistFormat.SectionCell(items[1]));
+    }
+
+    [Fact]
+    public async Task AMissingSectionStaysMissingAcrossReloadsUntilItReturns()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var section = new CourseSection { Subject = "CS", Number = "3000", Crn = "12345", SeatsRemaining = 1 };
+        new UserDataStore(path).Watch(section, "A", "202710");
+        Assert.Null(new UserDataStore(path).Watchlist[0].MissingFromLastCheck);
+
+        await SeatCheckService.RunAsync(new UserDataStore(path), (_, _, _) => Found());
+        var missing = Assert.Single(new UserDataStore(path).Watchlist);
+        Assert.True(missing.MissingFromLastCheck);
+        Assert.Equal(1, missing.OpenSeats);
+        Assert.Equal("No longer listed",
+            WatchlistStatusInfo.For(missing, missing.MissingFromLastCheck ?? false).Detail(missing));
+
+        await SeatCheckService.RunAsync(new UserDataStore(path), (_, _, _) => throw new IOException("offline"));
+        Assert.True(new UserDataStore(path).Watchlist[0].MissingFromLastCheck);
+
+        var restored = await SeatCheckService.RunAsync(new UserDataStore(path), (_, _, _) => Found(section));
+        Assert.Empty(restored.Alerts);
+        Assert.False(new UserDataStore(path).Watchlist[0].MissingFromLastCheck);
+    }
+
+    [Fact]
+    public void TheMissingFlagStaysOnThisDevice()
+    {
+        var item = new WatchItem { TermCode = "202710", Crn = "12345", CourseKey = new("CS", "3000") };
+        var plain = CloudSyncCoding.Fingerprint(CloudSyncEntity.Watch(item));
+        var remote = new UserData { Watchlist = [JsonSerializer.Deserialize<WatchItem>(JsonSerializer.Serialize(item, AppJson.UserData), AppJson.UserData)!] };
+        item.MissingFromLastCheck = true;
+        Assert.Equal(plain, CloudSyncCoding.Fingerprint(CloudSyncEntity.Watch(item)));
+        Assert.True(CloudSync.Merge(new UserData { Watchlist = [item] }, remote).Watchlist[0].MissingFromLastCheck);
+        Assert.Null(CloudSync.Merge(new UserData(), new UserData { Watchlist = [item] }).Watchlist[0].MissingFromLastCheck);
+    }
+
+    private static Task<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> Found(params CourseSection[] sections) =>
+        Task.FromResult<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>(
+            sections.GroupBy(section => section.CourseKey)
+                .ToDictionary(group => group.Key, group => (IReadOnlyList<CourseSection>)group.ToList()));
+
     [Fact]
     public async Task SameCrnAcrossTermsAlertsOncePerOpeningEvenAfterReload()
     {

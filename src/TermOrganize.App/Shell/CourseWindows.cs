@@ -427,7 +427,7 @@ internal static class CourseDetail
             }
             catch (Exception)
             {
-                // Leave the section unknown. The caption stays hidden.
+                // Leave this section unknown and without its own badge. A known CPS sibling still captions the course.
             }
         }
         return filled;

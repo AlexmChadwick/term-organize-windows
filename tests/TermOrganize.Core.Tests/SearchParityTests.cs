@@ -77,4 +77,36 @@ public class SearchParityTests
         Assert.Null(SearchEngine.Search("01-234", Index).CrnMatch);
         Assert.Null(SearchEngine.Search("99999", Index).CrnMatch);
     }
+
+    [Fact]
+    public void ProfessorHitOutsideTheBasicPlaneOpensWithItsOriginalIdentity()
+    {
+        const string name = "\U00020BB7\u7530, Hana";
+        var hit = Assert.Single(SearchEngine.Search("hana", IndexOf(("23456", name))).Instructors);
+        var entry = ProfessorDirectoryEntry.FromSummary(hit);
+        Assert.Equal(name, entry.Id);
+        Assert.Equal("Hana \U00020BB7\u7530", entry.DisplayName);
+        Assert.Equal("\U00020BB7", entry.Letter);
+    }
+
+    [Theory]
+    [InlineData("\u00C9mile, Ana", "E")]
+    [InlineData("E\u0301mile, Ana", "E")]
+    [InlineData(" smith, Ana", "S")]
+    [InlineData("\U0001F600, Ana", "#")]
+    [InlineData("4th, Ana", "#")]
+    [InlineData("  ", "#")]
+    public void DirectoryLetterUsesTheFirstWholeCharacter(string name, string letter) =>
+        Assert.Equal(letter, ProfessorDirectoryEntry.LetterFor(name));
+
+    private static CatalogIndex IndexOf(params (string Crn, string Instructor)[] sections) => CatalogIndex.Build(new TermCatalog
+    {
+        Subjects = [new Subject { Code = "CS", Name = "Computer Science" }],
+        Courses = [new Course { Subject = "CS", Number = "1000", Title = "Machine Learning" }],
+        Sections = sections.Select(item => new CourseSection
+        {
+            Subject = "CS", Number = "1000", Crn = item.Crn,
+            Instructors = [new Instructor { Name = item.Instructor }],
+        }).ToList(),
+    });
 }

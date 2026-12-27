@@ -49,10 +49,11 @@ public sealed class ProfessorDirectoryEntry : IEquatable<ProfessorDirectoryEntry
     {
         var trimmed = name.Trim();
         if (trimmed.Length == 0) return "#";
-        var folded = Fold(trimmed[..1]).ToUpperInvariant();
+        // A whole text element, so a letter outside the basic plane is not cut in half.
+        var folded = Fold(StringInfo.GetNextTextElement(trimmed)).ToUpperInvariant();
         if (folded.Length == 0) return "#";
-        var scalar = folded[0];
-        return char.IsLetter(scalar) ? scalar.ToString() : "#";
+        var initial = Rune.GetRuneAt(folded, 0);
+        return Rune.IsLetter(initial) ? initial.ToString() : "#";
     }
 
     /// <summary>Lowercases and strips diacritics so searches match Jose with José.</summary>

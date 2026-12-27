@@ -77,10 +77,10 @@ public class IcsParityTests
         Assert.Equal(TimeSpan.FromHours(1), item.Duration);
 
         var ics = IcsWriter.Write(plan, index, DateTimeOffset.UnixEpoch);
-        Assert.Contains("X-WR-CALNAME:Primary - Fall 2026 Semester", Lines(ics));
+        Assert.Contains("X-WR-CALNAME:Primary - Fall 2026", Lines(ics));
         Assert.Contains("LOCATION:Online", Lines(ics));
         Assert.Contains($"RRULE:FREQ=WEEKLY;BYDAY=MO,WE;UNTIL={until}", Lines(ics));
-        Assert.Equal(IcsWriter.Write("Primary - Fall 2026 Semester", Fall, [section], DateTimeOffset.UnixEpoch, plan.Id), ics);
+        Assert.Equal(IcsWriter.Write("Primary - Fall 2026", Fall, [section], DateTimeOffset.UnixEpoch, plan.Id), ics);
     }
 
     [Fact]

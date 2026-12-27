@@ -95,8 +95,16 @@ public static class WatchlistComparison
     public static Outcome Compare(
         IReadOnlyList<WatchItem> items,
         IReadOnlyDictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> live,
+        DateTimeOffset? now = null) => CompareFetched(items, live, null, now);
+
+    // Keep edits made during a fetch, but never apply an earlier response to a new watch.
+    internal static Outcome CompareFetched(
+        IReadOnlyList<WatchItem> items,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> live,
+        IReadOnlyList<WatchItem>? requested,
         DateTimeOffset? now = null)
     {
+        var watches = requested?.Select(item => (item.Id, item.CourseKey, item.AddedAt)).ToHashSet();
         var moment = now ?? DateTimeOffset.UtcNow;
         var updated = items.Select(Clone).ToList();
         var alerts = new List<WatchlistAlert>();
@@ -104,6 +112,7 @@ public static class WatchlistComparison
         for (var index = 0; index < updated.Count; index++)
         {
             var item = updated[index];
+            if (watches is not null && !watches.Contains((item.Id, item.CourseKey, item.AddedAt))) continue;
             if (!live.TryGetValue(item.TermCode, out var termSections)) continue;
             CourseSection? section = null;
             if (termSections.TryGetValue(item.CourseKey, out var courseSections))

@@ -21,7 +21,8 @@ public static class SeatCheckService
         CancellationToken cancellationToken = default)
     {
         var live = new Dictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>(StringComparer.Ordinal);
-        foreach (var group in store.Watchlist.GroupBy(item => item.TermCode))
+        var requested = store.Watchlist.ToList();
+        foreach (var group in requested.GroupBy(item => item.TermCode))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var keys = group.Select(item => item.CourseKey).Distinct().ToList();
@@ -34,8 +35,9 @@ public static class SeatCheckService
                 // WatchlistComparison leaves items in a missing term untouched.
             }
         }
-        var outcome = WatchlistComparison.Compare(store.Watchlist, live);
-        foreach (var item in outcome.Items) store.UpdateWatchItem(item);
+        cancellationToken.ThrowIfCancellationRequested();
+        var outcome = WatchlistComparison.CompareFetched(store.Watchlist, live, requested);
+        if (live.Count > 0) store.ReplaceWatchlist(outcome.Items);
         return outcome;
     }
 }

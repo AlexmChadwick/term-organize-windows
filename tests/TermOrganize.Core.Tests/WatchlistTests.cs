@@ -8,6 +8,12 @@ namespace TermOrganize.Core.Tests;
 
 public class WatchlistTests
 {
+    private sealed class TemporaryFolder : IDisposable
+    {
+        public string FullName { get; } = Directory.CreateTempSubdirectory().FullName;
+        public void Dispose() => Directory.Delete(FullName, recursive: true);
+    }
+
     [Theory]
     [InlineData(2, 3, 0)]
     [InlineData(-1, 0, 0)]
@@ -54,6 +60,98 @@ public class WatchlistTests
         Assert.Equal(2, items[0].LastSeatsRemaining);
         Assert.Equal(0, items[0].OpenSeats);
         Assert.Equal(2, items[1].OpenSeats);
+    }
+
+    [Fact]
+    public async Task SameCrnAcrossTermsAlertsOncePerOpeningEvenAfterReload()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        var section = new CourseSection
+        {
+            Subject = "CS", Number = "3000", Crn = "12345", SeatsRemaining = 2, WaitlistCount = 3,
+        };
+        store.Watch(section, "Algorithms", "202710");
+        store.Watch(section, "Algorithms", "202730");
+        var fall = Assert.Single(store.WatchItems("202710"));
+        fall.NotifyOnWaitlist = true;
+        store.UpdateWatchItem(fall);
+        var spring = Assert.Single(store.WatchItems("202730"));
+        var calls = new List<string>();
+        Task<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> Fetch(
+            string term, IReadOnlyList<CourseKey> keys, CancellationToken token)
+        {
+            calls.Add(term);
+            if (term == "202730") throw new IOException("offline");
+            return Task.FromResult<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>(
+                new Dictionary<CourseKey, IReadOnlyList<CourseSection>> { [section.CourseKey] = [section] });
+        }
+
+        section.WaitlistRemaining = 1;
+        var queued = await SeatCheckService.RunAsync(store, Fetch);
+        Assert.Equal(["202710", "202730"], calls.Order());
+        Assert.Equal("202710", Assert.Single(queued.CheckedTermCodes));
+        Assert.Empty(queued.MissingIds);
+        var spot = Assert.Single(queued.Alerts);
+        Assert.Equal("watch-waitlist-202710-12345", spot.Identifier);
+        Assert.Equal(0, spot.SeatsRemaining);
+
+        section.WaitlistCount = 0;
+        var opened = await SeatCheckService.RunAsync(new UserDataStore(path), Fetch);
+        var seats = Assert.Single(opened.Alerts);
+        Assert.Equal("watch-seats-202710-12345", seats.Identifier);
+        Assert.Equal(2, seats.SeatsRemaining);
+        var repeated = await SeatCheckService.RunAsync(new UserDataStore(path), Fetch);
+        Assert.Empty(repeated.Alerts);
+        Assert.Equal(spring.LastCheckedAt, repeated.Items.Single(item => item.Id == spring.Id).LastCheckedAt);
+        Assert.Equal(opened.Items.Single(item => item.Id == fall.Id).LastNotifiedAt,
+            repeated.Items.Single(item => item.Id == fall.Id).LastNotifiedAt);
+    }
+
+    [Fact]
+    public async Task CheckOnlyMarksRequestedSectionsMissingAndSavesOnce()
+    {
+        using var folder = new TemporaryFolder();
+        var store = new UserDataStore(Path.Combine(folder.FullName, "UserData.json"));
+        store.Watch(new CourseSection { Subject = "CS", Number = "3000", Crn = "11111" }, "A", "202710");
+        store.Watch(new CourseSection { Subject = "CS", Number = "3000", Crn = "22222" }, "A", "202710");
+        var saves = 0;
+        IReadOnlyList<CourseKey> requested = [];
+        var outcome = await SeatCheckService.RunAsync(store, (_, keys, _) =>
+        {
+            requested = keys;
+            store.Unwatch("22222", "202710");
+            store.Watch(new CourseSection { Subject = "CS", Number = "4000", Crn = "33333" }, "B", "202710");
+            store.DidChange = () => saves++;
+            return Task.FromResult<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>(
+                new Dictionary<CourseKey, IReadOnlyList<CourseSection>>());
+        });
+        Assert.Equal(new CourseKey("CS", "3000"), Assert.Single(requested));
+        Assert.Equal("202710|11111", Assert.Single(outcome.MissingIds));
+        Assert.Equal(["33333", "11111"], store.Watchlist.Select(item => item.Crn));
+        Assert.Equal(1, saves);
+    }
+
+    [Fact]
+    public async Task CancellationDuringLastFetchDoesNotCommitPartialChecks()
+    {
+        using var folder = new TemporaryFolder();
+        using var cancellation = new CancellationTokenSource();
+        var store = new UserDataStore(Path.Combine(folder.FullName, "UserData.json"));
+        var section = new CourseSection { Subject = "CS", Number = "3000", Crn = "11111" };
+        store.Watch(section, "A", "202710");
+        store.Watch(section, "A", "202730");
+        var saves = 0;
+        store.DidChange = () => saves++;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => SeatCheckService.RunAsync(store, (term, _, token) =>
+        {
+            if (term == "202710") cancellation.Cancel();
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>(
+                new Dictionary<CourseKey, IReadOnlyList<CourseSection>>());
+        }, cancellation.Token));
+        Assert.Equal(0, saves);
     }
 
     [Fact]

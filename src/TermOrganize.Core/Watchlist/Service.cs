@@ -135,11 +135,11 @@ public sealed class WatchlistService
     {
         if (!_store.Preferences.BackgroundRefreshEnabled || _store.Watchlist.Count == 0) return null;
         if (Notifier is { IsAuthorized: false }) return null;
-        var live = await FetchLiveAsync(_store.Watchlist, cancellationToken).ConfigureAwait(false);
+        var requested = _store.Watchlist.ToList();
+        var live = await FetchLiveAsync(requested, cancellationToken).ConfigureAwait(false);
         if (live.Count == 0) return null;
-        var outcome = WatchlistComparison.Compare(_store.Watchlist, live);
+        var outcome = WatchlistComparison.CompareFetched(_store.Watchlist, live, requested);
         _store.ReplaceWatchlist(outcome.Items);
-        _store.FlushNow();
         RecordOutcome(outcome);
         Post(outcome);
         return outcome;
@@ -157,10 +157,11 @@ public sealed class WatchlistService
     {
         LastError = null;
         var failures = new List<Exception>();
+        var requested = _store.Watchlist.ToList();
         Dictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> live;
         try
         {
-            live = await FetchLiveAsync(_store.Watchlist, cancellationToken, failures).ConfigureAwait(false);
+            live = await FetchLiveAsync(requested, cancellationToken, failures).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -168,7 +169,7 @@ public sealed class WatchlistService
         }
         if (live.Count > 0)
         {
-            var outcome = WatchlistComparison.Compare(_store.Watchlist, live);
+            var outcome = WatchlistComparison.CompareFetched(_store.Watchlist, live, requested);
             _store.ReplaceWatchlist(outcome.Items);
             LastRefresh = DateTimeOffset.UtcNow;
             RecordOutcome(outcome);

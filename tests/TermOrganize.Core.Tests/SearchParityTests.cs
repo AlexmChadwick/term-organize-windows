@@ -78,6 +78,32 @@ public class SearchParityTests
         Assert.Null(SearchEngine.Search("99999", Index).CrnMatch);
     }
 
+    // Every key below is in the index, so only the length and number guards can reject one.
+    [Theory]
+    [InlineData("1234", false)]
+    [InlineData("123456", false)]
+    [InlineData("12A45", false)]
+    [InlineData("A1234", false)]
+    [InlineData("01234", true)]
+    [InlineData("1234\u00B2", true)]
+    public void CrnGuardChecksLengthAndNumbersEvenForIndexedKeys(string crn, bool matches)
+    {
+        var index = IndexOf((crn, "Stat, Robin"));
+        Assert.NotNull(index.Section(crn));
+        Assert.Equal(matches ? crn : null, SearchEngine.Search(crn, index).CrnMatch?.Crn);
+    }
+
+    [Theory]
+    [InlineData("01234")]
+    [InlineData("1234\u00B2")]
+    public void AllNumberQueriesSkipProfessorsWithAMatchingPrefix(string query)
+    {
+        var index = IndexOf(("54321", $"{query}x, Pat"));
+        Assert.Empty(SearchEngine.Search(query, index).Instructors);
+        Assert.Single(SearchEngine.Search($"{query} pat", index).Instructors);
+        Assert.Single(SearchEngine.Search($"{query}x", index).Instructors);
+    }
+
     [Fact]
     public void ProfessorHitOutsideTheBasicPlaneOpensWithItsOriginalIdentity()
     {

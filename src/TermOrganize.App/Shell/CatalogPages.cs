@@ -38,7 +38,11 @@ public sealed class SubjectsPage : UserControl
             detail.Children.Clear();
             detail.Children.Add(Chrome.Heading(label));
             foreach (var course in session.Index.CoursesInSubject(code).Take(200))
+            {
                 detail.Children.Add(Chrome.Body($"{course.Code}  {course.Title}  ·  {course.CreditsLabel}"));
+                if (CpsNotes.ForCourse(session.Index.Sections(course.Key)) is string cps)
+                    detail.Children.Add(Chrome.Caption(cps));
+            }
         };
         if (list.Items.Count > 0) list.SelectedIndex = 0;
     }
@@ -71,7 +75,11 @@ public sealed class SavedPage : UserControl
         foreach (var item in saved)
         {
             var course = session.Index.Course(item.Key);
-            panel.Children.Add(Chrome.Card(Chrome.Body(course is null ? item.Key.ToString() : $"{course.Code}  {course.Title}")));
+            var body = new StackPanel { Spacing = 4 };
+            body.Children.Add(Chrome.Body(course is null ? item.Key.ToString() : $"{course.Code}  {course.Title}"));
+            if (course is not null && CpsNotes.ForCourse(session.Index.Sections(item.Key)) is string cps)
+                body.Children.Add(Chrome.Caption(cps));
+            panel.Children.Add(Chrome.Card(body));
         }
     }
 }

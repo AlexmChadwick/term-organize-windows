@@ -211,6 +211,8 @@ internal static class ScreenshotSweep
         while (App.Session.Index is null && App.Session.Error is null && DateTime.UtcNow < catalog)
             await Task.Delay(100);
         Log(App.Session.Error is null ? "catalog ready" : "catalog error: " + App.Session.Error);
+        PreferencesSurvey.CheckRoundTrips();
+        Log("survey round trips ok");
 
         foreach (var size in Sizes)
         {

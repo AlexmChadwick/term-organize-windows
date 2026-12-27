@@ -61,4 +61,47 @@ public sealed class CatalogRecoveryTests : IDisposable
         Assert.Equal(Code, TermCatalogCache.TryLoad(Code)?.Term.Code);
         Assert.Single(Directory.GetFiles(_root));
     }
+
+    private const string Page = """
+        {"success":true,"totalCount":1,"data":[{"courseReferenceNumber":"12345","subject":"CS","courseNumber":"3000"}]}
+        """;
+
+    private static BannerClient SimulateDownload(string probe, string page)
+    {
+        return new BannerClient(new BannerHandler(request => request.RequestUri!.Segments[^1] switch
+        {
+            "search" => BannerHandler.Reply("", "session=test"),
+            "searchResults" => BannerHandler.Reply(request.RequestUri.Query.Contains("pageMaxSize=1") ? probe : page),
+            "get_subject" or "get_campus" or "get_attribute" => BannerHandler.Reply("[]"),
+            _ => throw new InvalidOperationException(),
+        }), maxAttempts: 1);
+    }
+
+    [Theory]
+    [InlineData("""{"success":false,"totalCount":0}""")]
+    [InlineData("""{"success":true}""")]
+    [InlineData("""{"totalCount":-1}""")]
+    [InlineData("""{"totalCount":1,"data":[null]}""")]
+    [InlineData("""{"totalCount":1,"data":null}""")]
+    [InlineData("""{"totalCount":0,"data":[]}""")]
+    public async Task FailedOrIncompleteRefreshPreservesPriorCache(string page)
+    {
+        var term = new Term(Code, "Summer");
+        TermCatalogCache.Save(new TermCatalog { Term = term });
+        var path = TermCatalogCache.PathFor(Code);
+        var original = File.ReadAllBytes(path);
+        using var client = SimulateDownload(Page, page);
+        await Assert.ThrowsAsync<BannerException>(() =>
+            TermCatalogCache.DownloadAsync(term, client, knowledge: new Dictionary<CourseKey, Course>()));
+        Assert.Equal(original, File.ReadAllBytes(path));
+    }
+
+    [Fact]
+    public async Task SuccessfulRefreshRepairsCorruptCache()
+    {
+        File.WriteAllText(TermCatalogCache.PathFor(Code), "broken");
+        using var client = SimulateDownload(Page, Page);
+        await TermCatalogCache.DownloadAsync(new Term(Code, "Summer"), client, knowledge: new Dictionary<CourseKey, Course>());
+        Assert.Equal("12345", Assert.Single(TermCatalogCache.TryLoad(Code)!.Sections).Crn);
+    }
 }

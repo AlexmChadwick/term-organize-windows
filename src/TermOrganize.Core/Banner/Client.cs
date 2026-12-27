@@ -41,6 +41,9 @@ public sealed class BannerException : Exception
     public static BannerException Decoding(string detail) =>
         new($"Couldn't read the response from Northeastern's registration system. {detail}");
 
+    public static BannerException TimedOut(Exception inner) =>
+        new("Northeastern's registration system took too long to respond. Please try again.", inner: inner);
+
     public static BannerException NoSession() =>
         new("Couldn't start a search session with Northeastern's registration system.");
 }
@@ -69,6 +72,7 @@ public sealed class BannerClient : IDisposable
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
+        RespectNullableAnnotations = true,
         NumberHandling = JsonNumberHandling.AllowReadingFromString,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -184,7 +188,14 @@ public sealed class BannerClient : IDisposable
         if (courseNumber is not null) query["txt_courseNumber"] = courseNumber;
         using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint("searchResults/searchResults", query));
         request.Headers.TryAddWithoutValidation("Cookie", session.CookieHeader);
-        return await DecodeAsync<BannerSectionPage>(request, cancellationToken).ConfigureAwait(false);
+        var page = await DecodeAsync<BannerSectionPage>(request, cancellationToken).ConfigureAwait(false);
+        // Banner can report a search failure inside an HTTP 200 response.
+        if (page.Success == false || page.TotalCount < 0
+            || (offset < page.TotalCount && page.Data is not { Count: > 0 })
+            || page.Data?.Any(section => section is null || string.IsNullOrWhiteSpace(section.CourseReferenceNumber)
+                || string.IsNullOrWhiteSpace(section.Subject) || string.IsNullOrWhiteSpace(section.CourseNumber)) == true)
+            throw BannerException.InvalidResponse();
+        return page;
     }
 
     /// <summary>
@@ -222,6 +233,8 @@ public sealed class BannerClient : IDisposable
                 if (page >= pageCount) return;
                 var result = await SearchSectionsAsync(session, offset: page * pageSize, pageSize: pageSize, cancellationToken: cancellationToken).ConfigureAwait(false);
                 var data = result.Data ?? [];
+                if (data.Count < Math.Min(pageSize, total - page * pageSize))
+                    throw BannerException.InvalidResponse();
                 pages[page] = data.ToArray();
                 var count = Interlocked.Add(ref fetched, data.Count);
                 progress?.Invoke(Math.Min(count, total), total);
@@ -600,11 +613,9 @@ public sealed class BannerClient : IDisposable
         {
             var value = JsonSerializer.Deserialize<T>(bytes, Json);
             if (value is null) throw BannerException.Decoding("Empty JSON.");
+            if (value is System.Collections.IList list && list.Contains(null))
+                throw BannerException.InvalidResponse();
             return value;
-        }
-        catch (BannerException)
-        {
-            throw;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
@@ -640,13 +651,9 @@ public sealed class BannerClient : IDisposable
             }
             catch (OperationCanceledException ex)
             {
-                last = ex;
+                last = BannerException.TimedOut(ex);
             }
             catch (HttpRequestException ex)
-            {
-                last = ex;
-            }
-            catch (BannerException ex) when (ex.StatusCode is 429 or >= 500)
             {
                 last = ex;
             }
@@ -693,7 +700,7 @@ public sealed class BannerClient : IDisposable
             if (eq <= 0) continue;
             var name = pair[..eq].Trim();
             var value = pair[(eq + 1)..].Trim();
-            if (name.Length == 0) continue;
+            if (name.Length == 0 || value.Length == 0) continue;
             cookies.Add((name, value));
         }
         return cookies;

@@ -655,6 +655,7 @@ public sealed class DegreePlanCourseChoice : IEquatable<DegreePlanCourseChoice>
         SemesterShortName = semesterShortName;
     }
 
+    internal Guid? RowId { get; init; }
     public CourseKey Key { get; }
     public string Title { get; }
     public double Credits { get; }
@@ -699,14 +700,14 @@ public static class DegreePlanRequirementInfo
         foreach (var course in plan.Completed)
         {
             if (course.Key is not CourseKey key || !seen.Add(key)) continue;
-            choices.Add(new DegreePlanCourseChoice(key, course.Title, course.Credits));
+            choices.Add(new DegreePlanCourseChoice(key, course.Title, course.Credits) { RowId = course.Id });
         }
         foreach (var term in plan.Terms)
         {
             foreach (var course in term.Courses)
             {
                 if (course.Key is not CourseKey key || !seen.Add(key)) continue;
-                choices.Add(new DegreePlanCourseChoice(key, course.Title, course.Credits, term.Name, term.ShortName));
+                choices.Add(new DegreePlanCourseChoice(key, course.Title, course.Credits, term.Name, term.ShortName) { RowId = course.Id });
             }
         }
         return choices;

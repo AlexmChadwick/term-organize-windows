@@ -95,8 +95,10 @@ public class DegreeAttemptTests
         var result = audit.Result(target.Id)!;
         var completed = result.Used.Single(use => use.RowId == done.Id);
         var planned = result.Used.Single(use => use.RowId == later.Id);
+        var retake = new PlanCourse { Key = Algorithms, DegreeRowId = later.Id };
+        var primary = new SchedulePlan { TermCode = "202730", IsPrimary = true, Courses = [retake] };
         DegreeRequirementsLookup Lookup(DateTimeOffset now) =>
-            new(plan, requirements, audit, [], code => code, _ => null, now: now);
+            new(plan, requirements, audit, [primary], code => code, _ => null, now: now);
         var lookup = Lookup(DateTimeOffset.UnixEpoch);
         var first = DegreeRequirementsListing.Row(Algorithms, result, lookup, completed);
         var second = DegreeRequirementsListing.Row(Algorithms, result, lookup, planned);
@@ -104,9 +106,18 @@ public class DegreeAttemptTests
         Assert.Equal(new DegreeCourseStatus.Planned("Spring 2027"), second.Info.Status);
         Assert.EndsWith("First topic", first.Caption);
         Assert.EndsWith("Second topic", second.Caption);
-        var during = Lookup(new DateTimeOffset(2027, 2, 10, 12, 0, 0, TimeSpan.Zero));
+        var spring = new DateTimeOffset(2027, 2, 10, 12, 0, 0, TimeSpan.Zero);
+        var during = Lookup(spring);
         Assert.IsType<DegreeCourseStatus.InProgress>(during.RowInfo(Algorithms, result, planned).Status);
         Assert.IsType<DegreeCourseStatus.Completed>(during.RowInfo(Algorithms, result, completed).Status);
+        Assert.IsType<DegreeCourseStatus.Completed>(during.StatusOf(Algorithms));
+        Assert.Null(Assert.IsType<DegreeCourseStatus.Completed>(
+            Lookup(spring.AddYears(1)).RowInfo(Algorithms, result, completed).Status).Term);
+
+        retake.DegreeRowId = done.Id;
+        Assert.Equal(new DegreeCourseStatus.InProgress("202730"), Lookup(spring).RowInfo(Algorithms, result, completed).Status);
+        retake.DegreeRowId = null;
+        Assert.Equal(new DegreeCourseStatus.InProgress("202730"), Lookup(spring).StatusOf(Algorithms));
     }
 
     [Fact]

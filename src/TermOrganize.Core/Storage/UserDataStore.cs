@@ -403,13 +403,48 @@ public sealed class UserDataStore
         File.WriteAllText(path, JsonSerializer.Serialize(Data(), AppJson.UserData));
     }
 
-    public void ImportReplacing(string path)
+    /// <summary>
+    /// Replaces the stored data with an exported file. Memory and callbacks change only after the
+    /// new file is written and the old one is backed up. A file that would drop entries, or that has
+    /// no section for data stored now, needs <paramref name="allowPartial"/>.
+    /// Throws <see cref="JsonException"/> when the file is not a usable export.
+    /// </summary>
+    public UserDataImportResult ImportReplacing(string path, bool allowPartial = false)
     {
-        var data = ReadFileData(File.ReadAllBytes(path));
-        Apply(data, remote: false);
+        var file = ReadFileData(File.ReadAllBytes(path), strict: true);
+        List<string> missing;
+        lock (_gate) missing = SectionsLostBy(file.Sections);
+        var commit = !allowPartial && (file.Skipped > 0 || missing.Count > 0)
+            ? UserDataCommit.NeedsConfirmation
+            : Apply(file.Data, remote: false);
+        return new UserDataImportResult(commit, file.Skipped, missing);
     }
 
-    private static UserData ReadFileData(ReadOnlyMemory<byte> bytes)
+    private List<string> SectionsLostBy(HashSet<string> present)
+    {
+        var lost = new List<string>();
+        void Check(string section, bool stored, string label)
+        {
+            if (stored && !present.Contains(section)) lost.Add(label);
+        }
+        Check("preferences", !UserDataMerge.Same(Preferences, new AppPreferences()), "settings");
+        Check("plans", Plans.Count > 0, "schedules");
+        Check("degreePlans", DegreePlans.Count > 0, "degree plans");
+        Check("watchlist", Watchlist.Count > 0, "the watchlist");
+        Check("saved", Saved.Count > 0, "saved courses");
+        Check("recents", Recents.Count > 0, "recent courses");
+        Check("searchHistory", SearchHistory.Count > 0, "search history");
+        return lost;
+    }
+
+    private sealed record FileContents(UserData Data, HashSet<string> Sections, int Skipped);
+
+    /// <summary>
+    /// Reads a user data file. The first load is lenient, so one damaged section does not hide the
+    /// rest. A strict read is for a file that would replace good data: it rejects a repeated or
+    /// mistyped section, and a section with entries when none of them can be read.
+    /// </summary>
+    private static FileContents ReadFileData(ReadOnlyMemory<byte> bytes, bool strict)
     {
         if (bytes.Span.StartsWith(System.Text.Encoding.UTF8.Preamble))
             bytes = bytes[System.Text.Encoding.UTF8.Preamble.Length..];
@@ -418,17 +453,71 @@ public sealed class UserDataStore
             AllowTrailingCommas = AppJson.UserData.AllowTrailingCommas,
             CommentHandling = AppJson.UserData.ReadCommentHandling,
         });
-        var root = document.RootElement;
-        // A replacement must have at least one recognizable section, even for an empty export.
-        if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any(property => property.Name switch
+        try
         {
-            "preferences" => property.Value.ValueKind == JsonValueKind.Object,
-            "saved" or "recents" or "plans" or "watchlist" or "searchHistory" or "degreePlans"
-                => property.Value.ValueKind == JsonValueKind.Array,
-            _ => false,
-        }))
-            throw new JsonException("Expected a Term Organize user data file.");
-        return UserDataConverter.ReadObject(root, AppJson.UserData);
+            var root = document.RootElement;
+            var sections = ReadSections(root, strict);
+            var skipped = new SkippedEntries();
+            var data = UserDataConverter.ReadObject(root, AppJson.UserData, skipped);
+            if (strict)
+            {
+                RequireEntries(root, "saved", data.Saved.Count);
+                RequireEntries(root, "recents", data.Recents.Count);
+                RequireEntries(root, "plans", data.Plans.Count);
+                RequireEntries(root, "watchlist", data.Watchlist.Count);
+                RequireEntries(root, "searchHistory", data.SearchHistory.Count);
+                RequireEntries(root, "degreePlans", data.DegreePlans.Count);
+            }
+            return new FileContents(data, sections, skipped.Count);
+        }
+        catch (InvalidOperationException error)
+        {
+            // Names and strings are decoded on access, and a lone surrogate escape fails there.
+            throw new JsonException("The file has text that is not valid Unicode.", error);
+        }
+    }
+
+    private static HashSet<string> ReadSections(JsonElement root, bool strict)
+    {
+        if (root.ValueKind != JsonValueKind.Object) throw new JsonException("Expected a Term Organize user data file.");
+        var sections = new HashSet<string>(StringComparer.Ordinal);
+        var versions = 0;
+        foreach (var property in root.EnumerateObject())
+        {
+            var name = property.Name;
+            if (name == "version")
+            {
+                versions++;
+                if (strict && (versions > 1 || property.Value.ValueKind != JsonValueKind.Number || !property.Value.TryGetInt32(out _)))
+                    throw new JsonException("The file's version is repeated or is not a whole number.");
+                continue;
+            }
+            JsonValueKind expected;
+            switch (name)
+            {
+                case "preferences":
+                    expected = JsonValueKind.Object;
+                    break;
+                case "saved" or "recents" or "plans" or "watchlist" or "searchHistory" or "degreePlans":
+                    expected = JsonValueKind.Array;
+                    break;
+                default:
+                    continue;
+            }
+            var valid = property.Value.ValueKind == expected;
+            if (strict && (!valid || sections.Contains(name)))
+                throw new JsonException($"The {name} section is repeated or has the wrong type.");
+            if (valid) sections.Add(name);
+        }
+        // Even an empty export names its sections.
+        if (sections.Count == 0) throw new JsonException("Expected a Term Organize user data file.");
+        return sections;
+    }
+
+    private static void RequireEntries(JsonElement root, string name, int read)
+    {
+        if (read == 0 && root.TryGetProperty(name, out var section) && section.GetArrayLength() > 0)
+            throw new JsonException($"No entry in the {name} section can be read.");
     }
 
     public void FlushNow() => Save(report: true);
@@ -455,16 +544,24 @@ public sealed class UserDataStore
         if (plansChanged) OnPlansChanged?.Invoke();
     }
 
-    public void Apply(UserData data, bool remote)
+    /// <summary>
+    /// Replaces everything stored. Memory changes and callbacks run only when the result is
+    /// <see cref="UserDataCommit.Saved"/>. A write error is thrown and also changes nothing in memory.
+    /// </summary>
+    public UserDataCommit Apply(UserData data, bool remote)
     {
-        var plansChanged = !SamePlans(data.Plans, Plans);
-        _applyingRemote = remote;
-        AssignFrom(data);
-        _applyingRemote = false;
-        var merged = WriteFile();
+        bool merged, plansChanged;
+        lock (_gate)
+        {
+            var before = Plans;
+            var commit = WriteFileLocked(data, out merged);
+            if (commit != UserDataCommit.Saved) return commit;
+            plansChanged = !SamePlans(Plans, before);
+        }
         if (!remote) DidChange?.Invoke();
         if (merged) ExternalEditApplied?.Invoke();
         if (plansChanged) OnPlansChanged?.Invoke();
+        return UserDataCommit.Saved;
     }
 
     private void PlansChanged()
@@ -484,56 +581,73 @@ public sealed class UserDataStore
     private bool WriteFile()
     {
         lock (_gate)
-            return WriteFileLocked();
+        {
+            WriteFileLocked(null, out var merged);
+            return merged;
+        }
     }
 
     /// <summary>
-    /// Writes the current memory. When the file hash or write time no longer matches the
-    /// last load, plans edited on only one side are merged and a plan edited on both sides
-    /// keeps the disk copy.
+    /// Writes the current memory, or <paramref name="replacement"/> when there is one. When the file
+    /// hash or write time no longer matches the last load, plans edited on only one side are merged
+    /// and a plan edited on both sides keeps the disk copy. A replacement needs a backup of the
+    /// current file, and enters memory only after it is on disk.
     /// </summary>
-    private bool WriteFileLocked()
+    private UserDataCommit WriteFileLocked(UserData? replacement, out bool merged)
     {
+        merged = false;
         _writing = true;
         try
         {
-            var merged = false;
+            var data = replacement ?? Data();
             for (var attempt = 0; attempt < 3; attempt++)
             {
+                if (attempt > 0) Thread.Sleep(15);
                 if (!TryReadDisk(out _, out var diskData, out var changed, out var unreadable))
                     continue;
                 if (unreadable)
-                    return false;
+                    return UserDataCommit.StoredFileUnreadable;
                 if (changed && diskData is not null)
                 {
-                    AssignFrom(UserDataMerge.Merge(_baseline, Data(), diskData));
+                    data = UserDataMerge.Merge(_baseline, data, diskData);
+                    if (replacement is null) AssignFrom(data);
                     merged = true;
                 }
-                Data().LinkDegreeRows();
-                StampDegreePlanRevisions(_baseline, Data());
-                var payload = JsonSerializer.SerializeToUtf8Bytes(Data(), AppJson.UserData);
+                data.LinkDegreeRows();
+                StampDegreePlanRevisions(_baseline, data);
+                var payload = JsonSerializer.SerializeToUtf8Bytes(data, AppJson.UserData);
+                var written = UserDataMerge.Clone(data);
                 var directory = Path.GetDirectoryName(Path.GetFullPath(_path));
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
                 if (File.Exists(_path))
                 {
                     try { File.Copy(_path, _path + ".bak", overwrite: true); }
-                    catch (IOException) { }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        if (replacement is not null) return UserDataCommit.BackupFailed;
+                        if (ex is UnauthorizedAccessException) throw;
+                    }
                 }
                 var temp = _path + ".tmp";
                 File.WriteAllBytes(temp, payload);
                 File.Move(temp, _path, overwrite: true);
-                byte[] written;
-                try { written = File.ReadAllBytes(_path); }
-                catch (IOException) { continue; }
-                var writtenHash = Hash(written);
-                if (writtenHash != Hash(payload))
-                    continue;
-                _baseline = UserDataMerge.Clone(Data());
-                _diskHash = writtenHash;
+                var hash = Hash(payload);
+                try
+                {
+                    // Another process saved over this write. Merge with its copy and try again.
+                    if (Hash(File.ReadAllBytes(_path)) != hash) continue;
+                }
+                catch (IOException)
+                {
+                    // The move already succeeded. A later change still fails the next hash check.
+                }
+                if (replacement is not null) AssignFrom(data);
+                _baseline = written;
+                _diskHash = hash;
                 _diskWriteTimeUtc = File.GetLastWriteTimeUtc(_path);
-                return merged;
+                return UserDataCommit.Saved;
             }
-            return merged;
+            return UserDataCommit.StoredFileBusy;
         }
         finally
         {
@@ -559,7 +673,7 @@ public sealed class UserDataStore
             return;
         }
         var hash = Hash(bytes);
-        try { Adopt(ReadFileData(bytes), hash); }
+        try { Adopt(ReadFileData(bytes, strict: false).Data, hash); }
         catch (JsonException) { Adopt(new UserData(), hash); }
     }
 
@@ -596,7 +710,7 @@ public sealed class UserDataStore
             }
             else
             {
-                wrote = WriteFileLocked();
+                WriteFileLocked(null, out wrote);
                 notify = true;
             }
         }
@@ -607,7 +721,7 @@ public sealed class UserDataStore
     /// <summary>
     /// False on a transient read error. <paramref name="changed"/> is true when the SHA-256
     /// no longer matches the last load. A newer write time with the same hash is not a change.
-    /// <paramref name="unreadable"/> means the bytes are not UserData JSON, so a save must not replace them.
+    /// <paramref name="unreadable"/> means the bytes are not usable UserData JSON, so a save must not replace them.
     /// </summary>
     private bool TryReadDisk(out string hash, out UserData? data, out bool changed, out bool unreadable)
     {
@@ -633,7 +747,7 @@ public sealed class UserDataStore
             return true;
         }
         changed = true;
-        try { data = ReadFileData(bytes); }
+        try { data = ReadFileData(bytes, strict: true).Data; }
         catch (JsonException) { unreadable = true; }
         return true;
     }

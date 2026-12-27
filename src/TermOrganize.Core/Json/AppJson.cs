@@ -46,6 +46,7 @@ public static class AppJson
         options.Converters.Add(new SubstitutionChangeConverter());
         options.Converters.Add(new SchedulePreferencesConverter());
         options.Converters.Add(unixDates ? new UnixDateConverter() : new IsoDateConverter());
+        if (!unixDates) options.Converters.Add(new FiniteDoubleConverter());
         options.Converters.Add(new UserDataConverter());
         options.Converters.Add(new DegreePlanConverter());
         return options;
@@ -92,6 +93,24 @@ public sealed class IsoDateConverter : JsonConverter<DateTimeOffset>
         var utc = value.ToUniversalTime();
         writer.WriteStringValue(utc.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture).Replace(".Z", "Z").Replace(".0000000Z", "Z"));
     }
+}
+
+/// <summary>A number such as 1e400 reads as infinity, which JSON cannot write back.</summary>
+public sealed class FiniteDoubleConverter : JsonConverter<double>
+{
+    public override double Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var read = reader.TokenType switch
+        {
+            JsonTokenType.Number => reader.TryGetDouble(out var number) ? number : double.NaN,
+            JsonTokenType.String => double.TryParse(reader.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var text) ? text : double.NaN,
+            _ => double.NaN,
+        };
+        return double.IsFinite(read) ? read : throw new JsonException("Expected a finite number.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, double value, JsonSerializerOptions options) =>
+        writer.WriteNumberValue(value);
 }
 
 public sealed class UpperGuidConverter : JsonConverter<Guid>

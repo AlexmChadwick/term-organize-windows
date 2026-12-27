@@ -92,7 +92,10 @@ public sealed class UserDataMigrationTests : IDisposable
         int changes = 0, planChanges = 0;
         target.DidChange = () => changes++;
         target.OnPlansChanged = () => planChanges++;
-        target.ImportReplacing(export);
+        var result = target.ImportReplacing(export);
+        Assert.True(result.Imported);
+        Assert.Equal("", result.Warning);
+        Assert.Equal("Imported backup.json.", result.Message("backup.json"));
         Assert.Equal(1, changes);
         Assert.Equal(1, planChanges);
         Assert.Equal(previous, File.ReadAllBytes(target.FilePath + ".bak"));
@@ -109,18 +112,31 @@ public sealed class UserDataMigrationTests : IDisposable
     [InlineData("{}")]
     [InlineData("""{"otherApp": true}""")]
     [InlineData("""{"plans": "wrong shape"}""")]
+    [InlineData("""{"plans":"error","saved":[]}""")]
+    [InlineData("""{"plans":[],"plans":false}""")]
+    [InlineData("""{"plans":[{"name":"first"}],"plans":[]}""")]
+    [InlineData("""{"plans":[{"id":"bad"}]}""")]
+    [InlineData("""{"plans":[{"id":"bad"}],"saved":[]}""")]
+    [InlineData("""{"plans":[],"preferences":[]}""")]
+    [InlineData("""{"version":"later","plans":[]}""")]
+    [InlineData("""{"version":1,"version":2,"plans":[]}""")]
+    [InlineData("""{"\uD800":0,"plans":[]}""")]
+    [InlineData("""{"degreePlans":[{"completed":[{"credits":1e400}]}]}""")]
     public void InvalidImportDoesNotReplaceOrNotify(string json)
     {
         var store = new UserDataStore(Path.Combine(_directory, "UserData.json"));
         store.Apply(Sample(), remote: false);
+        store.RecordSearch("second save");
         var before = File.ReadAllText(store.FilePath);
+        var backup = File.ReadAllText(store.FilePath + ".bak");
         var path = Path.Combine(_directory, "bad.json");
         File.WriteAllText(path, json);
         store.DidChange = store.OnPlansChanged = () => Assert.Fail("Unexpected notification");
         Assert.ThrowsAny<JsonException>(() => store.ImportReplacing(path));
+        Assert.ThrowsAny<JsonException>(() => store.ImportReplacing(path, allowPartial: true));
         Assert.Equal(before, File.ReadAllText(store.FilePath));
         Assert.Equal(before, AppJson.Serialize(store.Data(), AppJson.UserData));
-        Assert.False(File.Exists(store.FilePath + ".bak"));
+        Assert.Equal(backup, File.ReadAllText(store.FilePath + ".bak"));
     }
 
     [Fact]
@@ -169,8 +185,11 @@ public sealed class UserDataMigrationTests : IDisposable
             }
             """, System.Text.Encoding.UTF8);
         var store = new UserDataStore(Path.Combine(_directory, "UserData.json"));
-        store.ImportReplacing(path);
+        Assert.True(store.ImportReplacing(path).Imported);
         store.RecordSearch("keep");
+        var written = File.ReadAllText(store.FilePath);
+        foreach (var unknown in new[] { "\"future\"", "\"extra\"", "\"newFeature\"" })
+            Assert.DoesNotContain(unknown, written, StringComparison.Ordinal);
         var reopened = new UserDataStore(store.FilePath);
         Assert.Equal(42, reopened.Data().Version);
         Assert.True(reopened.Preferences.ShowWeekends);

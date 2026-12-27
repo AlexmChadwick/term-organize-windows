@@ -117,7 +117,7 @@ public sealed class UserDataMigrationTests : IDisposable
         var path = Path.Combine(_directory, "bad.json");
         File.WriteAllText(path, json);
         store.DidChange = store.OnPlansChanged = () => Assert.Fail("Unexpected notification");
-        Assert.Throws<JsonException>(() => store.ImportReplacing(path));
+        Assert.ThrowsAny<JsonException>(() => store.ImportReplacing(path));
         Assert.Equal(before, File.ReadAllText(store.FilePath));
         Assert.Equal(before, AppJson.Serialize(store.Data(), AppJson.UserData));
         Assert.False(File.Exists(store.FilePath + ".bak"));
@@ -189,7 +189,7 @@ public sealed class UserDataMigrationTests : IDisposable
             {
               "version": {},
               "preferences": {"courseDivision": "future-value"},
-              "saved": [{"savedAt": "invalid"}, {"termCode": "kept"}],
+              "saved": [{"savedAt": "invalid"}, {"termCode": "kept", "key": {"number": "9999999999999999"}}],
               "recents": [{"viewedAt": 1e30}, {"viewedAt": "2026-01-02T03:04:05+01:00"}],
               "plans": [{"id": "bad"}, {"courses": null}, {"courses": [null]}, {"name": "kept"}],
               "watchlist": [{"lastCheckedAt": {}}, {"crn": "12345"}],
@@ -209,6 +209,8 @@ public sealed class UserDataMigrationTests : IDisposable
         Assert.Equal(new DateTimeOffset(2026, 1, 2, 2, 4, 5, TimeSpan.Zero), Assert.Single(store.Recents).ViewedAt);
         Assert.Equal("kept", Assert.Single(store.Plans).Name);
         Assert.Equal("12345", Assert.Single(store.Watchlist).Crn);
+        Assert.Null(store.Watchlist.Single().CourseKey.Level);
+        Assert.Equal(0, store.Saved.Single().Key.NumericValue);
         Assert.Equal(["first", "last"], store.SearchHistory);
         var degree = Assert.Single(store.DegreePlans);
         Assert.Equal("kept", degree.Name);

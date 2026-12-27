@@ -139,15 +139,16 @@ public readonly record struct CourseKey(string Subject, string Number) : ICompar
         return new CourseKey(letters, rest);
     }
 
-    public int? Level => Number.Length > 0 && char.IsDigit(Number[0]) ? Number[0] - '0' : null;
+    public int? Level => !string.IsNullOrEmpty(Number) && char.IsDigit(Number[0]) ? Number[0] - '0' : null;
 
     public int NumericValue
     {
         get
         {
+            if (string.IsNullOrEmpty(Number)) return 0;
             var i = 0;
             while (i < Number.Length && char.IsDigit(Number[i])) i++;
-            return i == 0 ? 0 : int.Parse(Number[..i], CultureInfo.InvariantCulture);
+            return int.TryParse(Number.AsSpan(0, i), CultureInfo.InvariantCulture, out var value) ? value : 0;
         }
     }
 

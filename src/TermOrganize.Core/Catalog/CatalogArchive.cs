@@ -78,14 +78,20 @@ public static class CatalogArchive
         else throw new InvalidDataException("Unrecognized catalog encoding.");
         var catalog = JsonSerializer.Deserialize<TermCatalog>(json, ReadOptions)
             ?? throw new InvalidDataException("The catalog JSON was empty.");
-        // Nullable annotations cover properties, but not elements inside JSON arrays.
-        if (catalog.Courses.Any(course => course is null || course.Attributes.Contains(null!))
-            || catalog.Sections.Any(section => section is null || section.Meetings.Contains(null!)
-                || section.Instructors?.Contains(null!) == true || section.Attributes.Contains(null!))
+        // Nullable annotations cover properties, but not elements inside JSON arrays or omitted keys.
+        if (catalog.Courses.Any(course => course is null || IsBlank(course.Key) || course.Attributes.Contains(null!))
+            || catalog.Sections.Any(section => section is null || IsBlank(section.CourseKey)
+                || string.IsNullOrWhiteSpace(section.Crn) || section.Meetings.Contains(null!)
+                || section.Instructors?.Contains(null!) == true || section.Attributes.Contains(null!)
+                || section.CrossListCRNs.Any(string.IsNullOrWhiteSpace)
+                || section.Restrictions?.Any(restriction => restriction is null || restriction.Values.Contains(null!)) == true)
             || catalog.Subjects.Contains(null!) || catalog.Attributes.Contains(null!) || catalog.Campuses.Contains(null!))
             throw new InvalidDataException("Incomplete catalog data.");
         return SanitizeEmails(catalog);
     }
+
+    private static bool IsBlank(CourseKey key) =>
+        string.IsNullOrWhiteSpace(key.Subject) || string.IsNullOrWhiteSpace(key.Number);
 
     public static TermCatalog Read(string path) => Decode(File.ReadAllBytes(path));
 
@@ -138,8 +144,14 @@ public static class BundledCatalog
         if (termCode is not null)
             return TryLoad(termCode) ?? throw new FileNotFoundException($"No readable bundled catalog for term {termCode}.");
 
-        foreach (var code in TermCodes().Reverse())
-            if (TryLoad(code) is { } catalog) return catalog;
+        return LoadNewest(CandidateDirectories().Distinct().ToList());
+    }
+
+    /// <summary>The newest term with a readable snapshot, skipping terms whose files are all damaged.</summary>
+    internal static TermCatalog LoadNewest(IReadOnlyList<string> directories)
+    {
+        foreach (var code in TermCodes(directories).Reverse())
+            if (TryLoad(code, directories) is { } catalog) return catalog;
         throw new FileNotFoundException("No readable bundled catalogs.");
     }
 
@@ -160,10 +172,12 @@ public static class BundledCatalog
     }
 
     /// <summary>Bundled term codes, oldest first. <see cref="DefaultTerm"/> is the last one.</summary>
-    public static IReadOnlyList<string> TermCodes()
+    public static IReadOnlyList<string> TermCodes() => TermCodes(CandidateDirectories());
+
+    private static IReadOnlyList<string> TermCodes(IEnumerable<string> directories)
     {
         var codes = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var directory in CandidateDirectories())
+        foreach (var directory in directories)
         {
             try
             {

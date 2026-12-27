@@ -263,11 +263,12 @@ public sealed class TermCatalog
     public Term Term { get; set; } = new();
     public DateTimeOffset GeneratedAt { get; set; } = DateTimeOffset.UnixEpoch;
     public DateTimeOffset SectionsUpdatedAt { get; set; } = DateTimeOffset.UnixEpoch;
-    public List<Course> Courses { get; set; } = [];
-    public List<CourseSection> Sections { get; set; } = [];
-    public List<Subject> Subjects { get; set; } = [];
-    public List<AttributeInfo> Attributes { get; set; } = [];
-    public List<Campus> Campuses { get; set; } = [];
+    // Required on the wire. An omitted list means an incomplete file, not an empty term.
+    [JsonRequired] public List<Course> Courses { get; set; } = [];
+    [JsonRequired] public List<CourseSection> Sections { get; set; } = [];
+    [JsonRequired] public List<Subject> Subjects { get; set; } = [];
+    [JsonRequired] public List<AttributeInfo> Attributes { get; set; } = [];
+    [JsonRequired] public List<Campus> Campuses { get; set; } = [];
 
     public void RecomputePostreqs()
     {

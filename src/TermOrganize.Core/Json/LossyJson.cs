@@ -113,7 +113,11 @@ public sealed class UserDataConverter : JsonConverter<UserData>
         data.Saved = Each<SavedCourse>(root, "saved", inner);
         data.Recents = Each<RecentCourse>(root, "recents", inner);
         data.Plans = Each<SchedulePlan>(root, "plans", inner);
-        data.Watchlist = Each<WatchItem>(root, "watchlist", inner);
+        data.Watchlist = Each<WatchItem>(root, "watchlist", inner)
+            .Where(item => !string.IsNullOrWhiteSpace(item.TermCode) && !string.IsNullOrWhiteSpace(item.Crn)
+                && !string.IsNullOrWhiteSpace(item.CourseKey.Subject) && !string.IsNullOrWhiteSpace(item.CourseKey.Number))
+            .DistinctBy(item => item.Id)
+            .ToList();
         data.SearchHistory = Each<string>(root, "searchHistory", inner);
         data.DegreePlans = Each<DegreePlan>(root, "degreePlans", inner);
         data.LinkDegreeRows();

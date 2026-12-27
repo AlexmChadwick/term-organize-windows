@@ -46,17 +46,24 @@ public class WatchlistTests
     }
 
     [Fact]
-    public void SwiftAndLegacyWindowsBaselinesSurviveImport()
+    public void SwiftAndLegacyWindowsBaselinesSurviveMalformedAndDuplicateRows()
     {
         const string json = """
             {"watchlist":[
+              {"termCode":"202710","crn":"11111"},
+              {"termCode":null,"crn":"22222","courseKey":{"subject":"CS","number":"3000"}},
+              {"termCode":"202710","crn":"33333","courseKey":{"subject":"CS","number":"3000"},
+               "lastCheckedAt":"bad date"},
               {"termCode":"202710","crn":"12345","courseKey":{"subject":"CS","number":"3000"},
                "lastSeatsRemaining":2,"lastWaitlistCount":3},
+              {"termCode":"202710","crn":"12345","courseKey":{"subject":"CS","number":"3000"},
+               "lastSeatsRemaining":5},
               {"termCode":"202730","crn":"12345","courseKey":{"subject":"CS","number":"3000"},
                "lastSeatsRemaining":2}
             ]}
             """;
         var items = JsonSerializer.Deserialize<UserData>(json, AppJson.UserData)!.Watchlist;
+        Assert.Equal(["202710|12345", "202730|12345"], items.Select(item => item.Id));
         Assert.Equal(2, items[0].LastSeatsRemaining);
         Assert.Equal(0, items[0].OpenSeats);
         Assert.Equal(2, items[1].OpenSeats);

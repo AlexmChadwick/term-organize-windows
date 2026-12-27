@@ -361,6 +361,13 @@ public static class TimeOfDay
         return $"{Label(start, !samePeriod)} \u2013 {Label(end)}";
     }
 
+    /// <summary>The same range with an ASCII hyphen, for printed and exported text.</summary>
+    public static string PlainRangeLabel(int start, int end)
+    {
+        var samePeriod = (start / 60 < 12) == (end / 60 < 12);
+        return $"{Label(start, !samePeriod)} - {Label(end)}";
+    }
+
     public static string HourAxisLabel(int hour)
     {
         var h12 = hour % 12 == 0 ? 12 : hour % 12;

@@ -30,22 +30,45 @@ public static partial class ScheduleExporter
                 lines.Add("");
                 lines.Add($"{section.CourseKey} {title}".TrimEnd());
                 lines.Add($"{ScheduleFormat.SectionTitleWithCrn(section)} · {section.SeatsLabel}");
-                lines.Add(MeetingSummary(section));
+                lines.AddRange(MeetingLines(section));
                 if (ScheduleFormat.Instructors(section) is { } instructors) lines.Add(instructors);
                 if (section.FinalExam is { } exam)
                 {
                     var date = ScheduleDates.TryComponents(exam.StartDate, out var year, out var month, out var day)
                         && TryDate(year, month, day, out var examDay)
                         ? examDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "Date TBA";
-                    lines.Add($"Final Exam · {date} · {exam.TimeLabel} · {LocationOf(exam, section) ?? "Location TBA"}");
+                    lines.Add($"Final Exam · {date} · {TimeText(exam)} · {LocationOf(exam, section) ?? "Location TBA"}");
                 }
             }
         }
         return lines;
     }
 
-    internal static string MeetingSummary(CourseSection section) =>
-        ScheduleFormat.Location(section) is { } place ? $"{section.ScheduleSummary} · {place}" : section.ScheduleSummary;
+    /// <summary>One line per meeting time, each with its own room. An untimed section keeps its one-line summary.</summary>
+    private static IEnumerable<string> MeetingLines(CourseSection section)
+    {
+        var weekly = section.WeeklyMeetings.ToList();
+        if (weekly.Count == 0) return [MeetingSummary(section)];
+        return weekly.Select(meeting =>
+        {
+            var place = meeting.IsOnline ? "Online" : meeting.LocationLabel;
+            if (place == "Location TBA" && section.IsOnline) place = "Online";
+            return $"{meeting.Days.CompactLabel} {TimeText(meeting)} · {place}";
+        }).Distinct();
+    }
+
+    /// <summary>The compact image legend: every time, then the first physical room, like the Swift legend.</summary>
+    internal static string MeetingSummary(CourseSection section)
+    {
+        var weekly = section.WeeklyMeetings.ToList();
+        var times = weekly.Count == 0
+            ? section.ScheduleSummary
+            : string.Join(" · ", weekly.Select(meeting => $"{meeting.Days.CompactLabel} {TimeText(meeting)}"));
+        return ScheduleFormat.Location(section) is { } place ? $"{times} · {place}" : times;
+    }
+
+    private static string TimeText(Meeting meeting) =>
+        meeting.Start is int start && meeting.End is int end ? TimeOfDay.PlainRangeLabel(start, end) : "Time TBA";
 
     /// <summary>Selected CRNs in plan-course order, one per line, ready to paste into registration.</summary>
     public static string CrnText(SchedulePlan plan, CatalogIndex? index) =>
@@ -354,6 +377,39 @@ public sealed class ScheduleExportEvent : IEquatable<ScheduleExportEvent>
     public bool IsFinalExam { get; set; }
     public bool IsRecurring => Weekdays.Count > 0 && LastDate is not null;
 
+    /// <summary>False for a weekly event with no end, or one that ends before it starts. Neither is ever written.</summary>
+    internal bool IsWritable => Weekdays.Count == 0 || LastDate >= FirstDate;
+
+    /// <summary>
+    /// Every date the event happens, as single events. Each has its own Eastern instant, so a calendar
+    /// that repeats in UTC or in the device's zone cannot move a class at a clock change.
+    /// </summary>
+    public IReadOnlyList<ScheduleExportEvent> Occurrences()
+    {
+        if (!IsWritable) return [];
+        if (Weekdays.Count == 0) return [this];
+        var dates = new List<ScheduleExportEvent>();
+        for (var number = FirstDate.DayNumber; number <= LastDate!.Value.DayNumber; number++)
+        {
+            var day = DateOnly.FromDayNumber(number);
+            if (!Weekdays.Contains((int)day.DayOfWeek)) continue;
+            var stamp = "-" + day.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            var at = Uid.LastIndexOf('@');
+            dates.Add(new ScheduleExportEvent
+            {
+                Uid = at < 0 ? Uid + stamp : Uid.Insert(at, stamp),
+                Title = Title,
+                Location = Location,
+                Notes = Notes,
+                FirstDate = day,
+                StartMinute = StartMinute,
+                EndMinute = EndMinute,
+                IsFinalExam = IsFinalExam,
+            });
+        }
+        return dates;
+    }
+
     public bool IsAllDay => StartMinute is null || EndMinute is null;
     // All-day appointments belong to the displayed date in the device's time zone.
     public DateTimeOffset StartTime => IsAllDay
@@ -384,6 +440,10 @@ public sealed class ScheduleExportSummary
     public int WeeklyMeetings { get; set; }
     public int FinalExams { get; set; }
     public int SkippedMeetings { get; set; }
+    /// <summary>Final exam rows with no usable date, plus any after a section's first.</summary>
+    public int SkippedFinals { get; set; }
+    /// <summary>Selected sections that list no weekly time, such as asynchronous or TBA ones.</summary>
+    public int ClassesWithoutTimes { get; set; }
     /// <summary>Midnight in New York of the last day anything repeats or happens.</summary>
     public DateTimeOffset? LastClassDay { get; set; }
 }
@@ -402,6 +462,10 @@ public abstract record ScheduleCalendarOutcome
     public sealed record NothingToAdd : ScheduleCalendarOutcome;
     public sealed record Denied : ScheduleCalendarOutcome;
     public sealed record Failed(string Message) : ScheduleCalendarOutcome;
+    /// <summary>Some appointments were confirmed before the calendar failed.</summary>
+    public sealed record Partial(int Confirmed, int Total, string Message) : ScheduleCalendarOutcome;
+    /// <summary>Another batch is still being added, so this one did not start.</summary>
+    public sealed record Busy : ScheduleCalendarOutcome;
 }
 
 public static partial class ScheduleExporter
@@ -443,6 +507,8 @@ public static partial class ScheduleExporter
                 notes.Add("Added from Term Organize");
                 var noteText = string.Join('\n', notes);
                 var weekly = section.WeeklyMeetings.ToList();
+                if (weekly.Count == 0) summary.ClassesWithoutTimes++;
+                summary.SkippedFinals += section.Meetings.Count(meeting => meeting.IsFinalExam);
                 for (var number = 0; number < weekly.Count; number++)
                 {
                     var meeting = weekly[number];
@@ -479,6 +545,7 @@ public static partial class ScheduleExporter
                 if (section.FinalExam is Meeting exam && ScheduleDates.TryComponents(exam.StartDate, out var fy, out var fm, out var fd) && TryDate(fy, fm, fd, out var examDay))
                 {
                     summary.FinalExams++;
+                    summary.SkippedFinals--;
                     var examNotes = new List<string> { "Final exam" };
                     examNotes.AddRange(notes);
                     var timed = exam.Start is not null && exam.End is not null;
@@ -518,7 +585,7 @@ public static partial class ScheduleExporter
         foreach (var calendarEvent in events)
         {
             // A weekly event without an end date would repeat forever; never write one.
-            if (calendarEvent.Weekdays.Count > 0 && calendarEvent.LastDate is null) continue;
+            if (!calendarEvent.IsWritable) continue;
             lines.Add("BEGIN:VEVENT");
             lines.Add("UID:" + calendarEvent.Uid);
             lines.Add("DTSTAMP:" + stamp);
@@ -558,10 +625,33 @@ public static partial class ScheduleExporter
 
     public static string WriteIcs(IReadOnlyList<ScheduleExportEvent> events, string name, string directory)
     {
-        if (events.Count == 0) throw ScheduleExportException.NothingToExport;
+        if (!events.Any(item => item.IsWritable)) throw ScheduleExportException.NothingToExport;
         var text = IcsString(events, name);
-        var path = Path.Combine(directory, FileName(name, "ics"));
-        File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return WriteFile(directory, FileName(name, "ics"), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(text));
+    }
+
+    /// <summary>Writes the week picture, named for the plan and the short term name.</summary>
+    public static string WritePng(SchedulePlan plan, CatalogIndex index, string directory) =>
+        WriteFile(directory, FileName(CalendarName(plan.Name, index.Term.ShortName), "png"), PngBytes(plan, index));
+
+    /// <summary>Writes beside the destination, then replaces it, so a failed write leaves the old file alone.</summary>
+    private static string WriteFile(string directory, string fileName, byte[] bytes)
+    {
+        // Windows reports a missing Desktop as an empty path, which would otherwise mean the working directory.
+        if (string.IsNullOrWhiteSpace(directory)) throw new DirectoryNotFoundException("The folder could not be found.");
+        var path = Path.Combine(directory, fileName);
+        var temp = Path.Combine(directory, $".term-organize-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            File.WriteAllBytes(temp, bytes);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try { File.Delete(temp); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* the first error is the one to report */ }
+            throw;
+        }
         return path;
     }
 

@@ -148,7 +148,7 @@ public class IcsParityTests
         var (plan, index) = Schedule(section);
         var lines = ScheduleExporter.PrintLines(plan, index);
         Assert.Contains(lines, line => line.EndsWith("WVH 210", StringComparison.Ordinal));
-        Assert.Contains($"Final Exam · 2026-12-10 · {section.FinalExam!.TimeLabel} · Hall 101", lines);
+        Assert.Contains("Final Exam · 2026-12-10 · 9:00 - 11:00 AM · Hall 101", lines);
         plan.SelectedCRNs.Clear();
         Assert.Contains("No sections are on the calendar.", ScheduleExporter.PrintLines(plan, index));
     }

@@ -180,4 +180,53 @@ public sealed class UserDataMigrationTests : IDisposable
         Assert.Equal(5, Assert.Single(reopened.DegreePlans).Revision);
         Assert.Empty(reopened.Saved);
     }
+
+    [Fact]
+    public void DamagedEntriesDoNotHideValidSiblingsOrOtherSections()
+    {
+        var path = Path.Combine(_directory, "UserData.json");
+        File.WriteAllText(path, """
+            {
+              "version": {},
+              "preferences": {"courseDivision": "future-value"},
+              "saved": [{"savedAt": "invalid"}, {"termCode": "kept"}],
+              "recents": [{"viewedAt": 1e30}, {"viewedAt": "2026-01-02T03:04:05+01:00"}],
+              "plans": [{"id": "bad"}, {"courses": null}, {"courses": [null]}, {"name": "kept"}],
+              "watchlist": [{"lastCheckedAt": {}}, {"crn": "12345"}],
+              "searchHistory": ["first", null, false, "last"],
+              "degreePlans": [
+                {"terms": [null]}, {"terms": [{"courses": null}]}, {"completed": [null]},
+                {"terms": [{"courses": [null]}]},
+                {"name": "kept", "revision": "bad", "catalogYear": [], "printedAt": false,
+                 "createdAt": 10, "updatedAt": "invalid", "substitutions": [{"change": 42}]}
+              ]
+            }
+            """);
+        var store = new UserDataStore(path);
+        Assert.Equal(UserData.SupportedVersion, store.Data().Version);
+        Assert.Equal(CourseDivision.All, store.Preferences.CourseDivision);
+        Assert.Equal("kept", Assert.Single(store.Saved).TermCode);
+        Assert.Equal(new DateTimeOffset(2026, 1, 2, 2, 4, 5, TimeSpan.Zero), Assert.Single(store.Recents).ViewedAt);
+        Assert.Equal("kept", Assert.Single(store.Plans).Name);
+        Assert.Equal("12345", Assert.Single(store.Watchlist).Crn);
+        Assert.Equal(["first", "last"], store.SearchHistory);
+        var degree = Assert.Single(store.DegreePlans);
+        Assert.Equal("kept", degree.Name);
+        Assert.Equal(0, degree.Revision);
+        Assert.Null(degree.CatalogYear);
+        Assert.Null(degree.PrintedAt);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(10), degree.UpdatedAt);
+        Assert.Empty(degree.Substitutions);
+    }
+
+    [Theory]
+    [InlineData("1000")]
+    [InlineData("""{"_0":1000}""")]
+    public void LegacyAndBoxedCourseLimitsBothDecode(string limit)
+    {
+        var json = $$"""
+            { "atLeast": {{limit}} }
+            """;
+        Assert.Equal(CourseNumberLimit.AtLeast(1000), AppJson.Deserialize<CourseNumberLimit>(json, AppJson.UserData));
+    }
 }

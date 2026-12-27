@@ -33,6 +33,9 @@ public sealed class DegreePlanConverter : JsonConverter<DegreePlan>
             plan.Completed = completed.Deserialize<List<DegreePlanCourse>>(inner) ?? [];
         if (root.TryGetProperty("terms", out var terms))
             plan.Terms = terms.Deserialize<List<DegreePlanTerm>>(inner) ?? [];
+        if (plan.Completed.Any(row => row is null) || plan.Terms.Any(term =>
+            term is null || term.Courses is null || term.Courses.Any(row => row is null)))
+            throw new JsonException("Invalid degree plan row.");
         plan.PrintedAt = DateOrNull(root, "printedAt", inner);
         plan.CreatedAt = DateOr(root, "createdAt", inner, DateTimeOffset.UtcNow);
         plan.UpdatedAt = DateOr(root, "updatedAt", inner, plan.CreatedAt);
@@ -72,10 +75,10 @@ public sealed class DegreePlanConverter : JsonConverter<DegreePlan>
         root.TryGetProperty(name, out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False ? el.GetBoolean() : fallback;
 
     private static int IntOr(JsonElement root, string name) =>
-        root.TryGetProperty(name, out var el) && el.TryGetInt32(out var n) ? n : 0;
+        root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var n) ? n : 0;
 
     private static int? IntOrNull(JsonElement root, string name) =>
-        root.TryGetProperty(name, out var el) && el.TryGetInt32(out var n) ? n : null;
+        root.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var n) ? n : null;
 
     private static DateTimeOffset? DateOrNull(JsonElement root, string name, JsonSerializerOptions options)
     {
@@ -108,7 +111,7 @@ public sealed class UserDataConverter : JsonConverter<UserData>
         var inner = DegreePlanConverter.Without<UserDataConverter>(options);
         var data = new UserData();
         if (root.ValueKind != JsonValueKind.Object) return data;
-        if (root.TryGetProperty("version", out var version) && version.TryGetInt32(out var v)) data.Version = v;
+        if (root.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var v)) data.Version = v;
         if (root.TryGetProperty("preferences", out var prefs))
         {
             try { data.Preferences = prefs.Deserialize<AppPreferences>(inner) ?? new AppPreferences(); }

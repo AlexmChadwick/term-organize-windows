@@ -131,6 +131,8 @@ public sealed class SchedulePlan : IJsonOnDeserialized
 
     void IJsonOnDeserialized.OnDeserialized()
     {
+        if (Courses is null || Courses.Any(row => row is null))
+            throw new JsonException("Invalid schedule row.");
         // Rows with no id (legacy saves) or an id an earlier row already holds (hand-edited or merged JSON)
         // get a positional id, so the same file always loads with the same ids.
         var seen = new HashSet<Guid>();
@@ -534,8 +536,10 @@ public sealed class CourseNumberLimitConverter : JsonConverter<CourseNumberLimit
         if (root.TryGetProperty("anyNumber", out _)) return CourseNumberLimit.AnyNumber;
         if (root.TryGetProperty("atLeast", out var atLeast))
         {
-            if (atLeast.TryGetProperty("_0", out var boxed) && boxed.TryGetInt32(out var n)) return CourseNumberLimit.AtLeast(n);
-            if (atLeast.TryGetInt32(out var direct)) return CourseNumberLimit.AtLeast(direct);
+            if (atLeast.ValueKind == JsonValueKind.Object && atLeast.TryGetProperty("_0", out var boxed))
+                atLeast = boxed;
+            if (atLeast.ValueKind == JsonValueKind.Number && atLeast.TryGetInt32(out var n))
+                return CourseNumberLimit.AtLeast(n);
         }
         throw new JsonException();
     }
@@ -567,6 +571,7 @@ public sealed class SubstitutionChangeConverter : JsonConverter<SubstitutionChan
     {
         using var doc = JsonDocument.ParseValue(ref reader);
         var root = doc.RootElement;
+        if (root.ValueKind != JsonValueKind.Object) throw new JsonException("Expected a substitution object.");
         if (root.TryGetProperty("waive", out _)) return SubstitutionChange.Waive;
         if (root.TryGetProperty("countCourse", out var course))
         {
@@ -581,7 +586,7 @@ public sealed class SubstitutionChangeConverter : JsonConverter<SubstitutionChan
         }
         if (root.TryGetProperty("replace", out var replace))
         {
-            var payload = replace.TryGetProperty("_0", out var boxed) ? boxed : replace;
+            var payload = replace.ValueKind == JsonValueKind.Object && replace.TryGetProperty("_0", out var boxed) ? boxed : replace;
             var replacement = payload.Deserialize<RequirementReplacement>(options) ?? new RequirementReplacement();
             return SubstitutionChange.Replace(replacement);
         }
@@ -590,7 +595,7 @@ public sealed class SubstitutionChangeConverter : JsonConverter<SubstitutionChan
 
     private static CourseKey Unwrap(JsonElement element, JsonSerializerOptions options)
     {
-        if (element.TryGetProperty("_0", out var boxed)) element = boxed;
+        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("_0", out var boxed)) element = boxed;
         return element.Deserialize<CourseKey>(options);
     }
 

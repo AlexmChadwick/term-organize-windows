@@ -77,9 +77,14 @@ public sealed class IsoDateConverter : JsonConverter<DateTimeOffset>
     public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         if (reader.TokenType == JsonTokenType.Number)
-            return new UnixDateConverter().Read(ref reader, typeToConvert, options);
-        var text = reader.GetString() ?? "";
-        return DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        {
+            try { return new UnixDateConverter().Read(ref reader, typeToConvert, options); }
+            catch (ArgumentOutOfRangeException error) { throw new JsonException("Timestamp out of range.", error); }
+        }
+        if (reader.TokenType == JsonTokenType.String &&
+            DateTimeOffset.TryParse(reader.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date))
+            return date;
+        throw new JsonException("Expected an ISO date or Unix timestamp.");
     }
 
     public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options)
@@ -92,7 +97,8 @@ public sealed class IsoDateConverter : JsonConverter<DateTimeOffset>
 public sealed class UpperGuidConverter : JsonConverter<Guid>
 {
     public override Guid Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        reader.TokenType == JsonTokenType.String ? Guid.Parse(reader.GetString()!) : throw new JsonException("Expected a UUID string.");
+        reader.TokenType == JsonTokenType.String && Guid.TryParse(reader.GetString(), out var id)
+            ? id : throw new JsonException("Expected a UUID string.");
 
     public override void Write(Utf8JsonWriter writer, Guid value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value.ToString("D").ToUpperInvariant());

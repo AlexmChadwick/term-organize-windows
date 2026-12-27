@@ -4,6 +4,7 @@
 using H.NotifyIcon;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -154,6 +155,32 @@ public sealed partial class MainWindow : Window
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
             : text + "  " + LegalText.UnofficialNotice;
 
+    /// <summary>
+    /// Shows the result of an action above the disclaimer and has a screen reader say only that result.
+    /// It belongs to the window because an import can rebuild the page that started it.
+    /// </summary>
+    public void AnnounceResult(string text, bool succeeded)
+    {
+        ResultStatus.Text = text;
+        ResultStatus.Visibility = Visibility.Visible;
+        // A picker or dialog has just closed. Wait for layout and the returning focus first.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (ResultStatus.Text != text) return;
+            FrameworkElementAutomationPeer.CreatePeerForElement(ResultStatus)?.RaiseNotificationEvent(
+                succeeded ? AutomationNotificationKind.ActionCompleted : AutomationNotificationKind.ActionAborted,
+                AutomationNotificationProcessing.ImportantMostRecent,
+                text,
+                "TermOrganizeResult");
+        });
+    }
+
+    private void ClearResult()
+    {
+        ResultStatus.Text = "";
+        ResultStatus.Visibility = Visibility.Collapsed;
+    }
+
     private void Show(string tag)
     {
         _area = tag;
@@ -181,6 +208,7 @@ public sealed partial class MainWindow : Window
     private void NavChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (_suppressNav) return;
+        ClearResult();
         if (args.IsSettingsSelected) { Show("settings"); return; }
         if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag) Show(tag);
     }
@@ -424,7 +452,7 @@ public sealed partial class MainWindow : Window
         {
             var inset = width >= 1008 ? 36.0 : 24.0;
             Chrome.UsePageWidth(width);
-            Disclaimer.Margin = new Thickness(inset, 12, inset, 16);
+            Footer.Margin = new Thickness(inset, 12, inset, 16);
             TitleBar.Padding = new Thickness(inset, 0, 0, 0);
             var compact = width < 1008;
             if (compact != _compact || Nav.PaneDisplayMode == NavigationViewPaneDisplayMode.Auto)

@@ -203,17 +203,33 @@ public sealed class SettingsPage : UserControl
         if (file is null) return;
         try
         {
-            _session.Store.ImportReplacing(file.Path);
-            _window.SetStatus("Imported " + file.Name);
+            var result = _session.Store.ImportReplacing(file.Path);
+            if (result.Commit == UserDataCommit.NeedsConfirmation && await ConfirmPartialImportAsync(result.Warning))
+                result = _session.Store.ImportReplacing(file.Path, allowPartial: true);
+            _window.AnnounceResult(result.Message(file.Name), result.Imported);
         }
         catch (System.Text.Json.JsonException)
         {
-            _window.SetStatus("Could not import this file. Choose a Term Organize JSON export.");
+            _window.AnnounceResult("Could not import this file. Choose a Term Organize JSON export.", succeeded: false);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            _window.SetStatus("Could not read or save the selected data file.");
+            _window.AnnounceResult("Nothing was imported. The selected file could not be read, or your data could not be saved.", succeeded: false);
         }
+    }
+
+    private async Task<bool> ConfirmPartialImportAsync(string warning)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "Import part of this file?",
+            Content = new TextBlock { Text = warning, TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = "Import",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = _window.Content.XamlRoot,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
     private sealed record HourChoice(int Hour)

@@ -17,6 +17,46 @@ public class SectionPinTests
     static readonly CourseKey Fundies = new("CS", "2500");
     static readonly CourseKey Directed = new("CS", "4990");
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("22222")]
+    public void RowPinWinsEvenWhenTheSavedSelectionIsEmptyOrStale(string? saved)
+    {
+        var plan = Schedule(["CS 4973"], saved is null ? [] : [saved]);
+        plan.Courses[0].PinnedCrn = "11111";
+        var inputs = ScheduleCourseInputs.Inputs(plan, TopicsIndex());
+        Assert.Equal("11111", Assert.Single(Assert.Single(inputs).Sections).Crn);
+        var result = ScheduleGenerator.Generate(inputs, new ScheduleFilters());
+        Assert.Equal(["11111"], Assert.Single(result.Schedules).Crns);
+    }
+
+    [Fact]
+    public void UnpinnedSiblingCannotReuseAnUntimedPin()
+    {
+        var plan = Schedule(["CS 4973", "CS 4973"]);
+        plan.Courses[1].PinnedCrn = "11111";
+        var index = TopicsIndex();
+        index.Section("11111")!.Meetings.Clear();
+        var inputs = ScheduleCourseInputs.Inputs(plan, index);
+        Assert.Equal("22222", Assert.Single(inputs[0].Sections).Crn);
+        Assert.Equal(["22222", "11111"], Assert.Single(ScheduleGenerator.Generate(inputs, new ScheduleFilters()).Schedules).Crns);
+    }
+
+    [Fact]
+    public void FilteredPinReportsOnlyTheChosenSection()
+    {
+        var course = new ScheduleCourseInput(Topics, true, TopicsIndex().Sections(Topics), ["11111"])
+        {
+            PinnedCrn = "11111",
+        };
+        var result = ScheduleGenerator.Generate([course], new ScheduleFilters { FreeDays = DaySet.Wednesday });
+        var report = Assert.Single(result.Diagnostics.Courses);
+        Assert.Null(report.UnavailableCrn);
+        Assert.Equal(1, report.TotalSections);
+        Assert.Equal(ScheduleFilterReason.ExcludedByUser, Assert.Single(report.Rejections).Key);
+        Assert.Equal("Its only section is skipped by you.", ScheduleNoResultsText.RejectionText(report, result.Diagnostics));
+    }
+
     [Fact]
     public void GenerationKeepsThePinnedSection()
     {

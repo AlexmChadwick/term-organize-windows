@@ -85,6 +85,48 @@ public class DegreeDuplicateRuleTests
     }
 
     [Fact]
+    public void RepeatCaptionsFollowConflictingPairsAndNumberAllCopiesInDisplayOrder()
+    {
+        var plan = Plan(Directed, "Seminar", "11111", "22222");
+        var first = plan.Terms[0].Courses[0];
+        var separate = plan.Terms[0].Courses[1];
+        var completed = new DegreePlanCourse(Directed, "Seminar", 4) { SelectedCrn = "11111" };
+        plan.Completed.Add(completed);
+
+        var rows = DegreePlanAnalysis.RepeatRows(plan);
+
+        Assert.NotNull(DegreePlanAnalysis.RepeatHeader(plan));
+        Assert.Equal(new("CS 4990 (1)", "Also planned in Fall 2026. Each copy still counts."), rows[completed.Id]);
+        Assert.Equal(new("CS 4990 (2)", "Already in your completed courses. Each copy still counts."), rows[first.Id]);
+        Assert.Equal(new("CS 4990 (3)", null), rows[separate.Id]);
+    }
+
+    [Theory]
+    [InlineData("Seminar", "11111", "11111", "Listed more than once in Fall 2026. Each copy still counts.")]
+    [InlineData("Seminar", "11111", "22222", null)]
+    [InlineData("Topics in Computer Science", null, null, null)]
+    public void RepeatCaptionsMatchTheHeader(string title, string? firstCrn, string? secondCrn, string? caption)
+    {
+        var plan = Plan(Directed, title, firstCrn, secondCrn);
+        var rows = DegreePlanAnalysis.RepeatRows(plan);
+        Assert.Equal(caption is null, DegreePlanAnalysis.RepeatHeader(plan) is null);
+        Assert.All(plan.Terms[0].Courses, course => Assert.Equal(caption, rows[course.Id].Caption));
+    }
+
+    [Fact]
+    public void CompletedOnlyCopiesHaveCaptions()
+    {
+        var plan = Plan(Directed, "Seminar", null, null);
+        plan.Completed.AddRange(plan.Terms[0].Courses);
+        plan.Terms.Clear();
+
+        var rows = DegreePlanAnalysis.RepeatRows(plan);
+        Assert.NotNull(DegreePlanAnalysis.RepeatHeader(plan));
+        Assert.All(plan.Completed, course =>
+            Assert.Equal("Listed more than once in your completed courses. Each copy still counts.", rows[course.Id].Caption));
+    }
+
+    [Fact]
     public void LegacyScheduleCopiesGetDistinctStableIds()
     {
         var schedule = new SchedulePlan { Courses = [new() { Key = Directed }, new() { Key = Directed }] };
@@ -197,6 +239,49 @@ public class DegreeDuplicateRuleTests
         Assert.Equal("33333", second.PinnedCrn);
         Assert.Null(second.ConflictingDegreeCrn);
         Assert.Equal(["11111", "33333"], schedule.SelectedCRNs);
+    }
+
+    [Fact]
+    public void ConflictIsDerivedFromLinkedDegreeSelectionAndCurrentPinOwner()
+    {
+        var degree = Plan(Directed, "Seminar", "11111", "11111");
+        var schedule = new SchedulePlan();
+        DegreePlanSchedule.SyncRows(schedule, degree.Terms.Single().Courses);
+        Assert.Equal("11111", schedule.Courses[1].ConflictingDegreeCrn);
+
+        var data = new UserData { Plans = [schedule], DegreePlans = [degree] };
+        var json = AppJson.Serialize(data, AppJson.UserData);
+        Assert.DoesNotContain("conflictingDegreeCrn", json, StringComparison.OrdinalIgnoreCase);
+        var legacy = JsonNode.Parse(json)!;
+        legacy["plans"]![0]!["courses"]![1]!["conflictingDegreeCrn"] = "99999";
+        var loaded = AppJson.Deserialize<UserData>(legacy.ToJsonString(), AppJson.UserData)!;
+        var rows = loaded.Plans.Single().Courses;
+        Assert.Null(rows[0].ConflictingDegreeCrn);
+        Assert.Equal("11111", rows[1].ConflictingDegreeCrn);
+        rows[0].PinnedCrn = "22222";
+        Assert.Null(rows[1].ConflictingDegreeCrn);
+        loaded.DegreePlans.Single().Terms.Single().Courses[1].SelectedCrn = " 22222 ";
+        Assert.Equal("22222", rows[1].ConflictingDegreeCrn);
+        rows.RemoveAt(0);
+        Assert.Null(rows.Single().ConflictingDegreeCrn);
+    }
+
+    [Fact]
+    public void StandaloneScheduleIgnoresLegacyConflictWithoutDegreeSelection()
+    {
+        var schedule = new SchedulePlan();
+        DegreePlanSchedule.SyncRows(schedule, Plan(Directed, "Seminar", "11111", "11111").Terms.Single().Courses);
+        var json = AppJson.Serialize(schedule, AppJson.UserData);
+        Assert.DoesNotContain("conflictingDegreeCrn", json, StringComparison.OrdinalIgnoreCase);
+        var legacy = JsonNode.Parse(json)!;
+        legacy["courses"]![1]!["conflictingDegreeCrn"] = "11111";
+        var loaded = AppJson.Deserialize<SchedulePlan>(legacy.ToJsonString(), AppJson.UserData)!;
+        Assert.Null(loaded.Courses[1].ConflictingDegreeCrn);
+        Assert.Null(loaded.Courses[1].PinnedCrn);
+
+        Assert.Equal("11111", schedule.Courses[1].ConflictingDegreeCrn);
+        schedule.Courses.RemoveAt(0);
+        Assert.Null(schedule.Courses.Single().ConflictingDegreeCrn);
     }
 
     [Fact]

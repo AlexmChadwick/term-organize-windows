@@ -217,6 +217,25 @@ public class EmailPrivacyAndCourseInfoTests
         Assert.Equal("Algorithms and Data", updated.Title);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError, "  Cached text.  ", "Newer text.")]
+    [InlineData(HttpStatusCode.OK, "Design and analysis of algorithms.", "Design and analysis of algorithms.")]
+    public async Task OnlySuccessfulDescriptionRefreshReplacesNewerCatalogText(
+        HttpStatusCode status, string expectedCopy, string expectedCatalog)
+    {
+        using var client = new BannerClient(new CourseHandler(descriptionStatus: status), maxAttempts: 1);
+        var target = new Course { Subject = "CS", Number = "3000", Description = "  Cached text.  " };
+        var detailed = await client.FetchCourseDetailsAsync("202710", "99999", target, await Subjects(default));
+        Assert.Equal(expectedCopy, detailed.Description);
+
+        target.Description = "Newer text.";
+        CatalogBuilder.ApplyCourseDetails(target, detailed);
+
+        Assert.Equal(expectedCatalog, target.Description);
+        Assert.Equal(status == HttpStatusCode.OK, target.DescriptionLoaded);
+        Assert.True(target.DetailsLoaded);
+    }
+
     [Fact]
     public async Task FailedFetchLeavesDescriptionLoadedFalseAndLaterSuccessfulFetchFillsIt()
     {

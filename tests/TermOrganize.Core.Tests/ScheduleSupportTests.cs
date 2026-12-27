@@ -384,6 +384,29 @@ public class ScheduleSupportTests
     }
 
     [Fact]
+    public void SwapExplanationNamesBothDirectionsAndKeepsUncertaintyVisible()
+    {
+        var origin = new DegreePlanTerm { Season = PlanSeason.Fall, Year = 2026 };
+        var later = new DegreePlanTerm { Season = PlanSeason.Spring, Year = 2027 };
+        var outgoing = new CourseKey("CS", "3000");
+        var incoming = new CourseKey("MATH", "2331");
+        var swap = new DegreePlanReordering.Suggestion
+        {
+            Id = "swap",
+            Title = "Move CS 3000 to Spring 2027 and MATH 2331 to Fall 2026",
+            Moves = [new(outgoing, origin.Id, later.Id), new(incoming, later.Id, origin.Id)],
+            Reasons = ["CS 3000: prerequisites still met", "MATH 2331: offering history unknown"],
+        };
+        var option = ScheduleReorderSuggestions.Option(swap, origin);
+        Assert.False(option.AddsSemester);
+        Assert.Equal("Moved CS 3000 to Spring 2027 and MATH 2331 to Fall 2026", option.AppliedText);
+        Assert.Equal("CS 3000 comes out of this schedule. MATH 2331 will be added to it if it\u2019s offered this term.",
+            option.ScheduleEffect);
+        Assert.Equal(swap.Reasons, option.Reasons);
+        Assert.Equal([false, true], option.Reasons.Select(ScheduleNoResultsText.IsUncertain));
+    }
+
+    [Fact]
     public void ReorderingTreatsUnloadedPrerequisitesAsUnknown()
     {
         var course = SupportFixture.Course("CS", "3000");

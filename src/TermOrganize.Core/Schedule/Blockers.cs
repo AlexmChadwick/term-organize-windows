@@ -51,11 +51,12 @@ public sealed class ScheduleBlockerAnalysis
         }
     }
 
-    public List<CourseKey> Clashes(CourseKey key)
+    public List<CourseKey> Clashes(CourseKey key, ScheduleDiagnostics.ConflictCause? cause = null)
     {
         var result = new List<CourseKey>();
         foreach (var pair in ConflictingPairs)
         {
+            if (cause is not null && pair.Reason != cause) continue;
             if (pair.First == key) result.Add(pair.Second);
             else if (pair.Second == key) result.Add(pair.First);
         }

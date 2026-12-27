@@ -152,7 +152,7 @@ No arguments.
 }
 ```
 
-`credits` is a number when min and max match, otherwise a string such as `1 to 8`. `credit_low` and `credit_high` are the range. `credit_high` is null when the course is fixed. `cps_only` is true when every known section is CPS-only, false when every section is known and one is not, and null when restrictions have not been loaded.
+`credits` is a number when min and max match, otherwise a string such as `1 to 8`. `credit_low` and `credit_high` are the range. `credit_high` is null when the course is fixed. `cps_only` is true when every section is known to be CPS-only, false when any section is known not to be, and null otherwise (including when restrictions have not been loaded).
 
 ### get_course
 

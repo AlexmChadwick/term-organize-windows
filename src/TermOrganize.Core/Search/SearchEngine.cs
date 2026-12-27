@@ -330,7 +330,9 @@ public static class SearchText
         foreach (var ch in decomposed)
         {
             if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
-            builder.Append(char.ToLowerInvariant(ch));
+            // Swift case folding expands sharp S, including in instructor names.
+            if (ch is 'ß' or 'ẞ') builder.Append("ss");
+            else builder.Append(char.ToLowerInvariant(ch));
         }
         return builder.ToString();
     }
@@ -359,7 +361,7 @@ public static class SearchEngine
             return CatalogIndex.MakeStats(index.Sections(course.Key).Where(filters.Matches).ToList());
         }
 
-        if (text.Length == 5 && text.All(char.IsDigit) && index.Section(text) is CourseSection section)
+        if (text.Length == 5 && text.All(char.IsNumber) && index.Section(text) is CourseSection section)
             response.CrnMatch = section;
 
         if (text.Length == 0)
@@ -388,7 +390,7 @@ public static class SearchEngine
         }).ToList();
 
         var rawTokens = rawNormalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (rawTokens.Length > 0 && rawTokens.All(t => t.Length >= 2) && !rawTokens.All(t => t.All(char.IsDigit)))
+        if (rawTokens.Length > 0 && rawTokens.All(t => t.Length >= 2) && !rawTokens.All(t => t.All(char.IsNumber)))
         {
             response.Instructors = index.Instructors.Where(instructor =>
             {

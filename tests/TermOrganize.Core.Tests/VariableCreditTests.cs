@@ -10,6 +10,26 @@ public class VariableCreditTests
 {
     static readonly CourseKey Readings = new("CS", "8982");
 
+    [Theory]
+    [InlineData(0, 8, 0, 0)]
+    [InlineData(8, 0, 0, 0)]
+    [InlineData(8, 0, -1, 0)]
+    [InlineData(8, 0, 10, 8)]
+    public void DegreeAndScheduleEditorsReopenWithSavedCredits(double low, double high, double saved, double expected)
+    {
+        static T Reload<T>(T row) => JsonSerializer.Deserialize<T>(
+            JsonSerializer.Serialize(row, AppJson.UserData), AppJson.UserData)!;
+
+        var course = new Course { MinCredits = low, MaxCredits = high, DefaultCredits = 4 };
+        var span = VariableCredits.Of(course);
+        var degree = Reload(new DegreePlanCourse(Readings, "Readings", saved));
+        var schedule = Reload(new PlanCourse { Key = Readings, Credits = saved });
+        Assert.Equal((0d, 8d, expected), span.EditorValues(degree.Credits));
+        Assert.Equal((0d, 8d, expected), span.EditorValues(schedule.Credits));
+        var legacy = Reload(new PlanCourse { Key = Readings });
+        Assert.Equal((0d, 8d, 4d), span.EditorValues(legacy.Credits));
+    }
+
     [Fact]
     public void DefaultIsFourWhenItSitsInsideTheRange()
     {

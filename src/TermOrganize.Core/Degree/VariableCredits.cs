@@ -18,6 +18,9 @@ public readonly record struct CreditSpan(double Low, double High, double Default
 
     public double Starting => Clamp(Fits(DefaultHours) ? DefaultHours : Lower);
 
+    public (double Minimum, double Maximum, double Value) EditorValues(double? stored) =>
+        (Lower, Upper, stored is double value ? Clamp(value) : Starting);
+
     /// <summary>Prefer a whole value inside the range. Otherwise keep the nearer endpoint.</summary>
     public double Clamp(double value)
     {

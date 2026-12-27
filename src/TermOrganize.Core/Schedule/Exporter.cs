@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // Share-image layout, ICS text, and PNG bytes from ScheduleExporter.swift.
-// Adding events to the system calendar is not available on this platform.
+// The Windows shell saves the exported events through the Appointments API.
 
 using System.Globalization;
 using System.IO.Compression;
@@ -13,6 +13,40 @@ namespace TermOrganize.Core;
 /// <summary>Registration CRNs, calendar text, and the shared week picture for one schedule.</summary>
 public static partial class ScheduleExporter
 {
+    public static IReadOnlyList<string> PrintLines(SchedulePlan plan, CatalogIndex index)
+    {
+        var resolved = new ResolvedPlan(plan, index);
+        var lines = new List<string>
+        {
+            CalendarName(plan.Name, index.Term.Name),
+            $"{resolved.CreditsLabel} · Eastern Time",
+        };
+        if (!resolved.HasSelection) lines.Add("No sections are on the calendar.");
+        foreach (var entry in resolved.Entries)
+        {
+            foreach (var section in entry.Selected)
+            {
+                var title = string.IsNullOrEmpty(entry.Title) ? section.Title : entry.Title;
+                lines.Add("");
+                lines.Add($"{section.CourseKey} {title}".TrimEnd());
+                lines.Add($"{ScheduleFormat.SectionTitleWithCrn(section)} · {section.SeatsLabel}");
+                lines.Add(MeetingSummary(section));
+                if (ScheduleFormat.Instructors(section) is { } instructors) lines.Add(instructors);
+                if (section.FinalExam is { } exam)
+                {
+                    var date = ScheduleDates.TryComponents(exam.StartDate, out var year, out var month, out var day)
+                        && TryDate(year, month, day, out var examDay)
+                        ? examDay.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) : "Date TBA";
+                    lines.Add($"Final Exam · {date} · {exam.TimeLabel} · {LocationOf(exam, section) ?? "Location TBA"}");
+                }
+            }
+        }
+        return lines;
+    }
+
+    internal static string MeetingSummary(CourseSection section) =>
+        ScheduleFormat.Location(section) is { } place ? $"{section.ScheduleSummary} · {place}" : section.ScheduleSummary;
+
     /// <summary>Selected CRNs in plan-course order, one per line, ready to paste into registration.</summary>
     public static string CrnText(SchedulePlan plan, CatalogIndex? index) =>
         string.Join('\n', new ResolvedPlan(plan, index).CrnsForRegistration);
@@ -200,12 +234,11 @@ public static class ScheduleImage
                 Color = Secondary,
                 Role = "legendSection",
             });
-            var place = ScheduleFormat.Location(section);
             labels.Add(new ScheduleImageLabel
             {
                 X = textX,
                 Y = legendY + 20,
-                Text = section.ScheduleSummary + (place is null ? "" : " · " + place),
+                Text = ScheduleExporter.MeetingSummary(section),
                 Color = Secondary,
                 Role = "legendWhen",
             });
@@ -540,7 +573,7 @@ public static partial class ScheduleExporter
     {
         var cleaned = new StringBuilder(name.Length);
         foreach (var character in name)
-            cleaned.Append("/\\:*?\"<>|".Contains(character) ? '-' : character);
+            cleaned.Append(char.IsControl(character) || "/\\:*?\"<>|".Contains(character) ? '-' : character);
         var text = cleaned.ToString().Trim();
         return (text.Length == 0 ? "Schedule" : text) + "." + extension;
     }
@@ -629,8 +662,7 @@ public static partial class ScheduleExporter
             DrawText(pixels, width, height, section.CourseKey.ToString(), textX, legendY, 1, 20, 20, 20, true);
             DrawText(pixels, width, height, entry.Title, textX + 70, legendY, 1, 40, 40, 45, false);
             DrawText(pixels, width, height, $"{ScheduleFormat.SectionTitle(section)} \u00b7 CRN {section.Crn}", textX, legendY + 10, 1, 110, 110, 115, false);
-            var place = ScheduleFormat.Location(section);
-            DrawText(pixels, width, height, section.ScheduleSummary + (place is null ? "" : " \u00b7 " + place), textX, legendY + 20, 1, 110, 110, 115, false);
+            DrawText(pixels, width, height, MeetingSummary(section), textX, legendY + 20, 1, 110, 110, 115, false);
             var instructors = ScheduleFormat.Instructors(section);
             if (instructors is not null) DrawText(pixels, width, height, instructors, textX, legendY + 30, 1, 110, 110, 115, false);
             legendY += legendHeights[i] + LegendSpacing;

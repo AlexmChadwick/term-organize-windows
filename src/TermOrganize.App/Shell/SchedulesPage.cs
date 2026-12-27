@@ -68,11 +68,12 @@ public sealed class SchedulesPage : UserControl
             _window.SetStatus("Open a schedule, then press Ctrl+P.");
             return;
         }
-        var lines = new List<string> { _plan.Name };
-        if (_session.Term is not null) lines.Add(_session.Term.Name);
-        foreach (var section in SelectedSections())
-            lines.Add($"{section.CourseKey} {section.SectionNumber} \u00b7 CRN {section.Crn} \u00b7 {section.ScheduleSummary} \u00b7 {section.SeatsLabel}");
-        if (lines.Count <= 2) lines.Add("No sections are on the calendar.");
+        if (_session.Index is not { } index)
+        {
+            _window.SetStatus("Wait for the course catalog to load before printing.");
+            return;
+        }
+        var lines = ScheduleExporter.PrintLines(_plan, index);
         if (NativePrint.Show(owner, _plan.Name, lines)) _window.SetStatus("Sent the schedule to the printer.");
         else _window.SetStatus("Print was canceled.");
     }
@@ -432,17 +433,24 @@ public sealed class SchedulesPage : UserControl
 
     private void CopyCrns()
     {
-        var crns = SelectedSections().Select(section => section.Crn).ToList();
+        if (_plan is null || _session.Index is not { } index) return;
+        var crns = new ResolvedPlan(_plan, index).CrnsForRegistration;
+        if (crns.Count == 0)
+        {
+            _window.SetStatus("Pick sections first.");
+            return;
+        }
         var package = new DataPackage();
-        package.SetText(crns.Count == 0 ? "" : string.Join(", ", crns));
+        package.SetText(ScheduleExporter.CrnText(crns));
         Clipboard.SetContent(package);
-        _window.SetStatus(crns.Count == 0 ? "Pick sections first." : "Copied " + string.Join(", ", crns));
+        _window.SetStatus($"Copied {crns.Count} CRN(s).");
     }
 
     private void ExportImage()
     {
         if (_plan is null || _session.Index is null) return;
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Sanitize(_plan.Name) + ".png");
+        var name = ScheduleExporter.CalendarName(_plan.Name, _session.Index.Term.ShortName);
+        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ScheduleExporter.FileName(name, "png"));
         File.WriteAllBytes(path, ScheduleExporter.PngBytes(_plan, _session.Index));
         _window.SetStatus("Wrote " + path);
     }
@@ -478,11 +486,5 @@ public sealed class SchedulesPage : UserControl
     private sealed record ColorChoice(int Index)
     {
         public override string ToString() => CourseColor.At(Index).Name;
-    }
-
-    private static string Sanitize(string name)
-    {
-        foreach (var ch in Path.GetInvalidFileNameChars()) name = name.Replace(ch, '-');
-        return string.IsNullOrWhiteSpace(name) ? "schedule" : name;
     }
 }

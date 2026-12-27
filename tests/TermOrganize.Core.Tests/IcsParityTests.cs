@@ -119,6 +119,40 @@ public class IcsParityTests
         Assert.Throws<ScheduleExportException>(() => ScheduleExporter.WriteIcs(plan, index));
     }
 
+    [Fact]
+    public void PrintAndImageKeepUntimedSectionsWhileOnlyTheFinalGoesToCalendar()
+    {
+        var online = Section(new Meeting { Kind = "Final", StartDate = "2026-12-15" });
+        online.Campus = "Online";
+        var tba = Section(new Meeting());
+        tba.Crn = "12346";
+        var (plan, index) = Schedule(online, tba);
+        var lines = ScheduleExporter.PrintLines(plan, index);
+        Assert.Equal("Primary - Fall 2026", lines[0]);
+        Assert.Contains("Final Exam · 2026-12-15 · Time TBA · Online", lines);
+        Assert.DoesNotContain("No sections are on the calendar.", lines);
+        var layout = ScheduleImage.Layout(plan, index);
+        var legend = layout.Labels.Where(label => label.Role == "legendWhen").Select(label => label.Text).ToList();
+        Assert.Equal(["Asynchronous / online · Online", "Times TBA"], legend);
+        Assert.All(legend, text => Assert.Contains(text, lines));
+        Assert.DoesNotContain(layout.Rects, rect => rect.Role == "event");
+        Assert.True(Assert.Single(ScheduleExporter.Events(plan, index).Events).IsFinalExam);
+        Assert.Equal("12345\n12346", ScheduleExporter.CrnText(plan, index));
+    }
+
+    [Fact]
+    public void PrintSeparatesClassLocationFromTimedFinalAndHandlesEmptySelection()
+    {
+        var section = Section(Weekly("2026-09-02", "2026-12-04"),
+            new Meeting { Kind = "Final", StartDate = "2026-12-10", Start = 540, End = 660, Building = "Hall", Room = "101" });
+        var (plan, index) = Schedule(section);
+        var lines = ScheduleExporter.PrintLines(plan, index);
+        Assert.Contains(lines, line => line.EndsWith("WVH 210", StringComparison.Ordinal));
+        Assert.Contains($"Final Exam · 2026-12-10 · {section.FinalExam!.TimeLabel} · Hall 101", lines);
+        plan.SelectedCRNs.Clear();
+        Assert.Contains("No sections are on the calendar.", ScheduleExporter.PrintLines(plan, index));
+    }
+
     private static string[] Lines(string ics) => ics.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
 
     private static List<List<string>> EventBlocks(string ics)

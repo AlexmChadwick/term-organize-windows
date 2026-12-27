@@ -120,6 +120,14 @@ public static class VariableCredits
         return true;
     }
 
+    /// <summary>
+    /// The credits a copied row should keep. A saved value, including zero, is clamped into the course's
+    /// range. A missing one uses the starting default. Without a course, a saved value is kept as is
+    /// and a missing one is 4.
+    /// </summary>
+    public static double Resolve(double? stored, Course? course) =>
+        course is null ? stored ?? 4 : Of(course).EditorValues(stored).Value;
+
     /// <summary>The value a schedule slot should count. Null keeps the catalog range, for a fixed course.</summary>
     public static double? Exact(Course? course, double? chosen)
     {

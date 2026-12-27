@@ -261,6 +261,56 @@ public class VariableCreditTests
         Assert.False(VariableCredits.Fill(second, course));
     }
 
+    // An empty low and high mean the term has no catalog.
+    [Theory]
+    [InlineData(null, null, 0d, 0d, 0d)]
+    [InlineData(null, null, 3d, 3d, 3d)]
+    [InlineData(null, null, null, 4d, 6d)]
+    [InlineData(0d, 8d, 0d, 0d, 0d)]
+    [InlineData(0d, 8d, null, 4d, 6d)]
+    [InlineData(1d, 8d, 0d, 1d, 1d)]
+    [InlineData(1d, 8d, 10d, 8d, 8d)]
+    [InlineData(4d, 4d, 0d, 4d, 4d)]
+    public void DraftKeepsSavedScheduleCreditsOnNewAndMatchedRows(
+        double? low, double? high, double? saved, double added, double matched)
+    {
+        CatalogIndex? index = null;
+        if (low is double from && high is double to)
+        {
+            var course = ReadingsCourse();
+            course.MinCredits = from;
+            course.MaxCredits = to;
+            index = Index(course);
+        }
+        var schedule = new SchedulePlan
+        {
+            TermCode = "202730",
+            IsPrimary = true,
+            Courses = [new PlanCourse { Key = Readings, Credits = saved }],
+        };
+        var when = new DateTimeOffset(2026, 10, 1, 16, 0, 0, TimeSpan.Zero);
+        double Draft(DegreePlan? source)
+        {
+            var draft = DegreePlanAutofill.NewDegreePlanDraft("Next", source, [schedule], _ => index, when);
+            return Assert.Single(draft.Terms.SelectMany(term => term.Courses).Concat(draft.Completed)).Credits;
+        }
+
+        Assert.Equal(added, Draft(null));
+
+        var planned = new DegreePlan
+        {
+            Terms = [new DegreePlanTerm
+            {
+                Season = PlanSeason.Spring,
+                Year = 2027,
+                Courses = [new DegreePlanCourse(Readings, "Readings", 6)],
+            }],
+        };
+        Assert.Equal(matched, Draft(planned));
+        Assert.Equal(6, planned.Terms.Single().Courses.Single().Credits);
+        Assert.Equal(matched, Draft(new DegreePlan { Completed = [new DegreePlanCourse(Readings, "Readings", 6)] }));
+    }
+
     static Course ReadingsCourse() => new()
     {
         Subject = "CS",

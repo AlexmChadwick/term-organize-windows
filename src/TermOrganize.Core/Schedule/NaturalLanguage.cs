@@ -47,6 +47,7 @@ public static partial class PreferenceParser
         var next = baseline.Clone();
         var clauses = Clauses(description);
         ApplyTimeLimits(next, clauses);
+        ApplyDaysOff(next, clauses);
         foreach (var clause in clauses)
         {
             ApplyClause(next, clause);
@@ -73,8 +74,6 @@ public static partial class PreferenceParser
 
     private static void ApplyClause(SchedulePreferences preferences, string clause)
     {
-        var firm = IsFirm(clause);
-        ApplyDaysOff(preferences, clause, firm);
         ApplyBands(preferences, LimitPattern().Replace(clause, ""));
         ApplyFormat(preferences, clause);
         ApplySeats(preferences, clause);
@@ -110,22 +109,24 @@ public static partial class PreferenceParser
             preferences.LatestEnd = new TimeLimit(late, strength);
     }
 
-    private static void ApplyDaysOff(SchedulePreferences preferences, string clause, bool firm)
+    private static void ApplyDaysOff(SchedulePreferences preferences, List<string> clauses)
     {
-        if (TryBlockedRange(clause, out _, out _, out _, out _)) return;
         var days = DaySet.None;
-        if (ContainsAny(clause, "weekend")) days |= DaySet.Saturday | DaySet.Sunday;
-        foreach (var (name, day) in Weekdays)
+        var required = false;
+        foreach (var clause in clauses)
         {
-            if (!clause.Contains(name, StringComparison.Ordinal)) continue;
-            if (ContainsAny(clause, " off", "free", "no class", "without class", "nothing on", "skip")
-                || (firm && ContainsAny(clause, "work", "job", "shift")))
-                days |= day;
+            var mentioned = DaysIn(clause);
+            if (mentioned.IsEmpty || LimitPattern().IsMatch(clause) || BlockedPattern().IsMatch(clause)) continue;
+            var firm = IsFirm(clause);
+            var excluded = Regex.IsMatch(clause, @"\b(?:no class(?:es)?(?: on)?|nothing on|no)\s+" + Day + @"\b");
+            if (!excluded && !Regex.IsMatch(clause, @"\b(?:off|free|without class(?:es)?|skip|avoid)\b")
+                && !(firm && ContainsAny(clause, "work", "job", "shift"))) continue;
+            days |= mentioned;
+            required |= firm || excluded;
         }
         if (days.IsEmpty) return;
-        preferences.DaysOff = preferences.DaysOff.Union(days);
-        if (firm || ContainsAny(clause, "no class on", "no classes on", "nothing on"))
-            preferences.DaysOffStrength = PreferenceStrength.Required;
+        preferences.DaysOff = days;
+        preferences.DaysOffStrength = required ? PreferenceStrength.Required : PreferenceStrength.Preferred;
     }
 
     private static void ApplyBands(SchedulePreferences preferences, string clause)
@@ -141,11 +142,24 @@ public static partial class PreferenceParser
 
     private static void ApplyFormat(SchedulePreferences preferences, string clause)
     {
-        if (ContainsAny(clause, "hybrid")) preferences.Format = FormatPreference.Hybrid;
-        else if (ContainsAny(clause, "online", "remote", "virtual", "zoom")) preferences.Format = FormatPreference.Online;
-        else if (ContainsAny(clause, "in person", "in-person", "on campus", "on-campus", "face to face", "face-to-face"))
-            preferences.Format = FormatPreference.InPerson;
+        // The survey has no negative format option. Do not promote a rejected
+        // format or assume which of the other two the student would accept.
+        foreach (Match match in FormatPattern().Matches(clause))
+        {
+            if (Regex.IsMatch(clause[..match.Index], @"\b(?:no|not|avoid|without|never|don't want|can't do|do not want)\s+(?:any\s+)?$"))
+                continue;
+            preferences.Format = match.Value switch
+            {
+                "hybrid" => FormatPreference.Hybrid,
+                "online" or "remote" or "virtual" or "zoom" => FormatPreference.Online,
+                _ => FormatPreference.InPerson,
+            };
+            return;
+        }
     }
+
+    [GeneratedRegex(@"\b(?:hybrid|online|remote|virtual|zoom|in[ -]person|on[ -]campus|face[ -]to[ -]face)\b")]
+    private static partial Regex FormatPattern();
 
     private static void ApplySeats(SchedulePreferences preferences, string clause)
     {
@@ -201,10 +215,9 @@ public static partial class PreferenceParser
 
     private static void ApplyCampus(SchedulePreferences preferences, string clause)
     {
-        foreach (var campus in new[] { "boston", "burlington", "nahant", "oakland", "portland", "seattle", "silicon valley", "toronto", "vancouver", "online" })
+        foreach (var campus in new[] { "boston", "burlington", "nahant", "oakland", "portland", "seattle", "silicon valley", "toronto", "vancouver" })
         {
             if (!clause.Contains(campus, StringComparison.Ordinal)) continue;
-            if (campus == "online" && preferences.Format == FormatPreference.Online) continue;
             preferences.Campus = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(campus);
             return;
         }
@@ -257,10 +270,21 @@ public static partial class PreferenceParser
     private static DaySet DaysIn(string text)
     {
         var days = DaySet.None;
-        if (text.Contains("weekday", StringComparison.Ordinal)) days |= DaySet.Weekdays;
-        if (text.Contains("weekend", StringComparison.Ordinal)) days |= DaySet.Saturday | DaySet.Sunday;
-        foreach (var (name, day) in Weekdays)
-            if (text.Contains(name, StringComparison.Ordinal)) days |= day;
+        foreach (Match match in DayPattern().Matches(text))
+        {
+            days |= match.Value[..3] switch
+            {
+                "mon" => DaySet.Monday,
+                "tue" => DaySet.Tuesday,
+                "wed" => DaySet.Wednesday,
+                "thu" => DaySet.Thursday,
+                "fri" => DaySet.Friday,
+                "sat" => DaySet.Saturday,
+                "sun" => DaySet.Sunday,
+                _ when match.Value.StartsWith("weekday", StringComparison.Ordinal) => DaySet.Weekdays,
+                _ => DaySet.Saturday | DaySet.Sunday,
+            };
+        }
         return days;
     }
 
@@ -325,81 +349,29 @@ public static partial class PreferenceParser
 
     private static List<string> Clauses(string text)
     {
-        var lowered = " " + NormalizeMeridians(text.ToLowerInvariant()) + " ";
-        var parts = new List<string> { lowered };
-        foreach (var separator in new[] { ",", ";", ".", "\n", " but " })
+        var lowered = NormalizeMeridians(text.ToLowerInvariant());
+        lowered = Regex.Replace(lowered, @"[ \t]+", " ");
+        // Keep lists like "Mon, Wed, and Fri" together for both days off and blocks.
+        lowered = Regex.Replace(lowered, @"\b(" + Day + @")\s*,\s*(?:and\s+)?(?=" + Day + @"\b)", "$1 and ");
+        var clauses = new List<string>();
+        foreach (var part in lowered.Split([",", ";", ".", "\n", " but "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
         {
-            parts = parts.SelectMany(part => part.Split(separator, StringSplitOptions.None)).ToList();
-        }
-        parts = parts.SelectMany(SplitAnd).ToList();
-        return parts.Select(part => part.Trim()).Where(part => part.Length > 0).ToList();
-    }
-
-    /// <summary>"Tuesdays and Thursdays 6-8" is one block. Other "and" joins still split.</summary>
-    private static IEnumerable<string> SplitAnd(string part)
-    {
-        var pieces = part.Split(" and ", StringSplitOptions.None);
-        if (pieces.Length < 2)
-        {
-            yield return part;
-            yield break;
-        }
-        var current = pieces[0];
-        for (var i = 1; i < pieces.Length; i++)
-        {
-            if (JoinsWeekdays(current, pieces[i])) current = current + " and " + pieces[i];
-            else
+            var pieces = part.Split(" and ", StringSplitOptions.None);
+            var current = pieces[0];
+            foreach (var piece in pieces.Skip(1))
             {
-                yield return current;
-                current = pieces[i];
+                if (Regex.IsMatch(current, @"\b" + Day + "$") && Regex.IsMatch(piece, "^" + Day + @"\b"))
+                    current += " and " + piece;
+                else
+                {
+                    clauses.Add(current);
+                    current = piece;
+                }
             }
+            clauses.Add(current);
         }
-        yield return current;
+        return clauses;
     }
-
-    private static bool JoinsWeekdays(string left, string right) =>
-        EndsWithWeekday(left) && StartsWithWeekday(right);
-
-    private static bool EndsWithWeekday(string text)
-    {
-        var trimmed = text.Trim();
-        foreach (var (name, _) in Weekdays)
-        {
-            if (EndsWithWord(trimmed, name) || EndsWithWord(trimmed, name + "s")) return true;
-        }
-        return false;
-    }
-
-    private static bool StartsWithWeekday(string text)
-    {
-        var trimmed = text.Trim();
-        foreach (var (name, _) in Weekdays)
-        {
-            if (StartsWithWord(trimmed, name) || StartsWithWord(trimmed, name + "s")) return true;
-        }
-        return false;
-    }
-
-    private static bool EndsWithWord(string text, string word)
-    {
-        if (!text.EndsWith(word, StringComparison.Ordinal)) return false;
-        var index = text.Length - word.Length;
-        return index == 0 || !char.IsLetter(text[index - 1]);
-    }
-
-    private static bool StartsWithWord(string text, string word)
-    {
-        if (!text.StartsWith(word, StringComparison.Ordinal)) return false;
-        return text.Length == word.Length || !char.IsLetter(text[word.Length]);
-    }
-
-    private static readonly (string Name, DaySet Day)[] Weekdays =
-    [
-        ("monday", DaySet.Monday), ("tuesday", DaySet.Tuesday), ("wednesday", DaySet.Wednesday),
-        ("thursday", DaySet.Thursday), ("friday", DaySet.Friday), ("saturday", DaySet.Saturday), ("sunday", DaySet.Sunday),
-        ("mon", DaySet.Monday), ("tue", DaySet.Tuesday), ("wed", DaySet.Wednesday),
-        ("thu", DaySet.Thursday), ("fri", DaySet.Friday), ("sat", DaySet.Saturday), ("sun", DaySet.Sunday),
-    ];
 
     private static readonly (string Cue, TimeBand Band)[] Bands =
     [
@@ -428,7 +400,10 @@ public static partial class PreferenceParser
         + @"|(?:before|earlier than|start(?:ing)? at|(?<!done )(?<!finish )(?<!end )after))\s+(?<clock>" + Clock + ")")]
     private static partial Regex LimitPattern();
 
-    private const string Day = @"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|weekend|mon|tue|wed|thu|fri|sat|sun)s?";
+    private const string Day = @"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|weekend|mon|tue|wed|thu|thur|fri|sat|sun)s?";
+
+    [GeneratedRegex(@"\b" + Day + @"\b")]
+    private static partial Regex DayPattern();
 
     [GeneratedRegex(@"\b(?:(?<label>[a-z][a-z ]{1,40}?)??\s+)?(?<days>" + Day + @"(?:\s*(?:,|and)\s*" + Day
         + @")*)\s+(?<start>" + Clock + @")\s*(?:-|to)\s*(?<end>" + Clock + ")")]

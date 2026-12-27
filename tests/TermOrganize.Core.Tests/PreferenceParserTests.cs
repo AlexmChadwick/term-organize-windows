@@ -171,4 +171,127 @@ public class PreferenceParserTests
         Assert.Equal(8, first.Preferences.BlockedTimes.Count);
         Assert.False(PreferenceParser.Interpret("WORK Tuesdays 1am-2am", first.Preferences).Succeeded);
     }
+
+    [Theory]
+    [InlineData("Mondays, Wednesdays, and Fridays off")]
+    [InlineData("Mon, Wed and Fri free")]
+    [InlineData("skip Mon and Wed, Fridays off")]
+    public void DayListsReplaceSavedDaysAndResetStrength(string text)
+    {
+        var original = new SchedulePreferences
+        {
+            DaysOff = DaySet.Sunday,
+            DaysOffStrength = PreferenceStrength.Required,
+            Format = FormatPreference.Hybrid,
+        };
+        var result = PreferenceParser.Interpret(text, original);
+        Assert.Equal(1, result.ChangedCount);
+        Assert.Equal(DaySet.Monday | DaySet.Wednesday | DaySet.Friday, result.Preferences.DaysOff);
+        Assert.Equal(PreferenceStrength.Preferred, result.Preferences.DaysOffStrength);
+        Assert.Equal(FormatPreference.Hybrid, result.Preferences.Format);
+        Assert.Equal(DaySet.Sunday, original.DaysOff);
+        Assert.Equal(PreferenceStrength.Required, original.DaysOffStrength);
+    }
+
+    [Theory]
+    [InlineData("No classes on Tuesdays and Thursdays")]
+    [InlineData("No Tues or Thurs")]
+    [InlineData("I need Tuesday off and I'd like Thursday free")]
+    [InlineData("I work Tuesdays, nothing on Thu")]
+    public void FirmDaysApplyToTheWholeNewList(string text)
+    {
+        var p = PreferenceParser.Interpret(text).Preferences;
+        Assert.Equal(DaySet.Tuesday | DaySet.Thursday, p.DaysOff);
+        Assert.Equal(PreferenceStrength.Required, p.DaysOffStrength);
+    }
+
+    [Theory]
+    [InlineData("free money for friends")]
+    [InlineData("Sunday office hours")]
+    [InlineData("I enjoy weekends")]
+    [InlineData("long weekend")]
+    [InlineData("No classes before 10 on Mondays")]
+    [InlineData("I work Fridays 9-5pm")]
+    [InlineData("I work Fridays 25-26")]
+    public void IncidentalDaysAndPartialDaysAreNotDaysOff(string text)
+    {
+        Assert.True(PreferenceParser.Interpret(text).Preferences.DaysOff.IsEmpty);
+    }
+
+    [Fact]
+    public void WeekendsOffAndWeekdayCommitmentStaySeparate()
+    {
+        var p = PreferenceParser.Interpret("weekends off, work weekdays 9-5").Preferences;
+        Assert.Equal(DaySet.Saturday | DaySet.Sunday, p.DaysOff);
+        Assert.Equal(DaySet.Weekdays, Assert.Single(p.BlockedTimes).Days);
+    }
+
+    [Fact]
+    public void SurveyExamplePreservesTheMultiDayBlockAndIndependentStrengths()
+    {
+        var result = PreferenceParser.Interpret(PreferenceParser.ExampleSentence);
+        Assert.Equal(4, result.ChangedCount);
+        var p = result.Preferences;
+        Assert.Equal(new TimeLimit(600), p.EarliestStart);
+        Assert.Equal(DaySet.Friday, p.DaysOff);
+        Assert.Equal(PreferenceStrength.Preferred, p.DaysOffStrength);
+        Assert.NotNull(p.Lunch);
+        var block = Assert.Single(p.BlockedTimes);
+        Assert.Equal(DaySet.Tuesday | DaySet.Thursday, block.Days);
+        Assert.Equal((1080, 1200), (block.Start, block.End));
+    }
+
+    [Theory]
+    [InlineData("online only", FormatPreference.Online)]
+    [InlineData("Zoom", FormatPreference.Online)]
+    [InlineData("remote classes", FormatPreference.Online)]
+    [InlineData("virtual", FormatPreference.Online)]
+    [InlineData("hybrid", FormatPreference.Hybrid)]
+    [InlineData("in person", FormatPreference.InPerson)]
+    [InlineData("on-campus", FormatPreference.InPerson)]
+    [InlineData("face to face", FormatPreference.InPerson)]
+    [InlineData("no online, prefer in-person", FormatPreference.InPerson)]
+    [InlineData("avoid hybrid but prefer remote", FormatPreference.Online)]
+    public void FormatAliasesNeverSetCampus(string text, FormatPreference expected)
+    {
+        var result = PreferenceParser.Interpret(text);
+        Assert.Equal(1, result.ChangedCount);
+        Assert.Equal(expected, result.Preferences.Format);
+        Assert.Null(result.Preferences.Campus);
+    }
+
+    [Theory]
+    [InlineData("I don't want online classes")]
+    [InlineData("avoid hybrid")]
+    [InlineData("not in person")]
+    [InlineData("remotely")]
+    [InlineData("virtualization")]
+    [InlineData("on campuses")]
+    public void NegatedOrPartialFormatNamesPreserveTheSurvey(string text)
+    {
+        var original = new SchedulePreferences { Format = FormatPreference.Hybrid, DaysOff = DaySet.Friday };
+        var result = PreferenceParser.Interpret(text, original);
+        Assert.False(result.Succeeded);
+        Assert.Equal(original, result.Preferences);
+        Assert.NotSame(original, result.Preferences);
+    }
+
+    [Theory]
+    [InlineData("prefer afternoons", TimeBand.Afternoon, TimePreference.Prefer)]
+    [InlineData("avoid early mornings", TimeBand.EarlyMorning, TimePreference.Avoid)]
+    public void TimeBandsDoNotMatchOverlappingWords(string text, TimeBand band, TimePreference expected)
+    {
+        var result = PreferenceParser.Interpret(text);
+        Assert.Equal(1, result.ChangedCount);
+        Assert.Equal(expected, result.Preferences[band]);
+    }
+
+    [Fact]
+    public void DescriptionLengthIsCheckedAfterTrimming()
+    {
+        var text = "online ".PadRight(PreferenceParser.MaxDescriptionLength, 'x');
+        Assert.True(PreferenceParser.Interpret($" {text} ").Succeeded);
+        Assert.False(PreferenceParser.Interpret(text + "x").Succeeded);
+        Assert.False(PreferenceParser.Interpret(null).Succeeded);
+    }
 }

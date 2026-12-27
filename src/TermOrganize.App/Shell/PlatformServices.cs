@@ -15,6 +15,7 @@ public static class PlatformServices
 {
     private static DispatcherQueueTimer? _timer;
     private static bool _toastsRegistered;
+    private static Task? _check;
 
     public static void Start(MainWindow window, AppSession session)
     {
@@ -49,7 +50,12 @@ public static class PlatformServices
         }
     }
 
-    public static void CheckSeats(AppSession session, MainWindow window) => _ = CheckSeatsAsync(session, window);
+    /// <summary>The timer and the Check now buttons share one running check. Both call this on the window's thread.</summary>
+    public static void CheckSeats(AppSession session, MainWindow window)
+    {
+        if (_check is { IsCompleted: false }) return;
+        _check = CheckSeatsAsync(session, window);
+    }
 
     public static bool ShowToast(string title, string body)
     {

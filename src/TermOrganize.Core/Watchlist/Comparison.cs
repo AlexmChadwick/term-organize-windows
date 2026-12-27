@@ -86,6 +86,8 @@ public static class WatchlistComparison
         public required List<WatchlistAlert> Alerts { get; init; }
         public required HashSet<string> MissingIds { get; init; }
         public required HashSet<string> CheckedTermCodes { get; init; }
+        /// <summary>Watches this check updated. Removed, replaced and already newer watches are left out.</summary>
+        public HashSet<string> UpdatedIds { get; init; } = new(StringComparer.Ordinal);
     }
 
     /// <summary>
@@ -97,14 +99,19 @@ public static class WatchlistComparison
         IReadOnlyDictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> live,
         DateTimeOffset? now = null) => CompareFetched(items, live, null, now);
 
-    // Keep edits made during a fetch, but never apply an earlier response to a new watch.
+    /// <summary>
+    /// Compares only the watches a check asked for. <paramref name="requested"/> is a copy taken before
+    /// the fetch, and <paramref name="startedAt"/> holds when each term's request began. A watch that a
+    /// later check has already updated keeps that newer result.
+    /// </summary>
     internal static Outcome CompareFetched(
         IReadOnlyList<WatchItem> items,
         IReadOnlyDictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> live,
         IReadOnlyList<WatchItem>? requested,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        IReadOnlyDictionary<string, DateTimeOffset>? startedAt = null)
     {
-        var watches = requested?.Select(item => (item.Id, item.CourseKey, item.AddedAt)).ToHashSet();
+        var applied = new HashSet<string>(StringComparer.Ordinal);
         var moment = now ?? DateTimeOffset.UtcNow;
         var updated = items.Select(Clone).ToList();
         var alerts = new List<WatchlistAlert>();
@@ -112,8 +119,17 @@ public static class WatchlistComparison
         for (var index = 0; index < updated.Count; index++)
         {
             var item = updated[index];
-            if (watches is not null && !watches.Contains((item.Id, item.CourseKey, item.AddedAt))) continue;
             if (!live.TryGetValue(item.TermCode, out var termSections)) continue;
+            var checkedAt = startedAt is not null && startedAt.TryGetValue(item.TermCode, out var started) ? started : moment;
+            if (requested is not null)
+            {
+                var asked = requested.FirstOrDefault(item.IsSameWatch);
+                if (asked is null) continue;
+                // Compare times only when another check has committed since the copy was taken,
+                // so a clock that moved backward cannot block every later check.
+                if (asked.LastCheckedAt != item.LastCheckedAt && item.LastCheckedAt >= checkedAt) continue;
+            }
+            applied.Add(item.Id);
             CourseSection? section = null;
             if (termSections.TryGetValue(item.CourseKey, out var courseSections))
                 section = courseSections.FirstOrDefault(candidate => candidate.Crn == item.Crn);
@@ -121,7 +137,7 @@ public static class WatchlistComparison
             if (section is null)
             {
                 missing.Add(item.Id);
-                item.LastCheckedAt = moment;
+                item.LastCheckedAt = checkedAt;
                 continue;
             }
             var seatsOpened = item.OpenSeats <= 0 && section.IsOpen;
@@ -134,7 +150,7 @@ public static class WatchlistComparison
             item.LastWaitlistRemaining = section.WaitlistRemaining;
             item.LastWaitlistCount = section.WaitlistCount;
             item.SeatCapacity = section.SeatCapacity;
-            item.LastCheckedAt = moment;
+            item.LastCheckedAt = checkedAt;
             if (seatsOpened || waitlistOpened)
             {
                 item.LastNotifiedAt = moment;
@@ -158,6 +174,7 @@ public static class WatchlistComparison
             Alerts = alerts,
             MissingIds = missing,
             CheckedTermCodes = live.Keys.ToHashSet(StringComparer.Ordinal),
+            UpdatedIds = applied,
         };
     }
 
@@ -168,7 +185,7 @@ public static class WatchlistComparison
         return number.Length == 0 ? section.ClassType : $"{section.ClassType} {number}";
     }
 
-    private static WatchItem Clone(WatchItem item) => new()
+    internal static WatchItem Clone(WatchItem item) => new()
     {
         TermCode = item.TermCode,
         Crn = item.Crn,

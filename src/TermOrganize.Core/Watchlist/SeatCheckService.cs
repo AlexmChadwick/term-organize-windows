@@ -7,6 +7,8 @@ namespace TermOrganize.Core;
 /// One seat check: fetch the watched sections, compare them, and store the new counts.
 /// The window timer, the scheduled task, and the Windows background task all call this.
 /// A term whose fetch fails is left out, so a Banner outage does not wipe the last counts.
+/// Checks may overlap, in this process or another. The store commits each result against the
+/// latest saved watchlist and drops one that a newer check has superseded.
 /// </summary>
 public static class SeatCheckService
 {
@@ -21,14 +23,17 @@ public static class SeatCheckService
         CancellationToken cancellationToken = default)
     {
         var live = new Dictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>(StringComparer.Ordinal);
-        var requested = store.Watchlist.ToList();
+        var startedAt = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        var requested = store.WatchlistCopy();
         foreach (var group in requested.GroupBy(item => item.TermCode))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var keys = group.Select(item => item.CourseKey).Distinct().ToList();
+            startedAt[group.Key] = DateTimeOffset.UtcNow;
             try
             {
-                live[group.Key] = await fetch(group.Key, keys, cancellationToken).ConfigureAwait(false);
+                // Resume on the caller's context, so the window commits on the thread that makes its edits.
+                live[group.Key] = await fetch(group.Key, keys, cancellationToken);
             }
             catch (Exception)
             {
@@ -36,9 +41,7 @@ public static class SeatCheckService
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
-        var outcome = WatchlistComparison.CompareFetched(store.Watchlist, live, requested);
-        if (live.Count > 0) store.ReplaceWatchlist(outcome.Items);
-        return outcome;
+        return store.CommitSeatCheck(live, requested, startedAt);
     }
 }
 

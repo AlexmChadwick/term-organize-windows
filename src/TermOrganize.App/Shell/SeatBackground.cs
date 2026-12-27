@@ -15,7 +15,7 @@ internal static class SeatCheckHost
         {
             var store = new UserDataStore();
             if (!store.Preferences.BackgroundRefreshEnabled) return;
-            RunAsync(store).GetAwaiter().GetResult();
+            Task.Run(() => RunAsync(store)).GetAwaiter().GetResult();
         }
         catch (Exception)
         {
@@ -25,7 +25,7 @@ internal static class SeatCheckHost
 
     public static async Task<WatchlistComparison.Outcome> RunAsync(UserDataStore store, CancellationToken cancellationToken = default)
     {
-        var outcome = await SeatCheckService.RunAsync(store, Fetch, cancellationToken).ConfigureAwait(false);
+        var outcome = await SeatCheckService.RunAsync(store, Fetch, cancellationToken);
         if (!store.Preferences.NotifyOnSeats) return outcome;
         var missed = new List<WatchlistAlert>();
         foreach (var alert in outcome.Alerts)

@@ -237,6 +237,181 @@ public class WatchlistTests
     }
 
     [Fact]
+    public async Task ALateResponseFromAnOlderCheckIsDropped()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        var held = new TaskCompletionSource<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>();
+
+        var older = SeatCheckService.RunAsync(store, (_, _, _) => held.Task);
+        var newer = await SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1)));
+        var checkedAt = store.Watchlist[0].LastCheckedAt;
+        held.SetResult(await Found(Section("12345", 0)));
+        var late = await older;
+        var last = await SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1)));
+
+        Assert.Single(newer.Alerts.Concat(late.Alerts).Concat(last.Alerts));
+        Assert.Empty(late.UpdatedIds);
+        Assert.Equal(checkedAt, late.Items[0].LastCheckedAt);
+        Assert.Equal(1, Assert.Single(new UserDataStore(path).Watchlist).LastSeatsRemaining);
+    }
+
+    [Fact]
+    public async Task ANewerOverlappingCheckAppliesAfterAnOlderOneFinishes()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var window = new UserDataStore(path);
+        window.Watch(Section("12345", 0), "A", "202710");
+        var background = new UserDataStore(path);
+        var first = new TaskCompletionSource<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>();
+        var second = new TaskCompletionSource<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>();
+
+        var older = SeatCheckService.RunAsync(window, (_, _, _) => first.Task);
+        await Task.Delay(20);
+        var newer = SeatCheckService.RunAsync(background, (_, _, _) => second.Task);
+        first.SetResult(await Found(Section("12345", 1)));
+        Assert.Single((await older).Alerts);
+        second.SetResult(await Found(Section("12345", 3)));
+        Assert.Empty((await newer).Alerts);
+        Assert.Equal(3, Assert.Single(new UserDataStore(path).Watchlist).LastSeatsRemaining);
+    }
+
+    [Fact]
+    public async Task ACheckInAnotherProcessDoesNotRepeatAnAlert()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var window = new UserDataStore(path);
+        window.Watch(Section("12345", 0), "A", "202710");
+        Assert.Single((await SeatCheckService.RunAsync(new UserDataStore(path), (_, _, _) => Found(Section("12345", 1)))).Alerts);
+        Assert.Empty((await SeatCheckService.RunAsync(window, (_, _, _) => Found(Section("12345", 1)))).Alerts);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACheckDoesNotRestoreOrUpdateAWatchRemovedInAnotherProcess(bool rewatch)
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        DateTimeOffset? added = null;
+        var outcome = await SeatCheckService.RunAsync(store, (_, _, _) =>
+        {
+            var other = new UserDataStore(path);
+            other.Unwatch("12345", "202710");
+            if (rewatch)
+            {
+                other.Watch(Section("12345", 0), "A", "202710");
+                added = other.Watchlist[0].AddedAt;
+            }
+            return Found(Section("12345", 1));
+        });
+        Assert.Empty(outcome.Alerts);
+        Assert.Empty(outcome.UpdatedIds);
+        foreach (var saved in new[] { store, new UserDataStore(path) })
+        {
+            Assert.Equal(rewatch ? 1 : 0, saved.Watchlist.Count);
+            if (!rewatch) continue;
+            Assert.Equal(added, saved.Watchlist[0].AddedAt);
+            Assert.Equal(0, saved.Watchlist[0].LastSeatsRemaining);
+        }
+    }
+
+    [Fact]
+    public async Task ARemovalInTheWindowSurvivesABackgroundCheck()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var window = new UserDataStore(path);
+        window.Watch(Section("12345", 0), "A", "202710");
+        window.Watch(Section("67890", 0), "A", "202710");
+        await SeatCheckService.RunAsync(new UserDataStore(path), (_, _, _) => Found(Section("12345", 1), Section("67890", 2)));
+        window.Unwatch("12345", "202710");
+        var kept = Assert.Single(new UserDataStore(path).Watchlist);
+        Assert.Equal("67890", kept.Crn);
+        Assert.Equal(2, kept.LastSeatsRemaining);
+    }
+
+    [Fact]
+    public async Task AlertChoicesMadeDuringACheckAreKeptAndUsed()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        store.Watch(Section("67890", 0), "A", "202710");
+        var outcome = await SeatCheckService.RunAsync(store, (_, _, _) =>
+        {
+            store.SetWaitlistAlert("202710|12345", true);
+            new UserDataStore(path).SetWaitlistAlert("202710|67890", true);
+            return Found(Section("12345", 0, 1), Section("67890", 0, 2));
+        });
+        Assert.Equal(2, outcome.Alerts.Count);
+        Assert.All(new UserDataStore(path).Watchlist, item => Assert.True(item.NotifyOnWaitlist));
+
+        // The window has not reloaded the background counts when the user changes the choice.
+        await SeatCheckService.RunAsync(new UserDataStore(path), (_, _, _) => Found(Section("12345", 4), Section("67890", 5)));
+        store.SetWaitlistAlert("202710|12345", false);
+        var saved = new UserDataStore(path).Watchlist.Single(item => item.Crn == "12345");
+        Assert.False(saved.NotifyOnWaitlist);
+        Assert.Equal(4, saved.LastSeatsRemaining);
+    }
+
+    [Fact]
+    public async Task OneCheckOfTwoTermsWritesTheFileOnce()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        store.Watch(Section("12345", 0), "A", "202730");
+        var before = File.ReadAllBytes(path);
+        var outcome = await SeatCheckService.RunAsync(store, (term, _, _) => Found(Section("12345", term == "202710" ? 1 : 2)));
+        Assert.Equal(["watch-seats-202710-12345", "watch-seats-202730-12345"], outcome.Alerts.Select(alert => alert.Identifier).Order());
+        // Every write copies the previous file first, so a second write would replace this backup.
+        Assert.Equal(before, File.ReadAllBytes(path + ".bak"));
+        var saved = new UserDataStore(path);
+        Assert.Equal(1, saved.WatchItems("202710")[0].LastSeatsRemaining);
+        Assert.Equal(2, saved.WatchItems("202730")[0].LastSeatsRemaining);
+    }
+
+    [Fact]
+    public async Task ACheckThatCannotSaveRaisesNoAlertUntilItCan()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        using (new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            await Assert.ThrowsAsync<IOException>(() => SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1))));
+        Assert.Equal(0, store.Watchlist[0].LastSeatsRemaining);
+        Assert.Single((await SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1)))).Alerts);
+    }
+
+    [Fact]
+    public async Task SavesFromTwoStoresAtOnceKeepEveryWatch()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        await Task.WhenAll(new[] { 10_000, 20_000 }.Select(start => Task.Run(() =>
+        {
+            var store = new UserDataStore(path);
+            for (var i = 0; i < 15; i++) store.Watch(Section((start + i).ToString(), 0), "A", "202710");
+        })));
+        Assert.Equal(30, new UserDataStore(path).Watchlist.Count);
+    }
+
+    private static CourseSection Section(string crn, int seats, int waitlist = 0) => new()
+    {
+        Subject = "CS", Number = "3000", Crn = crn, SeatsRemaining = seats, WaitlistRemaining = waitlist,
+    };
+
+    [Fact]
     public async Task CancellationDuringLastFetchDoesNotCommitPartialChecks()
     {
         using var folder = new TemporaryFolder();

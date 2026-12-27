@@ -21,7 +21,7 @@ public static class UserDataMerge
         Saved = MergeRows(baseline.Saved, local.Saved, disk.Saved, item => item.Id),
         Recents = MergeRows(baseline.Recents, local.Recents, disk.Recents, item => item.Id),
         Plans = MergePlans(baseline.Plans, local.Plans, disk.Plans, plan => plan.Id, plan => plan.Name, (plan, name) => plan.Name = name, (plan, id) => plan.Id = id, plan => plan.IsPrimary = false),
-        Watchlist = MergeRows(baseline.Watchlist, local.Watchlist, disk.Watchlist, item => item.Id),
+        Watchlist = MergeWatchlist(baseline.Watchlist, local.Watchlist, disk.Watchlist),
         SearchHistory = MergeHistory(baseline.SearchHistory, local.SearchHistory, disk.SearchHistory),
         DegreePlans = MergePlans(baseline.DegreePlans, local.DegreePlans, disk.DegreePlans, plan => plan.Id, plan => plan.Name, (plan, name) => plan.Name = name, (plan, id) => plan.Id = id, plan => plan.IsPrimary = false),
     };
@@ -74,6 +74,58 @@ public static class UserDataMerge
         }
         return result;
     }
+
+    /// <summary>
+    /// A seat check only refreshes counts, so it never brings back a watch the other side removed
+    /// and never hides the other side's alert choice.
+    /// </summary>
+    private static List<WatchItem> MergeWatchlist(List<WatchItem> baseline, List<WatchItem> local, List<WatchItem> disk)
+    {
+        var baseMap = Index(baseline, item => item.Id);
+        var localMap = Index(local, item => item.Id);
+        var result = new List<WatchItem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in disk)
+        {
+            if (!seen.Add(item.Id)) continue;
+            baseMap.TryGetValue(item.Id, out var before);
+            if (localMap.TryGetValue(item.Id, out var mine)) result.Add(MergeWatch(before, mine, item));
+            else if (before is null || !before.IsSameWatch(item) || UserEdited(before, item)) result.Add(Clone(item));
+        }
+        foreach (var item in local)
+        {
+            if (!seen.Add(item.Id)) continue;
+            baseMap.TryGetValue(item.Id, out var before);
+            if (before is null || !before.IsSameWatch(item) || UserEdited(before, item)) result.Add(Clone(item));
+        }
+        return result;
+    }
+
+    private static WatchItem MergeWatch(WatchItem? before, WatchItem local, WatchItem disk)
+    {
+        if (!local.IsSameWatch(disk))
+        {
+            // One side removed the watch and added it again. The replacement wins.
+            if (before is not null && before.IsSameWatch(local)) return Clone(disk);
+            if (before is not null && before.IsSameWatch(disk)) return Clone(local);
+            return Clone(local.AddedAt > disk.AddedAt ? local : disk);
+        }
+        if (before is null || !before.IsSameWatch(local)) before = disk;
+        var merged = Clone(disk);
+        if (local.NotifyOnWaitlist != before.NotifyOnWaitlist) merged.NotifyOnWaitlist = local.NotifyOnWaitlist;
+        if (local.CourseTitle != before.CourseTitle) merged.CourseTitle = local.CourseTitle;
+        if (local.SectionLabel != before.SectionLabel) merged.SectionLabel = local.SectionLabel;
+        var localChecked = local.LastCheckedAt != before.LastCheckedAt;
+        var diskChecked = disk.LastCheckedAt != before.LastCheckedAt;
+        if (localChecked && (!diskChecked || (local.LastCheckedAt ?? DateTimeOffset.MinValue) > (disk.LastCheckedAt ?? DateTimeOffset.MinValue)))
+            merged.CopyCheckFrom(local);
+        return merged;
+    }
+
+    private static bool UserEdited(WatchItem before, WatchItem after) =>
+        before.NotifyOnWaitlist != after.NotifyOnWaitlist
+        || before.CourseTitle != after.CourseTitle
+        || before.SectionLabel != after.SectionLabel;
 
     private static List<T> MergePlans<T>(
         List<T> baseline,

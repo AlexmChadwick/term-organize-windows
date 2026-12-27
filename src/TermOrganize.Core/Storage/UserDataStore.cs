@@ -15,6 +15,8 @@ namespace TermOrganize.Core;
 /// </summary>
 public sealed class UserDataStore
 {
+    private static readonly TimeSpan WriterLockWait = TimeSpan.FromSeconds(2);
+
     private readonly string _path;
     private readonly object _gate = new();
     private bool _applyingRemote;
@@ -274,27 +276,33 @@ public sealed class UserDataStore
 
     public void Watch(CourseSection section, string courseTitle, string termCode)
     {
-        if (IsWatching(section.Crn, termCode)) return;
-        Watchlist.Insert(0, new WatchItem
+        EditWatchlist(() =>
         {
-            TermCode = termCode,
-            Crn = section.Crn,
-            CourseKey = section.CourseKey,
-            CourseTitle = courseTitle,
-            SectionLabel = $"{section.ClassType} · Section {section.SectionNumber}",
-            LastSeatsRemaining = section.SeatsRemaining,
-            LastWaitlistRemaining = section.WaitlistRemaining,
-            LastWaitlistCount = section.WaitlistCount,
-            SeatCapacity = section.SeatCapacity,
-            LastCheckedAt = DateTimeOffset.UtcNow,
+            if (IsWatching(section.Crn, termCode)) return false;
+            Watchlist.Insert(0, new WatchItem
+            {
+                TermCode = termCode,
+                Crn = section.Crn,
+                CourseKey = section.CourseKey,
+                CourseTitle = courseTitle,
+                SectionLabel = $"{section.ClassType} · Section {section.SectionNumber}",
+                LastSeatsRemaining = section.SeatsRemaining,
+                LastWaitlistRemaining = section.WaitlistRemaining,
+                LastWaitlistCount = section.WaitlistCount,
+                SeatCapacity = section.SeatCapacity,
+                LastCheckedAt = DateTimeOffset.UtcNow,
+            });
+            return true;
         });
-        Save();
     }
 
     public void Unwatch(string crn, string termCode)
     {
-        Watchlist.RemoveAll(w => w.Crn == crn && w.TermCode == termCode);
-        Save();
+        EditWatchlist(() =>
+        {
+            Watchlist.RemoveAll(w => w.Crn == crn && w.TermCode == termCode);
+            return true;
+        });
     }
 
     public void ToggleWatch(CourseSection section, string courseTitle, string termCode)
@@ -305,16 +313,87 @@ public sealed class UserDataStore
 
     public void UpdateWatchItem(WatchItem item)
     {
-        var index = Watchlist.FindIndex(w => w.Id == item.Id);
-        if (index < 0) return;
-        Watchlist[index] = item;
-        Save();
+        EditWatchlist(() =>
+        {
+            var index = Watchlist.FindIndex(w => w.Id == item.Id);
+            if (index < 0) return false;
+            Watchlist[index] = item;
+            return true;
+        });
     }
+
+    /// <summary>Changes only the alert choice, so a check that finished meanwhile keeps its counts.</summary>
+    public void SetWaitlistAlert(string id, bool enabled) => EditWatchlist(() =>
+    {
+        var item = Watchlist.FirstOrDefault(w => w.Id == id);
+        if (item is null || item.NotifyOnWaitlist == enabled) return false;
+        item.NotifyOnWaitlist = enabled;
+        return true;
+    });
 
     public void ReplaceWatchlist(IReadOnlyList<WatchItem> items)
     {
-        Watchlist = items.ToList();
-        Save();
+        EditWatchlist(() =>
+        {
+            Watchlist = items.ToList();
+            return true;
+        });
+    }
+
+    internal List<WatchItem> WatchlistCopy()
+    {
+        lock (_gate) return Watchlist.Select(WatchlistComparison.Clone).ToList();
+    }
+
+    /// <summary>
+    /// Applies fetched sections to the latest saved watchlist. Edits another process saved during the
+    /// fetch are folded in first, and the file stays locked until the result is written, so each
+    /// opening is reported by one check. Throws without changing the watchlist when it cannot be saved.
+    /// </summary>
+    internal WatchlistComparison.Outcome CommitSeatCheck(
+        IReadOnlyDictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> live,
+        IReadOnlyList<WatchItem> requested,
+        IReadOnlyDictionary<string, DateTimeOffset> startedAt)
+    {
+        WatchlistComparison.Outcome outcome;
+        bool merged;
+        lock (_gate)
+        {
+            using var writer = LockFile() ?? throw new IOException("Another process is saving the watchlist.");
+            merged = FoldInDisk(out var unreadable);
+            outcome = WatchlistComparison.CompareFetched(Watchlist, live, requested, startedAt: startedAt);
+            if (outcome.UpdatedIds.Count > 0)
+            {
+                var before = Watchlist;
+                Watchlist = outcome.Items;
+                try
+                {
+                    merged |= WriteHoldingLock(out var saved);
+                    // A file that is not UserData JSON is never replaced. The open window keeps the counts in memory.
+                    if (!saved && !unreadable) throw new IOException("The watchlist could not be saved.");
+                }
+                catch (Exception)
+                {
+                    Watchlist = before;
+                    throw;
+                }
+            }
+        }
+        if (outcome.UpdatedIds.Count > 0) DidChange?.Invoke();
+        if (merged) ExternalEditApplied?.Invoke();
+        return outcome;
+    }
+
+    private void EditWatchlist(Func<bool> change)
+    {
+        bool merged;
+        lock (_gate)
+        {
+            if (!change() || _applyingRemote) return;
+            merged = WriteFileLocked();
+        }
+        DidChange?.Invoke();
+        if (merged) ExternalEditApplied?.Invoke();
     }
 
     public DegreePlan? DegreePlan(Guid id) => DegreePlans.FirstOrDefault(p => p.Id == id);
@@ -476,6 +555,56 @@ public sealed class UserDataStore
     /// </summary>
     private bool WriteFileLocked()
     {
+        // A save never drops the user's edit. Without the lock it still has the revision check below.
+        using var writer = LockFile();
+        return WriteHoldingLock(out _);
+    }
+
+    /// <summary>
+    /// Keeps other processes from saving between this one's read and write. Null when the lock
+    /// is still held after a short wait. It is never held during a network request.
+    /// </summary>
+    private FileStream? LockFile()
+    {
+        var directory = Path.GetDirectoryName(Path.GetFullPath(_path));
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        var deadline = Environment.TickCount64 + (long)WriterLockWait.TotalMilliseconds;
+        while (true)
+        {
+            try
+            {
+                return new FileStream(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (Environment.TickCount64 >= deadline) return null;
+            }
+            Thread.Sleep(15);
+        }
+    }
+
+    /// <summary>Merges a file another process saved into memory, without writing it back.</summary>
+    private bool FoldInDisk(out bool unreadable)
+    {
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            if (!TryReadDisk(out var hash, out var disk, out var changed, out unreadable))
+            {
+                Thread.Sleep(15);
+                continue;
+            }
+            if (unreadable || !changed || disk is null) return false;
+            AssignFrom(UserDataMerge.Merge(_baseline, Data(), disk));
+            _baseline = UserDataMerge.Clone(disk);
+            _diskHash = hash;
+            return true;
+        }
+        throw new IOException("The watchlist file could not be read.");
+    }
+
+    private bool WriteHoldingLock(out bool saved)
+    {
+        saved = false;
         _writing = true;
         try
         {
@@ -513,6 +642,7 @@ public sealed class UserDataStore
                 _baseline = UserDataMerge.Clone(Data());
                 _diskHash = writtenHash;
                 _diskWriteTimeUtc = File.GetLastWriteTimeUtc(_path);
+                saved = true;
                 return merged;
             }
             return merged;

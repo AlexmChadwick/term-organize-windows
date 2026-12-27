@@ -202,10 +202,7 @@ public sealed class WatchPage : UserControl
 
     private void SaveAlert(WatchItem item, bool waitlist)
     {
-        var current = _session.Store.Watchlist.FirstOrDefault(row => row.Id == item.Id);
-        if (current is null) return;
-        current.NotifyOnWaitlist = waitlist;
-        _session.Store.UpdateWatchItem(current);
+        _session.Store.SetWaitlistAlert(item.Id, waitlist);
         Show();
     }
 }

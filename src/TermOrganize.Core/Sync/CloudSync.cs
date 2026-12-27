@@ -344,7 +344,7 @@ public static class CloudSyncCoding
         {
             CloudSyncEntity.SchedulePlanEntity plan => Canonical(plan.Plan),
             CloudSyncEntity.DegreePlanEntity plan => Canonical(SyncedForm(plan.Plan)),
-            CloudSyncEntity.WatchItemEntity item => Canonical(item.Item),
+            CloudSyncEntity.WatchItemEntity item => Canonical(TrackedForm(item.Item)),
             CloudSyncEntity.SavedCourseEntity course => Canonical(course.Course),
             CloudSyncEntity.PreferencesEntity preferences => Canonical(new CloudSyncPreferencesPayload
             {
@@ -920,7 +920,7 @@ public static class CloudSyncMerge
 
     private static CloudSyncEntity DegreeKeepingStudent(DegreePlan remote, CloudSyncEntity? current)
     {
-        var plan = CloudSyncClone.Copy(remote);
+        var plan = CloudSyncCoding.SyncedForm(remote);
         if (current is CloudSyncEntity.DegreePlanEntity local)
         {
             plan.StudentName = local.Plan.StudentName;
@@ -931,7 +931,7 @@ public static class CloudSyncMerge
 
     private static CloudSyncEntity WatchKeepingSeats(WatchItem remote, CloudSyncEntity? current)
     {
-        var item = CloudSyncClone.Copy(remote);
+        var item = CloudSyncCoding.TrackedForm(remote);
         if (current is CloudSyncEntity.WatchItemEntity local)
         {
             item.LastSeatsRemaining = local.Item.LastSeatsRemaining;

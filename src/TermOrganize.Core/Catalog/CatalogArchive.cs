@@ -13,6 +13,11 @@ namespace TermOrganize.Core;
 /// </summary>
 public static class CatalogArchive
 {
+    private static readonly JsonSerializerOptions ReadOptions = new(AppJson.Catalog)
+    {
+        RespectNullableAnnotations = true,
+    };
+
     public const string FileExtension = "catalog";
 
     public static string FileName(string termCode) => $"term-{termCode}.{FileExtension}";
@@ -71,11 +76,13 @@ public static class CatalogArchive
         else if (data.Length >= 4 && data[0] == (byte)'b' && data[1] == (byte)'v' && data[2] == (byte)'x')
             json = LzfseDecoder.Decompress(data);
         else throw new InvalidDataException("Unrecognized catalog encoding.");
-        var catalog = JsonSerializer.Deserialize<TermCatalog>(json, AppJson.Catalog)
+        var catalog = JsonSerializer.Deserialize<TermCatalog>(json, ReadOptions)
             ?? throw new InvalidDataException("The catalog JSON was empty.");
-        if (catalog.Term is null || catalog.Courses is null || catalog.Courses.Contains(null!)
-            || catalog.Sections is null || catalog.Sections.Any(section => section is null || section.Instructors?.Contains(null!) == true)
-            || catalog.Subjects is null || catalog.Attributes is null || catalog.Campuses is null)
+        // Nullable annotations cover properties, but not elements inside JSON arrays.
+        if (catalog.Courses.Any(course => course is null || course.Attributes.Contains(null!))
+            || catalog.Sections.Any(section => section is null || section.Meetings.Contains(null!)
+                || section.Instructors?.Contains(null!) == true || section.Attributes.Contains(null!))
+            || catalog.Subjects.Contains(null!) || catalog.Attributes.Contains(null!) || catalog.Campuses.Contains(null!))
             throw new InvalidDataException("Incomplete catalog data.");
         return SanitizeEmails(catalog);
     }

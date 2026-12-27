@@ -51,6 +51,10 @@ public sealed class CatalogRecoveryTests : IDisposable
     [InlineData("{}")]
     [InlineData("""{"term":null}""")]
     [InlineData("""{"term":{"code":"202750"},"sections":[null]}""")]
+    [InlineData("""{"term":{"code":"202750"},"subjects":[null]}""")]
+    [InlineData("""{"term":{"code":"202750"},"sections":[{"meetings":[null]}]}""")]
+    [InlineData("""{"term":{"code":"202750"},"sections":[{"crn":null}]}""")]
+    [InlineData("""{"term":{"code":"202750"},"courses":[{"attributes":null}]}""")]
     public void BadCacheIsAMissAndCanBeReplaced(string contents)
     {
         var path = TermCatalogCache.PathFor(Code);

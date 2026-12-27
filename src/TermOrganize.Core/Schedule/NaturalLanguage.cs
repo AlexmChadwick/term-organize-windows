@@ -17,6 +17,7 @@ namespace TermOrganize.Core;
 /// </summary>
 public static partial class PreferenceParser
 {
+    private const int MaxNewBlocks = 8;
     public const int MaxDescriptionLength = 1500;
 
     /// <summary>The sentence the survey shows. The release smoke parses this same text.</summary>
@@ -44,8 +45,14 @@ public static partial class PreferenceParser
             return Fail(baseline, "That's a lot to read at once. Try describing the most important things in a few sentences.");
 
         var next = baseline.Clone();
-        foreach (var clause in Clauses(description))
+        var clauses = Clauses(description);
+        ApplyTimeLimits(next, clauses);
+        foreach (var clause in clauses)
+        {
             ApplyClause(next, clause);
+            if (next.BlockedTimes.Count - baseline.BlockedTimes.Count < MaxNewBlocks)
+                ApplyBlocked(next, clause);
+        }
 
         next = next.Normalized();
         var changed = next.ChangedFields(baseline).Count;
@@ -66,11 +73,9 @@ public static partial class PreferenceParser
 
     private static void ApplyClause(SchedulePreferences preferences, string clause)
     {
-        var soft = IsSoft(clause) && !IsFirm(clause);
         var firm = IsFirm(clause);
-        ApplyTimeLimit(preferences, clause, soft);
         ApplyDaysOff(preferences, clause, firm);
-        ApplyBands(preferences, clause);
+        ApplyBands(preferences, LimitPattern().Replace(clause, ""));
         ApplyFormat(preferences, clause);
         ApplySeats(preferences, clause);
         ApplyBreaks(preferences, clause);
@@ -79,27 +84,30 @@ public static partial class PreferenceParser
         ApplyWorkload(preferences, clause);
         ApplyCredits(preferences, clause);
         ApplyCampus(preferences, clause);
-        ApplyBlocked(preferences, clause);
     }
 
-    private static void ApplyTimeLimit(SchedulePreferences preferences, string clause, bool soft)
+    // Swift applies one strength to the new limits and checks the finish against
+    // the merged start, independently of the order in which they were mentioned.
+    private static void ApplyTimeLimits(SchedulePreferences preferences, List<string> clauses)
     {
-        var strength = soft ? PreferenceStrength.Preferred : PreferenceStrength.Required;
-        var before = MatchClock(clause, @"\b(?:no classes before|nothing before|not before|earlier than|before)\s+(.+)$");
-        if (before is int early)
-            preferences.EarliestStart = new TimeLimit(early, strength);
-
-        var after = MatchClock(clause, @"\b(?:no classes after|nothing after|starting after|start after|after)\s+(.+)$", afternoonBias: false);
-        if (after is int startAfter && preferences.EarliestStart is null && before is null && clause.Contains("after", StringComparison.Ordinal))
+        int? start = null, end = null;
+        var flexible = true;
+        foreach (var clause in clauses)
         {
-            // "after 10" is a start limit. "done after" is not.
-            if (!ContainsAny(clause, "done", "finish", "out by", "end by"))
-                preferences.EarliestStart = new TimeLimit(startAfter, strength);
+            foreach (Match match in LimitPattern().Matches(clause))
+            {
+                var finish = match.Groups["finish"].Success;
+                if (ParseClockToken(match.Groups["clock"].Value, finish) is not int minutes) continue;
+                if (finish) end = minutes;
+                else if (minutes < 24 * 60) start = minutes;
+                else continue;
+                flexible &= IsSoft(clause) && !IsFirm(clause);
+            }
         }
-
-        var done = MatchClock(clause, @"\b(?:done by|end by|out by|finished by|finish by|no later than|later than)\s+(.+)$", afternoonBias: true);
-        if (done is int latest && latest > (preferences.EarliestStart?.Minutes ?? 0))
-            preferences.LatestEnd = new TimeLimit(latest, strength);
+        var strength = flexible ? PreferenceStrength.Preferred : PreferenceStrength.Required;
+        if (start is int early) preferences.EarliestStart = new TimeLimit(early, strength);
+        if (end is int late && late > (preferences.EarliestStart?.Minutes ?? 0))
+            preferences.LatestEnd = new TimeLimit(late, strength);
     }
 
     private static void ApplyDaysOff(SchedulePreferences preferences, string clause, bool firm)
@@ -123,12 +131,11 @@ public static partial class PreferenceParser
     private static void ApplyBands(SchedulePreferences preferences, string clause)
     {
         var avoid = ContainsAny(clause, "avoid", "no ", "not ", "don't", "do not", "without");
-        var prefer = !avoid || ContainsAny(clause, "prefer", "like", "want");
         foreach (var (cue, band) in Bands)
         {
-            if (!clause.Contains(cue, StringComparison.Ordinal)) continue;
+            if (!Regex.IsMatch(clause, $@"\b{cue}s?\b")) continue;
             preferences[band] = avoid && !ContainsAny(clause, "prefer " + cue, "like " + cue) ? TimePreference.Avoid : TimePreference.Prefer;
-            if (!prefer && avoid) preferences[band] = TimePreference.Avoid;
+            clause = clause.Replace(cue, "", StringComparison.Ordinal);
         }
     }
 
@@ -206,7 +213,6 @@ public static partial class PreferenceParser
     private static void ApplyBlocked(SchedulePreferences preferences, string clause)
     {
         if (!TryBlockedRange(clause, out var label, out var days, out var start, out var end)) return;
-        if (end <= start && end < 12 * 60 && end + 12 * 60 <= 24 * 60) end += 12 * 60;
         var block = new BlockedTime { Label = label, Days = days, Start = start, End = end };
         if (!block.IsValid) return;
         var duplicate = preferences.BlockedTimes.Any(existing =>
@@ -229,15 +235,17 @@ public static partial class PreferenceParser
         var endToken = match.Groups["end"].Value;
         if (ParseClockToken(startToken, afternoonBias: false) is not int from) return false;
         if (ParseClockToken(endToken, afternoonBias: false) is not int to) return false;
-        var startMeridian = startToken.Contains("am", StringComparison.Ordinal) || startToken.Contains("pm", StringComparison.Ordinal);
-        var endMeridian = endToken.Contains("am", StringComparison.Ordinal) || endToken.Contains("pm", StringComparison.Ordinal);
-        if (!startMeridian && !endMeridian && from <= 7 * 60 && to <= 11 * 60)
+        // Infer a missing meridian only for ambiguous hours. A range such
+        // as 9-5pm crosses noon, while 6-8pm stays in the evening.
+        if (AmbiguousHour(startToken) && from < 12 * 60 && from + 12 * 60 < to)
+            from += 12 * 60;
+        else if (AmbiguousHour(startToken) && AmbiguousHour(endToken)
+            && from < 8 * 60 && from < to && to < 12 * 60)
         {
             from += 12 * 60;
             to += 12 * 60;
         }
-        else if (!startMeridian && endToken.Contains("pm", StringComparison.Ordinal) && from < 12 * 60)
-            from += 12 * 60;
+        if (AmbiguousHour(endToken) && to < from && to < 12 * 60) to += 12 * 60;
         start = from;
         end = to;
         var rawLabel = match.Groups["label"].Value.Trim();
@@ -256,37 +264,46 @@ public static partial class PreferenceParser
         return days;
     }
 
-    private static int? MatchClock(string clause, string pattern, bool afternoonBias = false)
-    {
-        var match = Regex.Match(clause, pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        if (!match.Success) return null;
-        return ParseClockToken(match.Groups[1].Value.Trim(), afternoonBias);
-    }
+    private static bool AmbiguousHour(string token) =>
+        Regex.IsMatch(token, @"^[1-9]\d?(?::\d{2})?$");
 
-    /// <summary>Reads 10, 10am, 10:30, 18:00. A bare 1–7 with <paramref name="afternoonBias"/> is pm.</summary>
     public static int? ParseClockToken(string token, bool afternoonBias)
     {
-        var match = ClockPattern().Match(token.Trim());
+        var text = NormalizeMeridians(token.Trim().ToLowerInvariant()).TrimEnd('.');
+        if (text == "noon") return 12 * 60;
+        if (text == "midnight") return 24 * 60;
+        var match = ClockPattern().Match(text);
         if (!match.Success) return null;
-        if (!int.TryParse(match.Groups["h"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var hour)) return null;
-        var minute = 0;
-        if (match.Groups["m"].Success && !int.TryParse(match.Groups["m"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out minute))
-            return null;
-        if (hour is < 0 or > 24 || minute is < 0 or > 59) return null;
+        var digits = match.Groups["digits"].Value;
+        var number = int.Parse(digits, CultureInfo.InvariantCulture);
+        var compact = digits.Length >= 3;
+        var hour = compact ? number / 100 : number;
+        var minute = compact ? number % 100 : 0;
+        if (match.Groups["m"].Success)
+        {
+            if (compact) return null;
+            minute = int.Parse(match.Groups["m"].Value, CultureInfo.InvariantCulture);
+        }
         var meridian = match.Groups["mer"].Value;
-        if (meridian.StartsWith('p') && hour < 12) hour += 12;
-        else if (meridian.StartsWith('a') && hour == 12) hour = 0;
-        else if (meridian.Length == 0 && afternoonBias && hour is >= 1 and <= 7) hour += 12;
-        if (hour == 24 && minute == 0) return 24 * 60;
-        if (hour >= 24) return null;
+        if (minute >= 60 || hour > 24 || (hour == 24 && minute != 0)) return null;
+        if (meridian.Length > 0)
+        {
+            if (hour is < 1 or > 12) return null;
+            hour = hour % 12 + (meridian == "pm" ? 12 : 0);
+        }
+        else if (afternoonBias && hour is >= 1 and <= 7 && AmbiguousHour(text))
+            hour += 12;
         return hour * 60 + minute;
     }
 
+    private static string NormalizeMeridians(string text) =>
+        Regex.Replace(text, @"(?<=\d)[ \t]*([ap])\.?[ \t]*m\b", "$1m");
+
     private static bool IsFirm(string clause) =>
-        ContainsAny(clause, "must", "have to", "has to", "need to", "i need", "can't", "cannot", "can not", "never", "required", "i work", "my job", "my shift", "only available");
+        ContainsAny(clause, "must", "have to", "has to", "need to", "i need", "can't", "cannot", "can not", "never", "required", "i work", "my job", "my shift", "only available", "no way", "always", "shifts");
 
     private static bool IsSoft(string clause) =>
-        ContainsAny(clause, "ideally", "prefer", "if possible", "would like", "i'd like", "id like", "rather", "hopefully", "nice if", "would be nice");
+        ContainsAny(clause, "ideally", "prefer", "if possible", "would like", "i'd like", "id like", "rather", "hopefully", "nice if", "would be nice", "if i can", "if it's possible", "try to", "wish");
 
     private static bool ContainsAny(string clause, params string[] cues) =>
         cues.Any(cue => clause.Contains(cue, StringComparison.Ordinal));
@@ -308,7 +325,7 @@ public static partial class PreferenceParser
 
     private static List<string> Clauses(string text)
     {
-        var lowered = " " + text.ToLowerInvariant() + " ";
+        var lowered = " " + NormalizeMeridians(text.ToLowerInvariant()) + " ";
         var parts = new List<string> { lowered };
         foreach (var separator in new[] { ",", ";", ".", "\n", " but " })
         {
@@ -402,9 +419,18 @@ public static partial class PreferenceParser
         ("six", 6), ("seven", 7), ("eight", 8),
     ];
 
-    [GeneratedRegex(@"^(?<h>\d{1,2})(?::(?<m>\d{2}))?\s*(?<mer>am|pm)?\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<digits>[0-9]{1,4})(?::(?<m>[0-9]{2}))?(?<mer>am|pm)?$")]
     private static partial Regex ClockPattern();
 
-    [GeneratedRegex(@"\b(?:(?<label>[a-z][a-z ]{1,40}?)??\s+)?(?<days>(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekdays|weekends|mon|tue|wed|thu|fri|sat|sun)s?)(?:\s*(?:,|and)\s*(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekdays|weekends|mon|tue|wed|thu|fri|sat|sun)s?))*)\s+(?<start>\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*(?:-|–|to)\s*(?<end>\d{1,2}(?::\d{2})?\s*(?:am|pm)?)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private const string Clock = @"(?:noon|midnight|[0-9]{1,4}(?::[0-9]{2})?(?:am|pm)?)\b(?!:)";
+
+    [GeneratedRegex(@"\b(?:(?<finish>(?:no (?:class(?:es)?|lectures?)|nothing|not|never|can't|cannot|no) after|(?:done|end|out|finished|finish|ending) (?:by|before|at)|(?:no )?later than)"
+        + @"|(?:before|earlier than|start(?:ing)? at|(?<!done )(?<!finish )(?<!end )after))\s+(?<clock>" + Clock + ")")]
+    private static partial Regex LimitPattern();
+
+    private const string Day = @"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekday|weekend|mon|tue|wed|thu|fri|sat|sun)s?";
+
+    [GeneratedRegex(@"\b(?:(?<label>[a-z][a-z ]{1,40}?)??\s+)?(?<days>" + Day + @"(?:\s*(?:,|and)\s*" + Day
+        + @")*)\s+(?<start>" + Clock + @")\s*(?:-|to)\s*(?<end>" + Clock + ")")]
     private static partial Regex BlockedPattern();
 }

@@ -6,9 +6,13 @@
 // the same rules: most recent change wins, preferences merge field by field, a newer
 // schema is left alone, and device-only fields never leave the machine.
 //
-// Device-only: student name and ID, seat-check numbers and timestamps (they ride along in a
-// watch payload so a new device has a starting point, but they are not part of the fingerprint),
-// search history, recents, the selected term, onboarding, and this device's own refresh settings.
+// Device-only: student name and ID, seat checks, search history, recents, the selected term,
+// onboarding, and this device's own refresh settings.
+//
+// A watch record is written with its seat counts set to zero and its check, alert and missing fields
+// left out. Values an older version wrote are ignored on read. A watch that is new to this device
+// stays "Not checked" until its first check here, and one already here keeps its own check. The
+// fingerprint skips these fields too, so an old record keeps its values until it is next written.
 
 using System.Globalization;
 using System.Security.Cryptography;
@@ -428,6 +432,7 @@ public static class CloudSyncCoding
         copy.SeatCapacity = 0;
         copy.LastCheckedAt = null;
         copy.LastNotifiedAt = null;
+        copy.MissingFromLastCheck = null;
         return copy;
     }
 
@@ -940,6 +945,7 @@ public static class CloudSyncMerge
             item.SeatCapacity = local.Item.SeatCapacity;
             item.LastCheckedAt = local.Item.LastCheckedAt;
             item.LastNotifiedAt = local.Item.LastNotifiedAt;
+            item.MissingFromLastCheck = local.Item.MissingFromLastCheck;
         }
         return CloudSyncEntity.Watch(item);
     }

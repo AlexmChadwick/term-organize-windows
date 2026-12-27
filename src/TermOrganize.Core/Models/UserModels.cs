@@ -201,6 +201,14 @@ public sealed class WatchItem
     public DateTimeOffset? LastCheckedAt { get; set; }
     public bool NotifyOnWaitlist { get; set; }
     public DateTimeOffset? LastNotifiedAt { get; set; }
+    /// <summary>True when the last check did not find the section. Null until a check on this device.</summary>
+    public bool? MissingFromLastCheck { get; set; }
+    /// <summary>
+    /// False for a watch that arrived by sync and was never checked here, so its zero counts mean nothing.
+    /// A nonzero number without a time is from an older file and still counts as a check.
+    /// </summary>
+    [JsonIgnore] public bool HasSeatCheck => LastCheckedAt is not null || SeatCapacity != 0
+        || LastSeatsRemaining != 0 || LastWaitlistRemaining != 0 || LastWaitlistCount != 0;
     [JsonIgnore] public string Id => $"{TermCode}|{Crn}";
 }
 

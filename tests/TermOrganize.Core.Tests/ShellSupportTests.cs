@@ -98,6 +98,64 @@ public class ShellSupportTests
     }
 
     [Fact]
+    public void ASyncedWatchReadsNotCheckedUntilItsFirstCheck()
+    {
+        var source = WatchItem(seats: 3, notify: true);
+        source.LastCheckedAt = Now;
+        source.MissingFromLastCheck = true;
+        var payload = CloudSyncCoding.Payload(CloudSyncEntity.Watch(source));
+        Assert.DoesNotContain("missingFromLastCheck", System.Text.Encoding.UTF8.GetString(payload));
+        var remote = CloudSyncCoding.Decode(payload, CloudSyncRecordType.WatchItem);
+        var synced = Assert.IsType<CloudSyncEntity.WatchItemEntity>(CloudSyncMerge.LocalValue(remote, null)).Item;
+        // An older catalog may not list the section, which is not a check.
+        foreach (var absentFromCatalog in new[] { false, true })
+        {
+            var status = WatchlistStatusInfo.For(synced, absentFromCatalog);
+            Assert.Equal(WatchlistStatus.NotChecked, status);
+            Assert.Equal("Not checked", status.Detail(synced));
+            Assert.Equal("Not checked", status.SpokenDetail(synced));
+            Assert.True(status.SeatSortKey(synced) < WatchlistStatus.Missing.SeatSortKey(synced));
+        }
+
+        var kept = Assert.IsType<CloudSyncEntity.WatchItemEntity>(
+            CloudSyncMerge.LocalValue(remote, CloudSyncEntity.Watch(source))).Item;
+        Assert.Equal(3, kept.LastSeatsRemaining);
+        Assert.Equal(Now, kept.LastCheckedAt);
+        Assert.True(kept.MissingFromLastCheck);
+        Assert.Equal(CloudSyncCoding.Fingerprint(CloudSyncEntity.Watch(source)), CloudSyncCoding.Fingerprint(CloudSyncEntity.Watch(synced)));
+    }
+
+    [Fact]
+    public void TheFirstCheckOfASyncedWatchSetsABaselineWithoutAnAlert()
+    {
+        var synced = CloudSyncCoding.TrackedForm(WatchItem(notify: true));
+        var open = WatchlistCheck.Compare([synced], Live(Section(3)), Now);
+        Assert.Empty(open.Alerts);
+        Assert.Null(open.Items[0].LastNotifiedAt);
+        Assert.Equal(WatchlistStatus.Open, WatchlistStatusInfo.For(open.Items[0], false));
+        Assert.Empty(WatchlistCheck.Compare([synced], Live(Section(0, waitlist: 2)), Now).Alerts);
+
+        var full = WatchlistCheck.Compare([synced], Live(Section(0)), Now);
+        Assert.Equal(WatchlistStatus.Full, WatchlistStatusInfo.For(full.Items[0], false));
+        var opened = WatchlistCheck.Compare(full.Items, Live(Section(3)), Now.AddMinutes(15));
+        Assert.Equal(WatchlistAlert.Kind.Seats, Assert.Single(opened.Alerts).AlertKind);
+    }
+
+    [Fact]
+    public void AMissingFirstCheckStaysMissingAfterReloadAndAlertsWhenListedAgain()
+    {
+        var synced = CloudSyncCoding.TrackedForm(WatchItem(crn: "99999"));
+        var checkedOnce = Assert.Single(WatchlistCheck.Compare([synced], Live(Section(3)), Now).Items);
+        var reloaded = UserDataMerge.Clone(checkedOnce);
+        Assert.Equal(WatchlistStatus.Missing, WatchlistStatusInfo.For(reloaded, false));
+        var section = Section(3);
+        section.Crn = "99999";
+        var relisted = WatchlistCheck.Compare([reloaded], Live(section), Now.AddMinutes(15));
+        Assert.Single(relisted.Alerts);
+        Assert.Equal(WatchlistStatus.Open, WatchlistStatusInfo.For(relisted.Items[0], false));
+    }
+
+    [Fact]
     public void AgoWordingGrowsWithTheTime()
     {
         Assert.Equal("just now", WatchlistFormat.Ago(Now.AddSeconds(-30), Now));

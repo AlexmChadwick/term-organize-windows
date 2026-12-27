@@ -557,6 +557,7 @@ public class PortBehaviorTests
             CourseTitle = "Algorithms",
             LastSeatsRemaining = 0,
             LastWaitlistRemaining = 0,
+            LastCheckedAt = DateTimeOffset.UnixEpoch.AddHours(-1),
             NotifyOnWaitlist = true,
         };
         var section = new CourseSection

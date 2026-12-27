@@ -73,15 +73,44 @@ public static class CatalogArchive
         else throw new InvalidDataException("Unrecognized catalog encoding.");
         var catalog = JsonSerializer.Deserialize<TermCatalog>(json, AppJson.Catalog)
             ?? throw new InvalidDataException("The catalog JSON was empty.");
+        if (catalog.Term is null || catalog.Courses is null || catalog.Courses.Contains(null!)
+            || catalog.Sections is null || catalog.Sections.Any(section => section is null || section.Instructors?.Contains(null!) == true)
+            || catalog.Subjects is null || catalog.Attributes is null || catalog.Campuses is null)
+            throw new InvalidDataException("Incomplete catalog data.");
         return SanitizeEmails(catalog);
     }
 
     public static TermCatalog Read(string path) => Decode(File.ReadAllBytes(path));
 
+    internal static TermCatalog? TryRead(string path, string termCode)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var catalog = Read(path);
+            return catalog.Term.Code == termCode ? catalog : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or JsonException or FormatException or OverflowException or ArgumentOutOfRangeException or IndexOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
     public static void Write(TermCatalog catalog, string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        File.WriteAllBytes(path, Encode(catalog));
+        // Keep the previous snapshot intact until the entire replacement is on disk.
+        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllBytes(temporary, Encode(catalog));
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
     }
 }
 
@@ -97,15 +126,28 @@ public static class BundledCatalog
         }
     }
 
-    public static TermCatalog Load(string? termCode = null) =>
-        TryLoad(termCode ?? DefaultTerm) ?? throw new FileNotFoundException($"No bundled catalog for term {termCode ?? DefaultTerm}.");
+    public static TermCatalog Load(string? termCode = null)
+    {
+        if (termCode is not null)
+            return TryLoad(termCode) ?? throw new FileNotFoundException($"No readable bundled catalog for term {termCode}.");
 
-    public static TermCatalog? TryLoad(string termCode)
+        foreach (var code in TermCodes().Reverse())
+            if (TryLoad(code) is { } catalog) return catalog;
+        throw new FileNotFoundException("No readable bundled catalogs.");
+    }
+
+    public static TermCatalog? TryLoad(string termCode) =>
+        TryLoad(termCode, CandidateDirectories().Distinct());
+
+    internal static TermCatalog? TryLoad(string termCode, IEnumerable<string> directories)
     {
         foreach (var name in FileNames(termCode))
         {
-            var path = Resolve(name);
-            if (path is not null) return CatalogArchive.Read(path);
+            foreach (var directory in directories)
+            {
+                if (CatalogArchive.TryRead(Path.Combine(directory, name), termCode) is { } catalog)
+                    return catalog;
+            }
         }
         return null;
     }
@@ -184,7 +226,7 @@ public static class BundledCatalog
         return DefaultTerm;
     }
 
-    /// <summary>Gzip first. The Mac <c>.catalog</c> is only opened when gzip is absent.</summary>
+    /// <summary>Gzip first. Try the Mac <c>.catalog</c> and raw JSON if no gzip is readable.</summary>
     private static string[] FileNames(string termCode) =>
         [$"term-{termCode}.json.gz", $"term-{termCode}.catalog", $"term-{termCode}.json"];
 

@@ -80,10 +80,17 @@ public sealed class RequisiteItem : IEquatable<RequisiteItem>
 
     internal static string FormatScore(double score)
     {
-        var rounded = Math.Round(score, 2, MidpointRounding.AwayFromZero);
-        if (Math.Abs(rounded - Math.Round(rounded)) < 0.0000001)
-            return Math.Round(rounded).ToString("0", CultureInfo.InvariantCulture);
-        return rounded.ToString("0.##", CultureInfo.InvariantCulture);
+        // Matches the Swift card: the shortest round-trip decimal, rounded half-even to at
+        // most two fraction digits (0.125 reads "0.12", 2.675 reads "2.68"), trailing zeros
+        // dropped. Rounding the binary value instead would read 0.125 as "0.13".
+        if (decimal.TryParse(score.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        {
+            var rounded = decimal.Round(value, 2, MidpointRounding.ToEven);
+            return rounded == decimal.Truncate(rounded)
+                ? decimal.Truncate(rounded).ToString("0", CultureInfo.InvariantCulture)
+                : rounded.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+        return Math.Round(score, 2, MidpointRounding.AwayFromZero).ToString("0.##", CultureInfo.InvariantCulture);
     }
 }
 

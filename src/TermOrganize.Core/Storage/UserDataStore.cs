@@ -11,7 +11,9 @@ namespace TermOrganize.Core;
 /// so a closed window does not drop an edit. iCloud is not available on Windows;
 /// <see cref="ExportTo"/> and <see cref="ImportReplacing"/> move the same file between machines.
 /// A save that finds a newer file on disk merges plans it did not also edit, and keeps
-/// the on-disk copy of a plan both sides edited.
+/// the on-disk copy of a plan both sides edited. Every save keeps the previous generation
+/// as <c>UserData.json.bak</c>; when the live file is not readable JSON, the backup is
+/// loaded instead and the next save rewrites the live file from memory.
 /// </summary>
 public sealed class UserDataStore
 {
@@ -22,6 +24,7 @@ public sealed class UserDataStore
     private UserData _baseline = new();
     private string _diskHash = "";
     private DateTime _diskWriteTimeUtc;
+    private bool _diskParseable;
     private FileSystemWatcher? _watcher;
     private Timer? _reloadTimer;
     private TimeSpan _reloadDelay = TimeSpan.FromMilliseconds(300);
@@ -398,7 +401,7 @@ public sealed class UserDataStore
     public void ExportTo(string path)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        File.WriteAllText(path, JsonSerializer.Serialize(Data(), AppJson.UserData));
+        AtomicFile.WriteAllBytes(path, JsonSerializer.SerializeToUtf8Bytes(Data(), AppJson.UserData));
     }
 
     public void ImportReplacing(string path)
@@ -472,7 +475,8 @@ public sealed class UserDataStore
     /// <summary>
     /// Writes the current memory. When the file hash or write time no longer matches the
     /// last load, plans edited on only one side are merged and a plan edited on both sides
-    /// keeps the disk copy.
+    /// keeps the disk copy. When the live file is not readable JSON but the backup is,
+    /// memory is written over the corrupt file so the store can save again.
     /// </summary>
     private bool WriteFileLocked()
     {
@@ -482,11 +486,11 @@ public sealed class UserDataStore
             var merged = false;
             for (var attempt = 0; attempt < 3; attempt++)
             {
-                if (!TryReadDisk(out _, out var diskData, out var changed, out var unreadable))
+                if (!TryReadDisk(out _, out var diskData, out var changed, out var unreadable, out var recoverable, out var diskParseable))
                     continue;
                 if (unreadable)
                     return false;
-                if (changed && diskData is not null)
+                if (!recoverable && changed && diskData is not null)
                 {
                     AssignFrom(UserDataMerge.Merge(_baseline, Data(), diskData));
                     merged = true;
@@ -496,14 +500,11 @@ public sealed class UserDataStore
                 var payload = JsonSerializer.SerializeToUtf8Bytes(Data(), AppJson.UserData);
                 var directory = Path.GetDirectoryName(Path.GetFullPath(_path));
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-                if (File.Exists(_path))
-                {
-                    try { File.Copy(_path, _path + ".bak", overwrite: true); }
-                    catch (IOException) { }
-                }
-                var temp = _path + ".tmp";
-                File.WriteAllBytes(temp, payload);
-                File.Move(temp, _path, overwrite: true);
+                // Keep the previous generation, but never copy corrupt bytes over a good backup.
+                if (diskParseable)
+                    AtomicFile.CopyOver(_path, _path + ".bak");
+                try { AtomicFile.WriteAllBytes(_path, payload); }
+                catch (IOException) { continue; }
                 byte[] written;
                 try { written = File.ReadAllBytes(_path); }
                 catch (IOException) { continue; }
@@ -513,6 +514,7 @@ public sealed class UserDataStore
                 _baseline = UserDataMerge.Clone(Data());
                 _diskHash = writtenHash;
                 _diskWriteTimeUtc = File.GetLastWriteTimeUtc(_path);
+                _diskParseable = true;
                 return merged;
             }
             return merged;
@@ -527,23 +529,29 @@ public sealed class UserDataStore
     {
         if (!File.Exists(_path))
         {
-            Adopt(new UserData(), "");
+            Adopt(new UserData(), "", parseable: false);
             return;
         }
-        try
-        {
-            var bytes = File.ReadAllBytes(_path);
-            var data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData();
-            Adopt(data, Hash(bytes));
-        }
-        catch (JsonException)
-        {
-            Adopt(new UserData(), Hash(File.ReadAllBytes(_path)));
-        }
+        byte[] bytes;
+        try { bytes = File.ReadAllBytes(_path); }
         catch (IOException)
         {
-            Adopt(new UserData(), "");
+            Adopt(new UserData(), "", parseable: false);
+            return;
         }
+        var hash = Hash(bytes);
+        UserData? data = null;
+        try { data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData(); }
+        catch (JsonException) { }
+        if (data is not null)
+        {
+            Adopt(data, hash, parseable: true);
+            return;
+        }
+        // The live file is not readable UserData JSON. Start from the backup a previous
+        // save left behind instead of adopting an empty store over a corrupt file.
+        var backup = TryReadBackup();
+        Adopt(backup ?? new UserData(), hash, parseable: false);
     }
 
     private void OnDiskEvent(object? sender, FileSystemEventArgs e) => ScheduleReload();
@@ -565,16 +573,27 @@ public sealed class UserDataStore
                 ScheduleReload();
                 return;
             }
-            if (!TryReadDisk(out var hash, out var disk, out var changed, out var unreadable) || unreadable || !changed)
+            if (!TryReadDisk(out var hash, out var disk, out var changed, out var unreadable, out var recoverable, out _)
+                || unreadable)
                 return;
-            if (disk is null)
+            if (recoverable)
             {
-                Adopt(new UserData(), "");
+                // The live file is corrupt but the backup is readable. Rewrite memory over
+                // it so the store can save again; memory already holds the newest data.
+                wrote = WriteFileLocked();
+            }
+            else if (!changed)
+            {
+                return;
+            }
+            else if (disk is null)
+            {
+                Adopt(new UserData(), "", parseable: false);
                 notify = true;
             }
             else if (UserDataMerge.Same(Data(), _baseline))
             {
-                Adopt(disk, hash);
+                Adopt(disk, hash, parseable: true);
                 notify = true;
             }
             else
@@ -590,17 +609,24 @@ public sealed class UserDataStore
     /// <summary>
     /// False on a transient read error. <paramref name="changed"/> is true when the SHA-256
     /// no longer matches the last load. A newer write time with the same hash is not a change.
-    /// <paramref name="unreadable"/> means the bytes are not UserData JSON, so a save must not replace them.
+    /// <paramref name="unreadable"/> means neither the live file nor the backup is readable
+    /// UserData JSON, so a save must not replace them. <paramref name="recoverable"/> means
+    /// the live file is corrupt but the backup parses, so a save can heal it from memory.
+    /// <paramref name="diskParseable"/> is true when the live file bytes are readable UserData
+    /// JSON, which is the only case where they may be copied over the backup.
     /// </summary>
-    private bool TryReadDisk(out string hash, out UserData? data, out bool changed, out bool unreadable)
+    private bool TryReadDisk(out string hash, out UserData? data, out bool changed, out bool unreadable, out bool recoverable, out bool diskParseable)
     {
         hash = "";
         data = null;
         changed = false;
         unreadable = false;
+        recoverable = false;
+        diskParseable = _diskParseable;
         if (!File.Exists(_path))
         {
             changed = _diskHash.Length > 0;
+            diskParseable = false;
             return true;
         }
         byte[] bytes;
@@ -616,16 +642,38 @@ public sealed class UserDataStore
             return true;
         }
         changed = true;
-        try { data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData(); }
-        catch (JsonException) { unreadable = true; }
+        diskParseable = false;
+        try
+        {
+            data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData();
+            diskParseable = true;
+        }
+        catch (JsonException)
+        {
+            if (TryReadBackup() is not null) recoverable = true;
+            else unreadable = true;
+        }
         return true;
     }
 
-    private void Adopt(UserData data, string hash)
+    /// <summary>Reads the rolling backup a previous save left beside the live file, or null.</summary>
+    private UserData? TryReadBackup()
+    {
+        var backup = _path + ".bak";
+        if (!File.Exists(backup)) return null;
+        byte[] bytes;
+        try { bytes = File.ReadAllBytes(backup); }
+        catch (IOException) { return null; }
+        try { return JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData(); }
+        catch (JsonException) { return null; }
+    }
+
+    private void Adopt(UserData data, string hash, bool parseable)
     {
         AssignFrom(data);
         _baseline = UserDataMerge.Clone(data);
         _diskHash = hash;
+        _diskParseable = parseable;
         try { _diskWriteTimeUtc = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default; }
         catch (IOException) { _diskWriteTimeUtc = default; }
     }

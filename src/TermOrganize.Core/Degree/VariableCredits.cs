@@ -11,18 +11,24 @@ public readonly record struct CreditSpan(double Low, double High, double Default
 {
     public bool IsVariable => High != Low;
 
-    /// <summary>Whole default when it sits inside the range, otherwise the low end.</summary>
-    public double Starting => IsVariable && Fits(Whole(DefaultHours)) ? Whole(DefaultHours) : Whole(Low);
+    public double Lower => Math.Min(Low, High);
+    public double Upper => Math.Max(Low, High);
+    internal double FirstWhole => Math.Ceiling(Lower);
+    internal double LastWhole => Math.Floor(Upper);
 
+    public double Starting => Clamp(Fits(DefaultHours) ? DefaultHours : Lower);
+
+    public (double Minimum, double Maximum, double Value) EditorValues(double? stored) =>
+        (Lower, Upper, stored is double value ? Clamp(value) : Starting);
+
+    /// <summary>Prefer a whole value inside the range. Otherwise keep the nearer endpoint.</summary>
     public double Clamp(double value)
     {
-        var whole = Whole(value);
-        if (whole < Low) return Whole(Low);
-        if (whole > High) return Whole(High);
-        return whole;
+        if (FirstWhole <= LastWhole) return Math.Clamp(Whole(value), FirstWhole, LastWhole);
+        return Math.Abs(value - Lower) <= Math.Abs(Upper - value) ? Lower : Upper;
     }
 
-    public bool Fits(double value) => value >= Low && value <= High;
+    public bool Fits(double value) => value >= Lower && value <= Upper;
 
     public static double Whole(double value)
     {
@@ -42,7 +48,7 @@ public static class VariableCredits
     {
         var resolvedLow = low ?? creditHours ?? 0;
         var resolvedHigh = high ?? resolvedLow;
-        return new CreditSpan(resolvedLow, resolvedHigh, creditHours ?? resolvedLow);
+        return new CreditSpan(resolvedLow, resolvedHigh, creditHours ?? Math.Min(resolvedLow, resolvedHigh));
     }
 
     /// <summary>
@@ -51,19 +57,16 @@ public static class VariableCredits
     /// </summary>
     public static CreditSpan Of(Course course)
     {
-        var fallback = course.DefaultCredits;
-        if (fallback == 0 && course.MaxCredits != course.MinCredits)
-            fallback = course.MinCredits <= 4 && 4 <= course.MaxCredits ? 4 : course.MinCredits;
-        else if (fallback == 0)
-            fallback = course.MinCredits;
-        return new CreditSpan(course.MinCredits, course.MaxCredits, fallback);
+        var span = new CreditSpan(course.MinCredits, course.MaxCredits, course.DefaultCredits);
+        if (course.DefaultCredits != 0) return span;
+        return span with { DefaultHours = span.Fits(4) ? 4 : span.Lower };
     }
 
     public static string Caption(double chosen, CreditSpan span) =>
-        $"Credits: {CreditFormatter.Number(chosen)} ({CreditFormatter.Number(span.Low)} to {CreditFormatter.Number(span.High)})";
+        $"Credits: {CreditFormatter.Number(span.Clamp(chosen))} ({CreditFormatter.Number(span.Lower)} to {CreditFormatter.Number(span.Upper)})";
 
     public static bool IsWhole(double value) =>
-        !double.IsNaN(value) && !double.IsInfinity(value) && Math.Abs(value - CreditSpan.Whole(value)) < 1e-6;
+        double.IsFinite(value) && value == CreditSpan.Whole(value);
 
     /// <summary>
     /// Credits to store for a new row. A missing value uses the starting default.
@@ -81,7 +84,7 @@ public static class VariableCredits
         if (!span.IsVariable)
         {
             credits = span.Starting;
-            if (!IsWhole(chosen) || Math.Abs(chosen - credits) > 1e-6)
+            if (chosen != credits)
             {
                 error = $"{course.Code} is fixed at {CreditFormatter.Number(credits)} credits.";
                 return false;
@@ -89,15 +92,7 @@ public static class VariableCredits
             error = null;
             return true;
         }
-        if (!IsWhole(chosen) || !span.Fits(chosen))
-        {
-            credits = span.Starting;
-            error = $"credits must be a whole number from {CreditFormatter.Number(span.Low)} to {CreditFormatter.Number(span.High)}.";
-            return false;
-        }
-        credits = span.Clamp(chosen);
-        error = null;
-        return true;
+        return TrySet(course, chosen, out credits, out error);
     }
 
     /// <summary>Rejects a fixed course and a value outside the range. Used by set_credits.</summary>
@@ -110,9 +105,14 @@ public static class VariableCredits
             error = $"{course.Code} is fixed at {CreditFormatter.Number(span.Starting)} credits.";
             return false;
         }
+        if (span.FirstWhole > span.LastWhole)
+        {
+            error = $"{course.Code} has no whole-credit value in its range.";
+            return false;
+        }
         if (!IsWhole(credits) || !span.Fits(credits))
         {
-            error = $"credits must be a whole number from {CreditFormatter.Number(span.Low)} to {CreditFormatter.Number(span.High)}.";
+            error = $"credits must be a whole number from {CreditFormatter.Number(span.FirstWhole)} to {CreditFormatter.Number(span.LastWhole)}.";
             return false;
         }
         chosen = span.Clamp(credits);
@@ -120,12 +120,20 @@ public static class VariableCredits
         return true;
     }
 
+    /// <summary>
+    /// The credits a copied row should keep. A saved value, including zero, is clamped into the course's
+    /// range. A missing one uses the starting default. Without a course, a saved value is kept as is
+    /// and a missing one is 4.
+    /// </summary>
+    public static double Resolve(double? stored, Course? course) =>
+        course is null ? stored ?? 4 : Of(course).EditorValues(stored).Value;
+
     /// <summary>The value a schedule slot should count. Null keeps the catalog range, for a fixed course.</summary>
     public static double? Exact(Course? course, double? chosen)
     {
         if (course is not { IsVariableCredit: true }) return null;
         var span = Of(course);
-        return chosen is double set && set > 0 ? span.Clamp(set) : span.Starting;
+        return chosen is double set ? span.Clamp(set) : span.Starting;
     }
 
     /// <summary>Fills a missing schedule credit and clamps a saved one into the current range.</summary>
@@ -133,18 +141,18 @@ public static class VariableCredits
     {
         if (!course.IsVariableCredit) return false;
         var span = Of(course);
-        var next = row.Credits is not double chosen || chosen <= 0 ? span.Starting : span.Clamp(chosen);
+        var next = row.Credits is not double chosen ? span.Starting : span.Clamp(chosen);
         if (row.Credits is double current && Math.Abs(current - next) < 1e-6) return false;
         row.Credits = next;
         return true;
     }
 
-    /// <summary>A missing or non-positive degree credit becomes the default. An in-range choice stays.</summary>
+    /// <summary>Clamp an existing degree choice, including zero, into the current range.</summary>
     public static bool Fill(DegreePlanCourse row, Course course)
     {
         if (!course.IsVariableCredit) return false;
         var span = Of(course);
-        var next = row.Credits <= 0 ? span.Starting : span.Clamp(row.Credits);
+        var next = span.Clamp(row.Credits);
         if (Math.Abs(row.Credits - next) < 1e-6) return false;
         row.Credits = next;
         return true;
@@ -156,7 +164,7 @@ public static class VariableCredits
         foreach (var plan in store.DegreePlans.ToList())
         {
             var dirty = false;
-            foreach (var row in plan.Completed.Concat(plan.Terms.SelectMany(term => term.Courses)))
+            foreach (var row in plan.Terms.SelectMany(term => term.Courses))
             {
                 if (row.Key is not CourseKey key || lookup(key) is not Course course) continue;
                 dirty |= Fill(row, course);

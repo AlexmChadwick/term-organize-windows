@@ -7,7 +7,6 @@
 2 src/TermOrganize.Core/Course/CourseMeetingPattern.cs
 1 src/TermOrganize.Core/Course/CourseSectionDisplay.cs
 4 src/TermOrganize.Core/Degree/Format.cs
-1 src/TermOrganize.Core/Degree/Pdf.cs
 1 src/TermOrganize.Core/Degree/RequirementsSupport.cs
 1 src/TermOrganize.Core/Program/ProgramCatalogClient.cs
 5 src/TermOrganize.Core/Program/ProgramCatalogModels.cs

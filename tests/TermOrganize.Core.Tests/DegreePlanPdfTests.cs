@@ -131,6 +131,59 @@ public class DegreePlanPdfTests
         Assert.Equal(["Upper line", "Lower line"], ExtractedLines(text));
     }
 
+    [Fact]
+    public void WinAnsiCharactersRoundTripThroughThePdf()
+    {
+        var printed = new DateTimeOffset(2026, 10, 3, 12, 42, 0, TimeSpan.Zero);
+        var plan = new DegreePlan
+        {
+            Name = "Plan \u2013 One",
+            Completed = [new DegreePlanCourse(new CourseKey("CS", "1800"), "Caf\u00e9 \u2019X\u2019 \u2022 \u2122", 4)],
+        };
+        var pdf = DegreePlanPdf.Render(plan, printed);
+
+        var text = DegreePlanImporter.TextFromPdf(pdf);
+        Assert.NotNull(text);
+        Assert.Contains("Caf\u00e9 \u2019X\u2019 \u2022 \u2122", text);
+        Assert.Contains("Plan \u2013 One", text);
+
+        var imported = DegreePlanImporter.Import(pdf, "view-plan.pdf", pdf: true).Plan;
+        Assert.Equal("Plan \u2013 One", imported.Name);
+        Assert.Equal("Caf\u00e9 \u2019X\u2019 \u2022 \u2122", imported.Completed[0].Title);
+    }
+
+    [Fact]
+    public void CharactersOutsideWinAnsiDegradeToQuestionMarks()
+    {
+        var printed = new DateTimeOffset(2026, 10, 3, 12, 42, 0, TimeSpan.Zero);
+        var plan = new DegreePlan
+        {
+            Name = "Plain",
+            Completed = [new DegreePlanCourse(new CourseKey("CS", "1800"), "A \u2500 B \uFB01 C", 4)],
+        };
+        var text = DegreePlanImporter.TextFromPdf(DegreePlanPdf.Render(plan, printed));
+
+        Assert.NotNull(text);
+        Assert.Contains("A ? B ? C", text);
+    }
+
+    [Fact]
+    public void TemporaryFileKeepsTheAuditFileName()
+    {
+        var plan = new DegreePlan { Name = "Temp " + Guid.NewGuid().ToString("N") };
+        var path = DegreePlanPdf.TemporaryFile(plan, includeStudent: false);
+        try
+        {
+            Assert.EndsWith(" \u2013 view-plan.pdf", path);
+            Assert.True(File.Exists(path));
+            Assert.Equal(plan.Name, DegreePlanImporter.Import(path).Plan.Name);
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
     private static string[] ExtractedLines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n', StringSplitOptions.RemoveEmptyEntries);
 

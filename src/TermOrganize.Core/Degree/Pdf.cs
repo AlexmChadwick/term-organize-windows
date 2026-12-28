@@ -149,7 +149,7 @@ public static class DegreePlanPdf
         var safe = string.Concat((plan.Name.Length == 0 ? "Degree Plan" : plan.Name).Select(ch => "/\\?%*|\"<>:".Contains(ch) ? '-' : ch));
         var directory = Path.Combine(Path.GetTempPath(), "DegreePlanExport");
         Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, safe + " – view-plan.pdf");
+        var path = Path.Combine(directory, safe + " \u2013 view-plan.pdf");
         File.WriteAllBytes(path, Render(plan, includeStudent: includeStudent));
         return path;
     }
@@ -228,11 +228,53 @@ public static class DegreePlanPdf
         var builder = new StringBuilder(text.Length);
         foreach (var ch in text)
         {
-            if (ch is '(' or ')' or '\\') builder.Append('\\');
-            if (ch is >= (char)32 and <= (char)126) builder.Append(ch);
-            else if (ch == '\u2013') builder.Append("\\226"); // not used inside parentheses this way
-            else builder.Append('?');
+            if (ch is >= (char)32 and <= (char)126)
+            {
+                if (ch is '(' or ')' or '\\') builder.Append('\\');
+                builder.Append(ch);
+                continue;
+            }
+            // WinAnsiEncoding covers Latin-1 and the CP1252 punctuation block, so those
+            // characters survive the export as octal escapes instead of degrading to '?'.
+            builder.Append(WinAnsiByte(ch) is int value ? '\\' + Convert.ToString(value, 8).PadLeft(3, '0') : "?");
         }
         return builder.ToString();
+    }
+
+    /// <summary>The WinAnsi (CP1252) byte for a character, when the encoding has one.</summary>
+    private static int? WinAnsiByte(char ch)
+    {
+        if (ch is >= (char)0xA0 and <= (char)0xFF) return ch;
+        return ch switch
+        {
+            '\u20AC' => 0x80,
+            '\u201A' => 0x82,
+            '\u0192' => 0x83,
+            '\u201E' => 0x84,
+            '\u2026' => 0x85,
+            '\u2020' => 0x86,
+            '\u2021' => 0x87,
+            '\u02C6' => 0x88,
+            '\u2030' => 0x89,
+            '\u0160' => 0x8A,
+            '\u2039' => 0x8B,
+            '\u0152' => 0x8C,
+            '\u017D' => 0x8E,
+            '\u2018' => 0x91,
+            '\u2019' => 0x92,
+            '\u201C' => 0x93,
+            '\u201D' => 0x94,
+            '\u2022' => 0x95,
+            '\u2013' => 0x96,
+            '\u2014' => 0x97,
+            '\u02DC' => 0x98,
+            '\u2122' => 0x99,
+            '\u0161' => 0x9A,
+            '\u203A' => 0x9B,
+            '\u0153' => 0x9C,
+            '\u017E' => 0x9E,
+            '\u0178' => 0x9F,
+            _ => null,
+        };
     }
 }

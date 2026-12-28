@@ -14,64 +14,6 @@ using System.Globalization;
 
 namespace TermOrganize.Core;
 
-public static class RequisiteDisplay
-{
-    /// <summary>
-    /// The requisite as the course page reads it. A group of one becomes that one,
-    /// an "and" inside an "and" (or an "or" inside an "or") merges, and a repeated
-    /// alternative is kept once. Null when nothing is left.
-    /// </summary>
-    public static Requisite? NormalizedForDisplay(this Requisite requisite) => requisite switch
-    {
-        Requisite.CourseNode or Requisite.TestNode => requisite,
-        Requisite.AndNode andNode => Merging(andNode.Items, asAnd: true),
-        Requisite.OrNode orNode => Merging(orNode.Items, asAnd: false),
-        _ => requisite,
-    };
-
-    private static Requisite? Merging(IReadOnlyList<Requisite> items, bool asAnd)
-    {
-        var members = new List<Requisite>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        void Add(Requisite member)
-        {
-            if (seen.Add(DisplayKey(member))) members.Add(member);
-        }
-        foreach (var item in items)
-        {
-            var member = item.NormalizedForDisplay();
-            if (member is null) continue;
-            if (asAnd && member is Requisite.AndNode innerAnd)
-            {
-                foreach (var child in innerAnd.Items) Add(child);
-            }
-            else if (!asAnd && member is Requisite.OrNode innerOr)
-            {
-                foreach (var child in innerOr.Items) Add(child);
-            }
-            else Add(member);
-        }
-        return members.Count switch
-        {
-            0 => null,
-            1 => members[0],
-            _ => asAnd ? Requisite.And(members) : Requisite.Or(members),
-        };
-    }
-
-    private static string DisplayKey(Requisite requisite) => requisite switch
-    {
-        Requisite.CourseNode course => $"c:{course.Key}",
-        Requisite.TestNode test => $"t:{test.Name}:{ScoreKey(test.Score)}",
-        Requisite.AndNode and => "and(" + string.Join(",", and.Items.Select(DisplayKey).OrderBy(key => key, StringComparer.Ordinal)) + ")",
-        Requisite.OrNode or => "or(" + string.Join(",", or.Items.Select(DisplayKey).OrderBy(key => key, StringComparer.Ordinal)) + ")",
-        _ => "",
-    };
-
-    private static string ScoreKey(double? score) =>
-        score is double value ? value.ToString("G17", CultureInfo.InvariantCulture) : "";
-}
-
 /// <summary>A course or a placement test, with what the card needs to draw it.</summary>
 public sealed class RequisiteItem : IEquatable<RequisiteItem>
 {

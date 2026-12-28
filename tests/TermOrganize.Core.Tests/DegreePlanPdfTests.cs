@@ -44,15 +44,20 @@ public class DegreePlanPdfTests
     }
 
     [Fact]
-    public void CorruptXrefIsUnreadableNotACrash()
+    public void CorruptXrefStillRecoversThePlan()
     {
+        // PdfPig rebuilds a broken xref by scanning the objects, like PDFKit reading past a bad
+        // table, so the import keeps working instead of failing or crashing.
         var plan = DegreePlanFormat.Parse(DegreePlanTests.SampleExport).Plan;
         var pdf = DegreePlanPdf.Render(plan, plan.PrintedAt);
         var corrupted = Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(pdf).Replace("xref", "xReF", StringComparison.Ordinal));
 
-        Assert.Null(DegreePlanImporter.TextFromPdf(corrupted));
-        var error = Assert.Throws<DegreePlanFormat.ImportException>(() => DegreePlanImporter.Import(corrupted, "view-plan.pdf", pdf: true));
-        Assert.Equal(DegreePlanFormat.ImportErrorKind.Unreadable, error.Kind);
+        var text = DegreePlanImporter.TextFromPdf(corrupted);
+        Assert.NotNull(text);
+        Assert.Contains("New Plan", text);
+        var imported = DegreePlanImporter.Import(corrupted, "view-plan.pdf", pdf: true).Plan;
+        Assert.Equal("New Plan", imported.Name);
+        Assert.Equal(6, imported.Completed.Count);
     }
 
     [Fact]

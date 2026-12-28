@@ -379,6 +379,28 @@ public class PreferenceParserTests
     public void LimitsTheSurveyCannotHoldChangeNothing(string text) => AssertUnchanged(text);
 
     [Theory]
+    [InlineData("No classes on Mondays, Wednesdays and Fridays before 10")]
+    [InlineData("No classes on Mondays, Wednesdays, and Fridays before 10")]
+    [InlineData("No classes on Mondays, Wednesdays and Fridays, before 10")]
+    [InlineData("No classes before 10 on Mondays, Wednesdays and Fridays")]
+    [InlineData("No classes before 10 on Mondays and Fridays")]
+    [InlineData("On Mondays, Wednesdays and Fridays, no classes before 10")]
+    [InlineData("I can't take classes before 10 on Mondays, Wednesdays and Fridays")]
+    [InlineData("I work Mondays, before 10")]
+    [InlineData("Free Fridays, before 10")]
+    public void ADayListLimitTheSurveyCannotHoldChangesNothing(string text) => AssertUnchanged(text);
+
+    [Fact]
+    public void ADroppedDayListLimitKeepsASeparateDayOff()
+    {
+        var result = PreferenceParser.Interpret("Fridays off, no classes before 10 on Mondays", Saved());
+        Assert.Equal(1, result.ChangedCount);
+        Assert.Equal(DaySet.Friday, result.Preferences.DaysOff);
+        Assert.Equal(PreferenceStrength.Preferred, result.Preferences.DaysOffStrength);
+        Assert.Null(result.Preferences.EarliestStart);
+    }
+
+    [Theory]
     [InlineData("No classes before 10 or on Fridays")]
     [InlineData("No classes on Fridays or before 10")]
     public void ADayAndALimitCanShareAnExclusion(string text)

@@ -14,7 +14,8 @@ This program is distributed in the hope that it will be useful, but **WITHOUT AN
 WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. The full
 license text is in [`LICENSE`](LICENSE); the same text ships inside the app and can be read
-under **Settings › Acknowledgements & Licenses** (on Windows, the License section of Settings).
+under **Settings › Acknowledgements & Licenses** (on Windows, the License and Third-party
+notices sections of Settings).
 
 If you distribute this app (for example through TestFlight or the App Store) you must make
 its complete corresponding source code available to recipients under the same license
@@ -132,9 +133,32 @@ NaturalLanguage, PDFKit, UniformTypeIdentifiers and Foundation). Apple Intellige
 anywhere. SF Symbols are used in the Apple interface under Apple's terms; the app icon is an
 original vector drawing and does not use SF Symbols.
 
-The Windows build adds PdfPig (Apache-2.0, PDF text extraction), the Windows App SDK, and
-H.NotifyIcon.WinUI (MIT). The MCP server (`src/TermOrganize.Mcp`) uses the ModelContextProtocol
-C# SDK (Apache-2.0) and Microsoft.Extensions.Hosting (MIT). The SearchNEU-derived code listed
-above is the only SearchNEU code.
-The managed LZFSE decoder in `src/TermOrganize.Core/Catalog/LzfseDecoder.cs` follows the
-block format of [lzfse](https://github.com/lzfse/lzfse) (BSD-3-Clause, Copyright (c) 2015-2016, Apple Inc.).
+The Windows build adds the NuGet packages listed below, at the versions pinned in the
+project files. The MSIX package and the portable zip bundle the app rows; the MCP server
+rows ship when `src/TermOrganize.Mcp` is published. Full license texts are reproduced in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), which also ships inside the app package
+next to the executable and can be read in the app under **Settings › Third-party notices**.
+
+| Package | Version | License | Copyright | Where it ships |
+| --- | --- | --- | --- | --- |
+| [PdfPig](https://github.com/UglyToad/PdfPig) | 0.1.16 | Apache-2.0 | UglyToad and the PdfPig contributors | Windows app and MCP server (PDF text extraction) |
+| [H.NotifyIcon.WinUI](https://github.com/HavenDV/H.NotifyIcon), H.NotifyIcon, H.GeneratedIcons.System.Drawing | 2.3.2 | MIT | Copyright (c) 2020 havendv | Windows app (tray icon and toasts; the last two are transitive) |
+| [Microsoft.WindowsAppSDK](https://github.com/microsoft/WindowsAppSDK) and its Base, Foundation, WinUI, Runtime, DWrite, ML, AI, InteractiveExperiences and Widgets packages | 1.8.260921001 (satellite versions vary) | Microsoft Software License Terms; the terms declare the binplaced files distributable code | © Microsoft Corporation | Windows app (window, toasts, background tasks); the self-contained zip bundles the runtime |
+| [Microsoft.Web.WebView2](https://aka.ms/webview) | 1.0.3179.45 | BSD-3-Clause | © Microsoft Corporation | Windows app (transitive through the Windows App SDK; its build targets copy the loader DLL into the output) |
+| System.Drawing.Common, Microsoft.Win32.SystemEvents, System.Collections.Immutable, System.Reflection.Metadata | 9.0.1 | MIT | © Microsoft Corporation and .NET Foundation contributors | Windows app (transitive) |
+| System.Numerics.Tensors | 9.0.0 | MIT | © Microsoft Corporation and .NET Foundation contributors | Windows app (transitive) |
+| [ModelContextProtocol](https://github.com/modelcontextprotocol/csharp-sdk) and ModelContextProtocol.Core | 2.2.0 | Apache-2.0 | © Model Context Protocol, a Series of LF Projects, LLC | MCP server |
+| [Microsoft.Extensions.Hosting](https://dot.net/) and its transitive Microsoft.Extensions and System packages (Caching, Configuration, DependencyInjection, Diagnostics, FileProviders, FileSystemGlobbing, Hosting.Abstractions, Logging, Options, Primitives and others, plus System.IO.Pipelines, System.Net.ServerSentEvents, System.Text.Json, System.Text.Encodings.Web, System.Diagnostics.DiagnosticSource, System.Diagnostics.EventLog) | 10.0.10, except Microsoft.Extensions.AI.Abstractions 10.8.3 | MIT | © Microsoft Corporation and .NET Foundation contributors | MCP server |
+| [Microsoft.Windows.SDK.BuildTools](https://aka.ms/WinSDKProjectURL) and Microsoft.Windows.SDK.BuildTools.MSIX | 10.0.26100.7705 and 1.7.20250829.1 | Windows SDK license | © Microsoft Corporation | Build tooling only (makepri, makeappx); not shipped |
+
+The test projects also reference xunit 2.9.3, xunit.runner.visualstudio 3.1.4 and
+xunit.analyzers 1.18.0 (Apache-2.0, Copyright (c) .NET Foundation), Xunit.SkippableFact
+1.5.85 and Validation 2.6.68 (MS-PL, © Andrew Arnott), Microsoft.NET.Test.Sdk 17.14.1 and
+Microsoft.CodeCoverage 17.14.1 (MIT, © Microsoft Corporation), and Newtonsoft.Json 13.0.3
+(MIT, Copyright © James Newton-King 2008). These are used only to build and run the tests;
+they are not shipped in the app or the MCP server.
+
+The SearchNEU-derived code listed above is the only SearchNEU code. The managed LZFSE
+decoder in `src/TermOrganize.Core/Catalog/LzfseDecoder.cs` follows the block format of
+[lzfse](https://github.com/lzfse/lzfse) (BSD-3-Clause, Copyright (c) 2015-2016, Apple Inc.);
+its license text is reproduced in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

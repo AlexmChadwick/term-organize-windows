@@ -62,9 +62,7 @@ public static class DegreePlanImporter
                     // PDFKit skips a page it cannot read; keep the rest of the document.
                     continue;
                 }
-                foreach (var line in words
-                    .GroupBy(word => Math.Round((double)word.BoundingBox.Bottom, 1))
-                    .OrderByDescending(group => group.Key))
+                foreach (var line in LinesOf(words))
                 {
                     any = true;
                     builder.AppendLine(string.Join(' ', line.OrderBy(word => word.BoundingBox.Left).Select(word => word.Text)));
@@ -77,6 +75,24 @@ public static class DegreePlanImporter
             // A malformed PDF is unreadable, not a crash: PDFKit returns nil for the same file.
             return null;
         }
+    }
+
+    /// <summary>
+    /// Words grouped into printed lines, top to bottom. Extractors jitter baselines by fractions
+    /// of a point, so words group by proximity instead of an exact rounded value; the audit's
+    /// lines sit 18 pt apart, far outside the tolerance.
+    /// </summary>
+    private static List<List<Word>> LinesOf(List<Word> words)
+    {
+        const double tolerance = 3;
+        var lines = new List<List<Word>>();
+        foreach (var word in words.OrderByDescending(word => (double)word.BoundingBox.Bottom))
+        {
+            if (lines.Count == 0 || (double)lines[^1][0].BoundingBox.Bottom - (double)word.BoundingBox.Bottom > tolerance)
+                lines.Add(new List<Word>());
+            lines[^1].Add(word);
+        }
+        return lines;
     }
 
     private static bool IsPdf(byte[] data) =>

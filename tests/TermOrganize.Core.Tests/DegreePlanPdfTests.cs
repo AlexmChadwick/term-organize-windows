@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Term Organize contributors.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+using System.Globalization;
 using System.Text;
 using TermOrganize.Core;
 
@@ -102,5 +103,62 @@ public class DegreePlanPdfTests
         {
             if (File.Exists(path)) File.Delete(path);
         }
+    }
+
+    [Fact]
+    public void JitteredBaselinesStayOnOneLine()
+    {
+        // Two halves of one course line drawn half a point apart vertically. Grouping by an
+        // exact rounded baseline splits them into two lines and loses the course; grouping by
+        // proximity keeps the printed line whole.
+        var content = "BT\n/F1 12 Tf\n1 0 0 1 126 788 Tm\n(CS 1800 (4.0 Hours) Discrete) Tj\n" +
+            "1 0 0 1 400 788.5 Tm\n(Structures) Tj\nET\n";
+        var text = DegreePlanImporter.TextFromPdf(PdfWithContent(content));
+
+        Assert.NotNull(text);
+        var line = Assert.Single(ExtractedLines(text));
+        Assert.Equal("CS 1800 (4.0 Hours) Discrete Structures", line);
+    }
+
+    [Fact]
+    public void ExtractedLinesRunTopToBottom()
+    {
+        var content = "BT\n/F1 12 Tf\n1 0 0 1 126 700 Tm\n(Lower line) Tj\n" +
+            "1 0 0 1 126 718.4 Tm\n(Upper line) Tj\nET\n";
+        var text = DegreePlanImporter.TextFromPdf(PdfWithContent(content));
+
+        Assert.NotNull(text);
+        Assert.Equal(["Upper line", "Lower line"], ExtractedLines(text));
+    }
+
+    private static string[] ExtractedLines(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>A one-page PDF whose content stream is supplied verbatim, with a correct xref.</summary>
+    private static byte[] PdfWithContent(string content)
+    {
+        var objects = new[]
+        {
+            "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+            "2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj\n",
+            "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n",
+            "4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj\n",
+            $"5 0 obj << /Length {Encoding.ASCII.GetByteCount(content)} >> stream\n{content}endstream\nendobj\n",
+        };
+        var builder = new StringBuilder("%PDF-1.4\n");
+        var offsets = new List<int> { 0 };
+        foreach (var obj in objects)
+        {
+            offsets.Add(Encoding.ASCII.GetByteCount(builder.ToString()));
+            builder.Append(obj);
+        }
+        var xrefAt = Encoding.ASCII.GetByteCount(builder.ToString());
+        builder.Append($"xref\n0 {objects.Length + 1}\n");
+        builder.Append("0000000000 65535 f \n");
+        for (var i = 1; i <= objects.Length; i++)
+            builder.Append(offsets[i].ToString("0000000000", CultureInfo.InvariantCulture) + " 00000 n \n");
+        builder.Append($"trailer << /Size {objects.Length + 1} /Root 1 0 R >>\n");
+        builder.Append($"startxref\n{xrefAt}\n%%EOF");
+        return Encoding.ASCII.GetBytes(builder.ToString());
     }
 }

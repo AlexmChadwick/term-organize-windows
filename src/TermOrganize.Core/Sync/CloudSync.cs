@@ -1115,8 +1115,16 @@ public static class CloudSyncFolder
         {
             return JsonSerializer.Deserialize<CloudSyncMetadata>(File.ReadAllText(file), AppJson.UserData) ?? new CloudSyncMetadata();
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
+            // A corrupt or unreadable metadata file falls back to the previous generation
+            // a save left behind, so one bad write does not reset the sync state.
+            var backup = file + ".bak";
+            if (File.Exists(backup))
+            {
+                try { return JsonSerializer.Deserialize<CloudSyncMetadata>(File.ReadAllText(backup), AppJson.UserData) ?? new CloudSyncMetadata(); }
+                catch (Exception ex2) when (ex2 is JsonException or IOException or UnauthorizedAccessException) { }
+            }
             return new CloudSyncMetadata();
         }
     }
@@ -1125,9 +1133,8 @@ public static class CloudSyncFolder
     {
         var file = path ?? DefaultMetadataPath();
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
-        var temp = file + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(metadata, AppJson.UserData));
-        File.Move(temp, file, overwrite: true);
+        AtomicFile.CopyOver(file, file + ".bak");
+        AtomicFile.WriteAllBytes(file, JsonSerializer.SerializeToUtf8Bytes(metadata, AppJson.UserData));
     }
 
     public static UserData Synchronize(string folder, UserData data, CloudSyncMetadata metadata, DateTimeOffset? now = null)
@@ -1135,14 +1142,15 @@ public static class CloudSyncFolder
         var moment = now ?? DateTimeOffset.UtcNow;
         var snapshot = new CloudSyncSnapshot(data);
         metadata.ObserveLocalData(snapshot, moment);
-        var remote = ReadFolder(folder);
+        var read = ReadFolder(folder);
+        var remote = read.Records;
         var deletions = new List<CloudSyncKey>();
-        var folderIsEmpty = remote.Count == 0;
+        var folderIsEmpty = remote.Count == 0 && read.Transient.Count == 0;
         if (!(folderIsEmpty && !metadata.HasDataInICloud))
         {
             foreach (var (key, state) in metadata.Records)
             {
-                if (!state.IsKnownInICloud || remote.ContainsKey(key)) continue;
+                if (!state.IsKnownInICloud || remote.ContainsKey(key) || read.Transient.Contains(key)) continue;
                 deletions.Add(key);
             }
         }
@@ -1156,13 +1164,15 @@ public static class CloudSyncFolder
         {
             if (!after.Items.TryGetValue(key, out var item)) continue;
             var modified = CloudSyncCoding.ModifiedAt(item.Entity, metadata.Records.TryGetValue(key, out var state) ? state.LocalChangedAt : null, metadata.PreferenceChangedAt);
-            WriteRecord(folder, key, item.Entity, modified, metadata.PreferenceChangedAt);
+            try { WriteRecord(folder, key, item.Entity, modified, metadata.PreferenceChangedAt); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; } // another writer holds the file; stay pending for the next sync
             metadata.RecordSaved(key, item.Fingerprint, systemFields: null);
         }
         foreach (var key in pending.Deletes)
         {
             var path = RecordPath(folder, key);
-            if (File.Exists(path)) File.Delete(path);
+            try { if (File.Exists(path)) File.Delete(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; } // locked by another writer; retry on the next sync
             metadata.RecordDeletedFromRemote(key);
         }
         metadata.LastSyncDate = moment;
@@ -1178,10 +1188,17 @@ public static class CloudSyncFolder
         return updated;
     }
 
-    private static Dictionary<CloudSyncKey, CloudSyncIncomingRecord> ReadFolder(string folder)
+    private sealed class FolderRead
     {
-        var records = new Dictionary<CloudSyncKey, CloudSyncIncomingRecord>();
-        if (!Directory.Exists(folder)) return records;
+        public Dictionary<CloudSyncKey, CloudSyncIncomingRecord> Records { get; } = new();
+        /// <summary>Files that exist but could not be read this round. They are not deletions.</summary>
+        public HashSet<CloudSyncKey> Transient { get; } = new();
+    }
+
+    private static FolderRead ReadFolder(string folder)
+    {
+        var read = new FolderRead();
+        if (!Directory.Exists(folder)) return read;
         foreach (var typeDir in Directory.EnumerateDirectories(folder))
         {
             var typeName = Path.GetFileName(typeDir);
@@ -1190,40 +1207,63 @@ public static class CloudSyncFolder
             {
                 var name = Path.GetFileName(file);
                 if (name.StartsWith('_')) continue;
-                var record = ReadRecord(type, file);
-                if (record is not null) records[record.Key] = record;
+                var recordName = Uri.UnescapeDataString(Path.GetFileNameWithoutExtension(file));
+                var key = new CloudSyncKey(type, recordName);
+                byte[] bytes;
+                try { bytes = File.ReadAllBytes(file); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Locked or mid-replace by another writer. Skip the file this round
+                    // without wedging the record or treating it as deleted.
+                    read.Transient.Add(key);
+                    continue;
+                }
+                read.Records[key] = ParseRecord(type, recordName, key, bytes);
             }
         }
-        return records;
+        return read;
     }
 
-    private static CloudSyncIncomingRecord? ReadRecord(CloudSyncRecordType type, string file)
+    private static CloudSyncIncomingRecord ParseRecord(CloudSyncRecordType type, string recordName, CloudSyncKey key, byte[] bytes)
     {
-        var recordName = Uri.UnescapeDataString(Path.GetFileNameWithoutExtension(file));
-        var key = new CloudSyncKey(type, recordName);
         try
         {
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
+            using var doc = JsonDocument.Parse(bytes);
             var root = doc.RootElement;
-            var schema = root.TryGetProperty("schemaVersion", out var schemaEl) && schemaEl.TryGetInt32(out var version) ? version : 1;
+            if (root.ValueKind != JsonValueKind.Object)
+                return UnreadableRecord(key);
+            var schema = 1;
+            if (root.TryGetProperty("schemaVersion", out var schemaEl))
+            {
+                if (schemaEl.ValueKind != JsonValueKind.Number || !schemaEl.TryGetInt32(out schema))
+                    return UnreadableRecord(key);
+            }
             var modified = DateTimeOffset.UnixEpoch;
-            if (root.TryGetProperty("modifiedAt", out var modifiedEl) && modifiedEl.ValueKind == JsonValueKind.String)
-                modified = DateTimeOffset.Parse(modifiedEl.GetString()!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
-            if (root.TryGetProperty("recordType", out var typeEl) && Enum.TryParse<CloudSyncRecordType>(typeEl.GetString(), out var storedType))
-                type = storedType;
-            if (root.TryGetProperty("recordName", out var nameEl) && nameEl.ValueKind == JsonValueKind.String && nameEl.GetString() is string storedName)
-                recordName = storedName;
-            key = new CloudSyncKey(type, recordName);
+            if (root.TryGetProperty("modifiedAt", out var modifiedEl) && modifiedEl.ValueKind == JsonValueKind.String
+                && DateTimeOffset.TryParse(modifiedEl.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed))
+                modified = parsed;
+            // The directory and file name are the record's address. Content that claims a
+            // different type or name is left alone instead of being filed under another record.
+            if (root.TryGetProperty("recordType", out var typeEl) && typeEl.ValueKind == JsonValueKind.String
+                && Enum.TryParse<CloudSyncRecordType>(typeEl.GetString(), out var storedType) && storedType != type)
+                return UnreadableRecord(key);
+            if (root.TryGetProperty("recordName", out var nameEl) && nameEl.ValueKind == JsonValueKind.String
+                && nameEl.GetString() is string storedName && !string.Equals(storedName, recordName, StringComparison.Ordinal))
+                return UnreadableRecord(key);
             byte[]? payload = null;
             if (root.TryGetProperty("payload", out var payloadEl) && payloadEl.ValueKind is not JsonValueKind.Null and not JsonValueKind.Undefined)
                 payload = Encoding.UTF8.GetBytes(payloadEl.GetRawText());
             return new CloudSyncIncomingRecord(key, schema, modified, payload, systemFields: null);
         }
-        catch (Exception ex) when (ex is JsonException or IOException or FormatException)
+        catch (Exception ex) when (ex is JsonException or FormatException)
         {
-            return new CloudSyncIncomingRecord(key, 1, DateTimeOffset.UnixEpoch, "{ not json"u8.ToArray(), systemFields: null);
+            return UnreadableRecord(key);
         }
     }
+
+    /// <summary>A record this build cannot interpret. The merge marks it unreadable and leaves it alone.</summary>
+    private static CloudSyncIncomingRecord UnreadableRecord(CloudSyncKey key) =>
+        new(key, int.MaxValue, DateTimeOffset.UnixEpoch, payload: null, systemFields: null);
 
     private static void WriteRecord(
         string folder,
@@ -1249,9 +1289,7 @@ public static class CloudSyncFolder
             payloadDoc.RootElement.WriteTo(writer);
             writer.WriteEndObject();
         }
-        var temp = path + ".tmp";
-        File.WriteAllBytes(temp, stream.ToArray());
-        File.Move(temp, path, overwrite: true);
+        AtomicFile.WriteAllBytes(path, stream.ToArray());
     }
 
     private static string RecordPath(string folder, CloudSyncKey key) =>

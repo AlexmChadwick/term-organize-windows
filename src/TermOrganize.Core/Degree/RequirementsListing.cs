@@ -259,12 +259,9 @@ public static class DegreeRequirementsListing
         string? substitutionNote = null;
         if (info.BySubstitution)
         {
-            var countedKey = counted?.Key ?? key;
-            var caption = result.Substitutions
-                .FirstOrDefault(substitution => substitution.Change is SubstitutionChange.CountCourseChange count && count.Course == countedKey)
-                is RequirementSubstitution found
-                ? DegreeRequirementText.SubstitutionCaption(found)
-                : null;
+            var use = counted ?? result.Use(key);
+            var substitution = DegreeSubstituteRows.Substitution(use?.Key ?? key, result, use?.RowId);
+            var caption = substitution is null ? null : DegreeRequirementText.SubstitutionCaption(substitution);
             var parts = new List<string> { $"Counts for {name} by substitution" };
             if (caption is not null) parts.Add(caption);
             substitutionNote = string.Join(" \u00b7 ", parts);

@@ -56,7 +56,7 @@ public sealed class McpOptions
 public static class Program
 {
     public const string Instructions =
-        "Term Organize is an unofficial course planner and is not affiliated with, endorsed by, or sponsored by Northeastern University. " +
+        "Term Organize is an unofficial course planner and is not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox. " +
         "This server reads only the bundled Fall 2026 (202710) and Spring 2027 (202730) catalogs. " +
         "It does not use the network and does not log in. " +
         "Saved plans stay in the local UserData.json file the desktop app reads. " +
@@ -139,7 +139,7 @@ public static class Program
         """
         Term Organize MCP server (stdio, protocol 2025-06-18).
 
-        Unofficial and not affiliated with Northeastern University.
+        Unofficial and not affiliated with Northeastern University or Sandbox.
         Reads bundled catalogs only. Does not use the network.
 
           --data-file <path>   UserData.json to read and write.

@@ -184,6 +184,70 @@ public class DegreePlanPdfTests
         }
     }
 
+    [Fact]
+    public void FractionalCreditsRoundTripThroughTextAndPdf()
+    {
+        var printed = new DateTimeOffset(2026, 10, 3, 12, 42, 0, TimeSpan.Zero);
+        var plan = new DegreePlan
+        {
+            Name = "Fractional",
+            Completed =
+            [
+                new DegreePlanCourse(new CourseKey("CS", "1800"), "Half Credit", 0.5),
+                new DegreePlanCourse(new CourseKey("CS", "1802"), "One And Half", 1.5),
+            ],
+            Terms =
+            [
+                new DegreePlanTerm
+                {
+                    Season = PlanSeason.Spring,
+                    Year = 2027,
+                    Courses =
+                    [
+                        new DegreePlanCourse(new CourseKey("CS", "2500"), "Two And Half", 2.5),
+                        new DegreePlanCourse(new CourseKey("CS", "2510"), "One Credit", 1),
+                    ],
+                },
+            ],
+        };
+
+        var text = DegreePlanFormat.Text(plan, printed, includeStudent: false);
+        Assert.Contains("(0.5 Hours)", text);
+        Assert.Contains("(1.5 Hours)", text);
+        Assert.Contains("(1.0 Hour)", text);
+        Assert.Contains("Spring  2027 (3.5 Hours) ", text);
+
+        var fromText = DegreePlanFormat.Parse(text).Plan;
+        Assert.Equal([0.5, 1.5], fromText.Completed.Select(course => course.Credits));
+        Assert.Equal([2.5, 1.0], fromText.Terms[0].Courses.Select(course => course.Credits));
+        Assert.Equal(3.5, fromText.Terms[0].Credits);
+
+        var fromPdf = DegreePlanImporter.Import(DegreePlanPdf.Render(plan, printed), "view-plan.pdf", pdf: true).Plan;
+        Assert.Equal([0.5, 1.5], fromPdf.Completed.Select(course => course.Credits));
+        Assert.Equal([2.5, 1.0], fromPdf.Terms[0].Courses.Select(course => course.Credits));
+        Assert.Equal(3.5, fromPdf.Terms[0].Credits);
+    }
+
+    [Fact]
+    public void ImportKeepsFractionalCreditsWithoutClamping()
+    {
+        // Clamping to a catalog range is the refresh's job (VariableCredits), not the format
+        // layer's: an imported row keeps the hours the audit printed, like Swift does.
+        var text = "Degree Audit Plan Name: New Plan\nCompleted Courses:\nCS 4990 (1.5 Hours) Special Topics\n";
+        var plan = DegreePlanFormat.Parse(text).Plan;
+        Assert.Equal(1.5, plan.Completed[0].Credits);
+    }
+
+    [Fact]
+    public void HoursFormatMatchesTheAudit()
+    {
+        Assert.Equal("(0.0 Hours)", DegreePlanFormat.Hours(0));
+        Assert.Equal("(1.0 Hour)", DegreePlanFormat.Hours(1));
+        Assert.Equal("(1.5 Hours)", DegreePlanFormat.Hours(1.5));
+        Assert.Equal("(4.0 Hours)", DegreePlanFormat.Hours(4));
+        Assert.Equal("(13.0 Hours)", DegreePlanFormat.Hours(13));
+    }
+
     private static string[] ExtractedLines(string text) =>
         text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n', StringSplitOptions.RemoveEmptyEntries);
 

@@ -8,6 +8,7 @@ using System.Text.Json;
 
 namespace TermOrganize.Core.Tests;
 
+[Collection("TermCatalogCache")]
 public class EmailPrivacyAndCourseInfoTests
 {
     [Theory]

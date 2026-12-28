@@ -1115,7 +1115,7 @@ public static class CloudSyncFolder
         {
             return JsonSerializer.Deserialize<CloudSyncMetadata>(File.ReadAllText(file), AppJson.UserData) ?? new CloudSyncMetadata();
         }
-        catch (Exception ex) when (ex is JsonException or IOException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             // A corrupt or unreadable metadata file falls back to the previous generation
             // a save left behind, so one bad write does not reset the sync state.
@@ -1123,7 +1123,7 @@ public static class CloudSyncFolder
             if (File.Exists(backup))
             {
                 try { return JsonSerializer.Deserialize<CloudSyncMetadata>(File.ReadAllText(backup), AppJson.UserData) ?? new CloudSyncMetadata(); }
-                catch (Exception ex2) when (ex2 is JsonException or IOException) { }
+                catch (Exception ex2) when (ex2 is JsonException or IOException or UnauthorizedAccessException) { }
             }
             return new CloudSyncMetadata();
         }
@@ -1165,14 +1165,14 @@ public static class CloudSyncFolder
             if (!after.Items.TryGetValue(key, out var item)) continue;
             var modified = CloudSyncCoding.ModifiedAt(item.Entity, metadata.Records.TryGetValue(key, out var state) ? state.LocalChangedAt : null, metadata.PreferenceChangedAt);
             try { WriteRecord(folder, key, item.Entity, modified, metadata.PreferenceChangedAt); }
-            catch (IOException) { continue; } // another writer holds the file; stay pending for the next sync
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; } // another writer holds the file; stay pending for the next sync
             metadata.RecordSaved(key, item.Fingerprint, systemFields: null);
         }
         foreach (var key in pending.Deletes)
         {
             var path = RecordPath(folder, key);
             try { if (File.Exists(path)) File.Delete(path); }
-            catch (IOException) { continue; } // locked by another writer; retry on the next sync
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; } // locked by another writer; retry on the next sync
             metadata.RecordDeletedFromRemote(key);
         }
         metadata.LastSyncDate = moment;

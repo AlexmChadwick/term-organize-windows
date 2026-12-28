@@ -503,11 +503,13 @@ public sealed class UserDataStore
                 // Keep the previous generation, but never copy corrupt bytes over a good backup.
                 if (diskParseable)
                     AtomicFile.CopyOver(_path, _path + ".bak");
+                // Another process can hold the file open between the read and the rename;
+                // Windows reports that as UnauthorizedAccessException, so retry both kinds.
                 try { AtomicFile.WriteAllBytes(_path, payload); }
-                catch (IOException) { continue; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
                 byte[] written;
                 try { written = File.ReadAllBytes(_path); }
-                catch (IOException) { continue; }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
                 var writtenHash = Hash(written);
                 if (writtenHash != Hash(payload))
                     continue;
@@ -534,7 +536,7 @@ public sealed class UserDataStore
         }
         byte[] bytes;
         try { bytes = File.ReadAllBytes(_path); }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Adopt(new UserData(), "", parseable: false);
             return;
@@ -631,11 +633,11 @@ public sealed class UserDataStore
         }
         byte[] bytes;
         try { bytes = File.ReadAllBytes(_path); }
-        catch (IOException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         hash = Hash(bytes);
         DateTime mtime;
         try { mtime = File.GetLastWriteTimeUtc(_path); }
-        catch (IOException) { mtime = default; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { mtime = default; }
         if (hash == _diskHash)
         {
             if (mtime != _diskWriteTimeUtc) _diskWriteTimeUtc = mtime;
@@ -663,7 +665,7 @@ public sealed class UserDataStore
         if (!File.Exists(backup)) return null;
         byte[] bytes;
         try { bytes = File.ReadAllBytes(backup); }
-        catch (IOException) { return null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
         try { return JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData(); }
         catch (JsonException) { return null; }
     }
@@ -675,7 +677,7 @@ public sealed class UserDataStore
         _diskHash = hash;
         _diskParseable = parseable;
         try { _diskWriteTimeUtc = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default; }
-        catch (IOException) { _diskWriteTimeUtc = default; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _diskWriteTimeUtc = default; }
     }
 
     private void AssignFrom(UserData data)

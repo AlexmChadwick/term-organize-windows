@@ -39,7 +39,7 @@ internal static class AtomicFile
             File.Copy(source, temp);
             File.Move(temp, destination, overwrite: true);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             TryDelete(temp);
         }
@@ -48,6 +48,6 @@ internal static class AtomicFile
     public static void TryDelete(string path)
     {
         try { if (File.Exists(path)) File.Delete(path); }
-        catch (IOException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }

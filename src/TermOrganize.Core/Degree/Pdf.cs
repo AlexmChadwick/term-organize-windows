@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Content;
 
 namespace TermOrganize.Core;
 
@@ -11,7 +12,17 @@ public static class DegreePlanImporter
 {
     public static DegreePlanFormat.ParseResult Import(string path)
     {
-        var bytes = File.ReadAllBytes(path);
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+            or ArgumentException or System.Security.SecurityException)
+        {
+            // A file that cannot be read at all is unreadable, like Swift's try? Data(contentsOf:).
+            throw new DegreePlanFormat.ImportException(DegreePlanFormat.ImportErrorKind.Unreadable);
+        }
         var name = Path.GetFileName(path);
         if (path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || IsPdf(bytes))
         {
@@ -34,25 +45,42 @@ public static class DegreePlanImporter
     public static string? TextFromPdf(byte[] data)
     {
         if (!IsPdf(data)) return null;
-        using var document = PdfDocument.Open(data);
-        var builder = new StringBuilder();
-        var any = false;
-        foreach (var page in document.GetPages())
+        try
         {
-            var lines = page.GetWords()
-                .GroupBy(word => Math.Round(word.BoundingBox.Bottom, 1))
-                .OrderByDescending(group => group.Key);
-            foreach (var line in lines)
+            using var document = PdfDocument.Open(data);
+            var builder = new StringBuilder();
+            var any = false;
+            foreach (var page in document.GetPages())
             {
-                any = true;
-                builder.AppendLine(string.Join(' ', line.OrderBy(word => word.BoundingBox.Left).Select(word => word.Text)));
+                List<Word> words;
+                try
+                {
+                    words = page.GetWords().ToList();
+                }
+                catch (Exception)
+                {
+                    // PDFKit skips a page it cannot read; keep the rest of the document.
+                    continue;
+                }
+                foreach (var line in words
+                    .GroupBy(word => Math.Round((double)word.BoundingBox.Bottom, 1))
+                    .OrderByDescending(group => group.Key))
+                {
+                    any = true;
+                    builder.AppendLine(string.Join(' ', line.OrderBy(word => word.BoundingBox.Left).Select(word => word.Text)));
+                }
             }
+            return any ? builder.ToString() : null;
         }
-        return any ? builder.ToString() : null;
+        catch (Exception)
+        {
+            // A malformed PDF is unreadable, not a crash: PDFKit returns nil for the same file.
+            return null;
+        }
     }
 
     private static bool IsPdf(byte[] data) =>
-        data.Length >= 5 && data[0] == (byte)'%' && data[1] == (byte)'P' && data[2] == (byte)'D' && data[3] == (byte)'F';
+        data.Length >= 5 && data[0] == (byte)'%' && data[1] == (byte)'P' && data[2] == (byte)'D' && data[3] == (byte)'F' && data[4] == (byte)'-';
 }
 
 /// <summary>

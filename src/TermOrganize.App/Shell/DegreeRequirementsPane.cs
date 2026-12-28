@@ -93,12 +93,13 @@ internal sealed class DegreeRequirementsPane : UserControl
         try
         {
             var repository = new CourseAttributeRepository();
+            var equivalences = _session.Store.GatheredEquivalences(_session.IndexesNewestFirst());
             var keys = new List<CourseKey>();
             var seen = new HashSet<CourseKey>();
             foreach (var key in _plan.AllCourseKeys())
             {
                 if (seen.Add(key)) keys.Add(key);
-                foreach (var other in _plan.DeclaredEquivalences.GroupOf(key))
+                foreach (var other in equivalences.GroupOf(key))
                     if (seen.Add(other)) keys.Add(other);
             }
             var lookups = await repository.LookupAsync(keys, _session.IndexesNewestFirst());
@@ -228,7 +229,8 @@ internal sealed class DegreeRequirementsPane : UserControl
         _filling = true;
         var plan = _plan;
         var requirements = _requirements;
-        var audit = DegreeAudit.Run(plan, requirements, plan.DeclaredEquivalences, _attributes);
+        var equivalences = _session.Store.GatheredEquivalences(_session.IndexesNewestFirst());
+        var audit = DegreeAudit.Run(plan, requirements, equivalences, _attributes);
         var lookup = new DegreeRequirementsLookup(
             plan,
             requirements,
@@ -236,14 +238,14 @@ internal sealed class DegreeRequirementsPane : UserControl
             _session.Store.Plans,
             code => DegreeRequirementsLookup.TermName(code, _session.KnownTerms.ToList()),
             key => _session.Course(key),
-            plan.DeclaredEquivalences);
+            equivalences);
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(PickerRow(requirements));
         panel.Children.Add(Chrome.Body($"{audit.SatisfiedCount} of {audit.TotalCount} met \u00b7 {audit.CompletedHours:0.#} completed hours \u00b7 {audit.PlannedHours:0.#} planned"));
         panel.Children.Add(Chrome.Body("Unofficial planning aid. Confirm with your degree audit and academic advisor."));
         if (audit.NeedsConcentration)
             panel.Children.Add(new InfoBar { Title = "Choose your concentration", Message = "Your program has concentrations. Pick yours to check its courses too.", Severity = InfoBarSeverity.Informational, IsOpen = true, IsClosable = false });
-        foreach (var question in DegreePetitionQuestions.Questions(plan, requirements, plan.DeclaredEquivalences, audit))
+        foreach (var question in DegreePetitionQuestions.Questions(plan, requirements, equivalences, audit))
             panel.Children.Add(QuestionCard(question));
         foreach (var renumbering in DegreeSubstitutionEditing.LikelyRenumberings(plan, requirements, Retired))
             panel.Children.Add(RenumberingCard(renumbering));

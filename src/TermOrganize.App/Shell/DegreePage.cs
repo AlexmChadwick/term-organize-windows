@@ -211,6 +211,7 @@ public sealed class DegreePage : UserControl
 
     private StackPanel TermBlock(DegreePlanTerm term, int termIndex, IReadOnlyDictionary<Guid, DegreePlanAnalysis.RepeatRow> repeatRows)
     {
+        var equivalences = _session.Store.GatheredEquivalences(_session.IndexesNewestFirst());
         var block = new StackPanel { Spacing = 4 };
         block.Children.Add(new TextBlock
         {
@@ -229,7 +230,7 @@ public sealed class DegreePage : UserControl
             if (offered == false) blocking.Add(key);
             if (_session.Index is not null && course.Key is CourseKey planned)
             {
-                var status = DegreePlanAnalysis.ForCourse(planned, termIndex, _plan!, _session.Index);
+                var status = DegreePlanAnalysis.ForCourse(planned, termIndex, _plan!, _session.Index, equivalences: equivalences);
                 if (status.MissingText is string missing) block.Children.Add(Chrome.Body("Needs " + missing));
             }
         }
@@ -241,7 +242,7 @@ public sealed class DegreePage : UserControl
                 blocking,
                 _history,
                 Prerequisite,
-                _plan.DeclaredEquivalences);
+                equivalences);
             foreach (var suggestion in suggestions)
             {
                 var row = new StackPanel { Spacing = 2 };

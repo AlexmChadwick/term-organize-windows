@@ -68,7 +68,7 @@ internal static class CourseDetail
         if (RequisiteTreeView.Build(course.Coreqs, session, "Corequisites") is UIElement coreq)
             header.Children.Add(coreq);
         AddDependents(header, session, key, index);
-        var standing = CourseDegreePlanStandingLookup.For(session.Store, key);
+        var standing = CourseDegreePlanStandingLookup.For(session.Store, key, session.Store.GatheredEquivalences(session.IndexesNewestFirst()));
         if (standing is not null) header.Children.Add(Chrome.Body(standing.Text));
 
         var actions = new WrapLayout { Spacing = 8 };
@@ -360,7 +360,7 @@ internal static class CourseDetail
 
         AddDependents(header, session, key, index);
 
-        var standing = CourseDegreePlanStandingLookup.For(session.Store, key);
+        var standing = CourseDegreePlanStandingLookup.For(session.Store, key, session.Store.GatheredEquivalences(session.IndexesNewestFirst()));
         if (standing is not null) header.Children.Add(Chrome.Body(standing.Text));
 
         var actions = new WrapLayout { Spacing = 8 };

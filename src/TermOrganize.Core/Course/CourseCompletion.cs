@@ -22,4 +22,18 @@ public static class CourseCompletion
     /// </summary>
     public static (bool IsComplete, CourseKey? Via) CompletionFor(this UserDataStore store, CourseKey key, CourseEquivalences? equivalences = null) =>
         store.CompletedCourses(equivalences).Completion(key);
+
+    /// <summary>
+    /// The equivalences a screen counts: the plan's declared ones merged with the cross-listed
+    /// courses of the loaded catalogs, newest first. Banner's mutual exclusions come from
+    /// fetched course catalog entries, which this app does not keep a store of yet, so they
+    /// are not part of this.
+    /// </summary>
+    public static CourseEquivalences GatheredEquivalences(this UserDataStore store, IReadOnlyList<CatalogIndex> indexesNewestFirst)
+    {
+        var equivalences = store.PrimaryDegreePlan?.DeclaredEquivalences ?? CourseEquivalences.None;
+        foreach (var index in indexesNewestFirst)
+            equivalences = equivalences.Merging(CrossListedEquivalences.FromCatalog(index));
+        return equivalences;
+    }
 }

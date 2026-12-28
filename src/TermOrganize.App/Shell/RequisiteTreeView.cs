@@ -13,10 +13,11 @@ internal static class RequisiteTreeView
     public static UIElement? Build(Requisite? requisite, AppSession session, string heading)
     {
         if (requisite is null || session.Index is null) return null;
+        var completed = session.Store.CompletedCourses(session.Store.GatheredEquivalences(session.IndexesNewestFirst()));
         var node = RequisiteNode.Create(
             requisite,
             key => session.Index.Course(key) is not null,
-            key => session.Store.CompletionFor(key));
+            key => completed.Completion(key));
         if (node is null) return null;
         var panel = new StackPanel { Spacing = 4 };
         panel.Children.Add(new TextBlock { Text = heading, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });

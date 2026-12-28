@@ -508,18 +508,36 @@ public static partial class PreferenceParser
                 }
             }
             group.Text += " " + ClauseAt(text, match.Index, end);
-            // The survey has no limit for a single day. Weekdays cover every class day.
+            // The survey has no limit for specific days. Weekdays cover every class day.
             // "Before 10 or on Fridays" names a second exclusion, not a day for the first.
             var scopeEnd = ClauseEnd(text, end, Boundary + Alternative);
             var days = DaysIn(Regex.Replace(text[clause..scopeEnd], DayList + @" (?:off|free)\b", ""));
+            var leading = Regex.Match(text[..clause], @"^(?:on |for )?(?<list>" + DayList + @") ?, ?$");
+            var backward = Regex.Match(text[..clause], @"(?<list>" + DayList + @")[ ,]*$");
             if (!days.IsEmpty && days.Union(DaySet.Weekdays) != days
-                || Regex.IsMatch(text[..clause], "^(?:on |for )?" + DayList + " ?, ?$")) group.Dropped = true;
+                || leading.Success || backward.Success) group.Dropped = true;
 
-            if (group.Dropped && !days.IsEmpty)
+            if (group.Dropped && (!days.IsEmpty || leading.Success || backward.Success))
             {
-                // Leave nothing behind that could turn "before 10 on Mondays" into Mondays off.
-                consumeFrom = Math.Min(consumeFrom, clause);
-                end = scopeEnd;
+                // Leave nothing behind that could turn "before 10 on Mondays" into
+                // Mondays off. A comma or "and" can cut the clause inside the day
+                // list, so consume the whole list the limit belongs to.
+                var listStart = clause;
+                var listEnd = scopeEnd;
+                foreach (Match list in Regex.Matches(text, DayList))
+                {
+                    // Days followed by off or free are a day off, not a limit scope.
+                    if (Regex.IsMatch(text[(list.Index + list.Length)..], @"^ (?:off|free)\b")) continue;
+                    if (list.Index < scopeEnd && list.Index + list.Length > clause)
+                    {
+                        listStart = Math.Min(listStart, list.Index);
+                        listEnd = Math.Max(listEnd, list.Index + list.Length);
+                    }
+                }
+                if (leading.Success) listStart = Math.Min(listStart, leading.Groups["list"].Index);
+                if (backward.Success) listStart = Math.Min(listStart, backward.Groups["list"].Index);
+                consumeFrom = Math.Min(consumeFrom, Math.Max(listStart, cursor));
+                end = Math.Max(end, listEnd);
             }
             var verb = Regex.Matches(prefix, @"\b(?:" + StartVerb + "|" + FinishVerb + @")\b").LastOrDefault()?.Value;
             var busy = Commitment().IsMatch(prefix) || Regex.IsMatch(prefix, @"\b(?:work|lunch)\b");

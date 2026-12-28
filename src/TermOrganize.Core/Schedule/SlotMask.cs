@@ -64,6 +64,9 @@ public sealed class ScheduleSlotMask : IEquatable<ScheduleSlotMask>
         return false;
     }
 
+    /// <summary>The packed words, read by the generator's bulk compatibility pass.</summary>
+    internal ulong[] Words => _words;
+
     public ScheduleSlotMask Union(ScheduleSlotMask other)
     {
         var copy = new ScheduleSlotMask();

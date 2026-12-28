@@ -551,6 +551,8 @@ public sealed class ScheduleLimits
 
 public static partial class ScheduleGenerator
 {
+    private static readonly ScheduleFilterReason[] AllFilterReasons = Enum.GetValues<ScheduleFilterReason>();
+
     public static uint RejectionReasons(CourseSection section, ScheduleFilters filters, SchedulePreferences? preferences = null, IEnumerable<string>? excluded = null)
     {
         preferences ??= new SchedulePreferences();
@@ -677,7 +679,7 @@ public static partial class ScheduleGenerator
                 }
                 else
                 {
-                    foreach (var reason in Enum.GetValues<ScheduleFilterReason>())
+                    foreach (var reason in AllFilterReasons)
                     {
                         if ((reasons & reason.Bit()) == 0) continue;
                         rejections[reason] = rejections.GetValueOrDefault(reason) + 1;
@@ -1147,17 +1149,16 @@ public static partial class ScheduleGenerator
     {
         public int MaxClassesPerDay = int.MaxValue;
         public int MaxMinutesPerDay = int.MaxValue;
-        public int[] DayClasses = [];
-        public int[] DayMinutes = [];
+        public List<int> DayClasses = [];
+        public List<int> DayMinutes = [];
         public int TravelMinutes;
         public (int Lower, int Upper)? CreditWindow;
         public List<int> SlotMinCredits = [];
         public List<int> SlotMaxCredits = [];
-        private readonly List<int> _dayClasses = [];
-        private readonly List<int> _dayMinutes = [];
 
         public bool LimitsDays => MaxClassesPerDay != int.MaxValue || MaxMinutesPerDay != int.MaxValue;
 
+        /// <summary>Records one section's per-day load; call once per section, in global id order.</summary>
         public void Append(List<ScheduleInterval> own)
         {
             Span<int> classes = stackalloc int[8];
@@ -1169,11 +1170,9 @@ public static partial class ScheduleGenerator
             }
             for (var day = 0; day < 8; day++)
             {
-                _dayClasses.Add(classes[day]);
-                _dayMinutes.Add(minutes[day]);
+                DayClasses.Add(classes[day]);
+                DayMinutes.Add(minutes[day]);
             }
-            DayClasses = _dayClasses.ToArray();
-            DayMinutes = _dayMinutes.ToArray();
         }
     }
 
@@ -1269,25 +1268,54 @@ public static partial class ScheduleGenerator
             for (var s = 0; s < _slotCount; s++)
                 for (var g = slots[s].Start; g < slots[s].Start + slots[s].Size; g++)
                     slotOf[g] = s;
+            // Compatibility is symmetric, so each unordered pair of sections in different
+            // slots is judged once and both directions are set. The mask pre-filter walks
+            // only the nonzero words of the sparser mask; a zero word cannot conflict.
+            var maskWords = new ulong[sectionTotal][];
+            var nonzeroWords = new (int Index, ulong Word)[sectionTotal][];
             for (var g = 0; g < sectionTotal; g++)
             {
-                var own = slotOf[g];
-                for (var s = 0; s < _slotCount; s++)
+                var words = _masks[g].Words;
+                maskWords[g] = words;
+                var list = new List<(int, ulong)>();
+                for (var w = 0; w < words.Length; w++)
+                    if (words[w] != 0) list.Add((w, words[w]));
+                nonzeroWords[g] = list.ToArray();
+            }
+            for (var g = 0; g < sectionTotal; g++)
+            {
+                var ownG = slotOf[g];
+                for (var h = g + 1; h < sectionTotal; h++)
                 {
-                    if (s == own) continue;
-                    var compatBase = _compatOffset[g * _slotCount + s];
-                    for (var j = 0; j < slots[s].Size; j++)
-                    {
-                        var h = slots[s].Start + j;
-                        if (_masks[g].Conflicts(_masks[h]) && MeetingsConflict(_weekly[g], _weekly[h])) continue;
-                        if (rules.TravelMinutes > 0 &&
-                            SchedulePreferenceRules.TooClose(_sections[g], _weekly[g], _sections[h], _weekly[h], rules.TravelMinutes))
-                            continue;
-                        _compat[compatBase + (j >> 6)] |= 1UL << (j & 63);
-                    }
+                    var ownH = slotOf[h];
+                    if (ownH == ownG) continue;
+                    var conflicts = nonzeroWords[g].Length <= nonzeroWords[h].Length
+                        ? NonzeroConflict(nonzeroWords[g], maskWords[h])
+                        : NonzeroConflict(nonzeroWords[h], maskWords[g]);
+                    // The masks only know weekdays and times, so they are a fast pre-filter:
+                    // sections that share a slot are confirmed against each meeting's date
+                    // window (half-term sections at the same time do not conflict).
+                    if (conflicts && MeetingsConflict(_weekly[g], _weekly[h])) continue;
+                    // A required break between buildings makes sections that are too close just as incompatible.
+                    if (rules.TravelMinutes > 0 &&
+                        SchedulePreferenceRules.TooClose(_sections[g], _weekly[g], _sections[h], _weekly[h], rules.TravelMinutes))
+                        continue;
+                    var localH = h - slots[ownH].Start;
+                    var baseG = _compatOffset[g * _slotCount + ownH];
+                    _compat[baseG + (localH >> 6)] |= 1UL << (localH & 63);
+                    var localG = g - slots[ownG].Start;
+                    var baseH = _compatOffset[h * _slotCount + ownG];
+                    _compat[baseH + (localG >> 6)] |= 1UL << (localG & 63);
                 }
             }
             _domains = new ulong[(_slotCount + 1) * _domainTotal];
+        }
+
+        private static bool NonzeroConflict((int Index, ulong Word)[] nonzero, ulong[] other)
+        {
+            foreach (var (index, word) in nonzero)
+                if ((other[index] & word) != 0) return true;
+            return false;
         }
 
         public bool HasCompatiblePair(int slotA, int slotB)

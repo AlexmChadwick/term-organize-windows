@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Content;
 
 namespace TermOrganize.Core;
 
@@ -11,7 +12,17 @@ public static class DegreePlanImporter
 {
     public static DegreePlanFormat.ParseResult Import(string path)
     {
-        var bytes = File.ReadAllBytes(path);
+        byte[] bytes;
+        try
+        {
+            bytes = File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException
+            or ArgumentException or System.Security.SecurityException)
+        {
+            // A file that cannot be read at all is unreadable, like Swift's try? Data(contentsOf:).
+            throw new DegreePlanFormat.ImportException(DegreePlanFormat.ImportErrorKind.Unreadable);
+        }
         var name = Path.GetFileName(path);
         if (path.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || IsPdf(bytes))
         {
@@ -34,25 +45,58 @@ public static class DegreePlanImporter
     public static string? TextFromPdf(byte[] data)
     {
         if (!IsPdf(data)) return null;
-        using var document = PdfDocument.Open(data);
-        var builder = new StringBuilder();
-        var any = false;
-        foreach (var page in document.GetPages())
+        try
         {
-            var lines = page.GetWords()
-                .GroupBy(word => Math.Round(word.BoundingBox.Bottom, 1))
-                .OrderByDescending(group => group.Key);
-            foreach (var line in lines)
+            using var document = PdfDocument.Open(data);
+            var builder = new StringBuilder();
+            var any = false;
+            foreach (var page in document.GetPages())
             {
-                any = true;
-                builder.AppendLine(string.Join(' ', line.OrderBy(word => word.BoundingBox.Left).Select(word => word.Text)));
+                List<Word> words;
+                try
+                {
+                    words = page.GetWords().ToList();
+                }
+                catch (Exception)
+                {
+                    // PDFKit skips a page it cannot read; keep the rest of the document.
+                    continue;
+                }
+                foreach (var line in LinesOf(words))
+                {
+                    any = true;
+                    builder.AppendLine(string.Join(' ', line.OrderBy(word => word.BoundingBox.Left).Select(word => word.Text)));
+                }
             }
+            return any ? builder.ToString() : null;
         }
-        return any ? builder.ToString() : null;
+        catch (Exception)
+        {
+            // A malformed PDF is unreadable, not a crash: PDFKit returns nil for the same file.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Words grouped into printed lines, top to bottom. Extractors jitter baselines by fractions
+    /// of a point, so words group by proximity instead of an exact rounded value; the audit's
+    /// lines sit 18 pt apart, far outside the tolerance.
+    /// </summary>
+    private static List<List<Word>> LinesOf(List<Word> words)
+    {
+        const double tolerance = 3;
+        var lines = new List<List<Word>>();
+        foreach (var word in words.OrderByDescending(word => (double)word.BoundingBox.Bottom))
+        {
+            if (lines.Count == 0 || (double)lines[^1][0].BoundingBox.Bottom - (double)word.BoundingBox.Bottom > tolerance)
+                lines.Add(new List<Word>());
+            lines[^1].Add(word);
+        }
+        return lines;
     }
 
     private static bool IsPdf(byte[] data) =>
-        data.Length >= 5 && data[0] == (byte)'%' && data[1] == (byte)'P' && data[2] == (byte)'D' && data[3] == (byte)'F';
+        data.Length >= 5 && data[0] == (byte)'%' && data[1] == (byte)'P' && data[2] == (byte)'D' && data[3] == (byte)'F' && data[4] == (byte)'-';
 }
 
 /// <summary>
@@ -105,7 +149,7 @@ public static class DegreePlanPdf
         var safe = string.Concat((plan.Name.Length == 0 ? "Degree Plan" : plan.Name).Select(ch => "/\\?%*|\"<>:".Contains(ch) ? '-' : ch));
         var directory = Path.Combine(Path.GetTempPath(), "DegreePlanExport");
         Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, safe + " – view-plan.pdf");
+        var path = Path.Combine(directory, safe + " \u2013 view-plan.pdf");
         File.WriteAllBytes(path, Render(plan, includeStudent: includeStudent));
         return path;
     }
@@ -184,11 +228,53 @@ public static class DegreePlanPdf
         var builder = new StringBuilder(text.Length);
         foreach (var ch in text)
         {
-            if (ch is '(' or ')' or '\\') builder.Append('\\');
-            if (ch is >= (char)32 and <= (char)126) builder.Append(ch);
-            else if (ch == '\u2013') builder.Append("\\226"); // not used inside parentheses this way
-            else builder.Append('?');
+            if (ch is >= (char)32 and <= (char)126)
+            {
+                if (ch is '(' or ')' or '\\') builder.Append('\\');
+                builder.Append(ch);
+                continue;
+            }
+            // WinAnsiEncoding covers Latin-1 and the CP1252 punctuation block, so those
+            // characters survive the export as octal escapes instead of degrading to '?'.
+            builder.Append(WinAnsiByte(ch) is int value ? '\\' + Convert.ToString(value, 8).PadLeft(3, '0') : "?");
         }
         return builder.ToString();
+    }
+
+    /// <summary>The WinAnsi (CP1252) byte for a character, when the encoding has one.</summary>
+    private static int? WinAnsiByte(char ch)
+    {
+        if (ch is >= (char)0xA0 and <= (char)0xFF) return ch;
+        return ch switch
+        {
+            '\u20AC' => 0x80,
+            '\u201A' => 0x82,
+            '\u0192' => 0x83,
+            '\u201E' => 0x84,
+            '\u2026' => 0x85,
+            '\u2020' => 0x86,
+            '\u2021' => 0x87,
+            '\u02C6' => 0x88,
+            '\u2030' => 0x89,
+            '\u0160' => 0x8A,
+            '\u2039' => 0x8B,
+            '\u0152' => 0x8C,
+            '\u017D' => 0x8E,
+            '\u2018' => 0x91,
+            '\u2019' => 0x92,
+            '\u201C' => 0x93,
+            '\u201D' => 0x94,
+            '\u2022' => 0x95,
+            '\u2013' => 0x96,
+            '\u2014' => 0x97,
+            '\u02DC' => 0x98,
+            '\u2122' => 0x99,
+            '\u0161' => 0x9A,
+            '\u203A' => 0x9B,
+            '\u0153' => 0x9C,
+            '\u017E' => 0x9E,
+            '\u0178' => 0x9F,
+            _ => null,
+        };
     }
 }

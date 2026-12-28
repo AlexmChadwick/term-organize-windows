@@ -53,7 +53,7 @@ The MCP process is not inside the package, so it does not get that redirection a
 
 If none of those files exist yet and the package folder is present, the next write goes to the LocalCache path above, which is where the installed MSIX app will read it. Otherwise the next write goes to the portable path. `--data-file` or `TERM_ORGANIZE_DATA_FILE` skips this search.
 
-Writes reload the file, compare `expected_revision`, then save with a temp file and rename. The previous file is copied to `UserData.json.bak` (one rolling backup). If the plan changed, the write fails with `revision_conflict` and names the current integer revision.
+Writes reload the file, compare `expected_revision`, then save through a uniquely named temp file and an atomic rename. The previous file is copied to `UserData.json.bak` (one rolling backup). If the live file is not readable JSON, the backup is loaded instead and the next save rewrites the live file from memory. If the plan changed, the write fails with `revision_conflict` and names the current integer revision.
 
 The desktop app also watches this file. Before it saves, it hashes the bytes and compares that revision, along with the UTC write time, to the file it last loaded. Plans only one side edited are merged. A plan both sides edited keeps the file already on disk, and the app's copy is saved beside it as `<name> (edited in app)`, so an MCP write is not replaced. A change while the window is open is reloaded through a debounced file watcher.
 

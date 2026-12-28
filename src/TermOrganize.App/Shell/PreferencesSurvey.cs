@@ -14,7 +14,7 @@ internal sealed class PreferencesSurvey : StackPanel
     public const string Placeholder = PreferenceParser.ExampleSentence;
 
     private SchedulePreferences _draft;
-    private SchedulePreferences? _beforeFill;
+    private readonly PreferenceSurveyFill _fill = new();
     private readonly IReadOnlyList<string> _campuses;
     private readonly Dictionary<TimeBand, ComboBox> _bands = [];
     private readonly Dictionary<int, CheckBox> _daysOff = [];
@@ -74,6 +74,7 @@ internal sealed class PreferencesSurvey : StackPanel
         reset.Click += (_, _) =>
         {
             _draft = new SchedulePreferences();
+            _fill.Reset();
             Build();
         };
         Children.Add(reset);
@@ -93,30 +94,9 @@ internal sealed class PreferencesSurvey : StackPanel
         };
         var fill = new Button { Content = "Fill in the survey", HorizontalAlignment = HorizontalAlignment.Left };
         _fillStatus = Chrome.Body("");
-        fill.Click += (_, _) =>
-        {
-            var parsed = PreferenceParser.Interpret(_description.Text, _draft);
-            if (parsed.Message is not null)
-            {
-                _fillStatus.Text = parsed.Message;
-                return;
-            }
-            _beforeFill = _draft.Clone();
-            _draft = parsed.Preferences;
-            var found = parsed.ChangedCount;
-            _fillStatus.Text = found == 1 ? "Found 1 setting. Review the rows below. Nothing is saved until you click Done." : $"Found {found} settings. Review the rows below. Nothing is saved until you click Done.";
-            var status = _fillStatus.Text;
-            Build();
-            if (_fillStatus is not null) _fillStatus.Text = status;
-        };
+        fill.Click += (_, _) => FillFromDescription();
         var undo = new Button { Content = "Undo", HorizontalAlignment = HorizontalAlignment.Left };
-        undo.Click += (_, _) =>
-        {
-            if (_beforeFill is null) return;
-            _draft = _beforeFill;
-            _beforeFill = null;
-            Build();
-        };
+        undo.Click += (_, _) => UndoFill();
         panel.Children.Add(_description);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         row.Children.Add(fill);
@@ -124,6 +104,70 @@ internal sealed class PreferencesSurvey : StackPanel
         panel.Children.Add(row);
         panel.Children.Add(_fillStatus);
         return panel;
+    }
+
+    private void FillFromDescription()
+    {
+        // The controls hold edits the draft hasn't seen yet. Merge into those, and undo back to them.
+        Capture();
+        var parsed = _fill.Fill(_description?.Text, _draft, _campuses);
+        if (parsed.Message is not null)
+        {
+            if (_fillStatus is not null) _fillStatus.Text = parsed.Message;
+            return;
+        }
+        _draft = parsed.Preferences;
+        Build();
+        var found = parsed.ChangedCount == 1 ? "Found 1 setting." : $"Found {parsed.ChangedCount} settings.";
+        if (_fillStatus is not null) _fillStatus.Text = found + " Review the rows below. Nothing is saved until you click Done.";
+    }
+
+    private void UndoFill()
+    {
+        if (_fill.Undo() is not SchedulePreferences before) return;
+        _draft = before;
+        Build();
+    }
+
+    /// <summary>
+    /// Drives the real controls through edit, fill, undo and Done. The screenshot
+    /// sweep calls this because the Core tests can't create WinUI controls.
+    /// </summary>
+    public static void CheckRoundTrips()
+    {
+        static void Require(bool condition, string what)
+        {
+            if (!condition) throw new InvalidOperationException("Survey round trip: " + what);
+        }
+
+        foreach (var (text, minutes) in new[] { ("end by 16:15", 975), ("out by midnight", 1440), ("no later than 0700", 420) })
+        {
+            var limits = new PreferencesSurvey(new SchedulePreferences(), []);
+            limits._description!.Text = text;
+            limits.FillFromDescription();
+            Require(Equals(limits.Read().LatestEnd, new TimeLimit(minutes)), text);
+        }
+
+        var blocked = new PreferencesSurvey(new SchedulePreferences(), []);
+        blocked._description!.Text = "choir Tuesdays 5:15-6:45am";
+        blocked.FillFromDescription();
+        var block = blocked.Read().BlockedTimes.Single();
+        Require(block.Start == 315 && block.End == 405, "quarter-hour block");
+
+        var saved = new SchedulePreferences { Campus = "Somewhere else" };
+        Require(saved.Equals(new PreferencesSurvey(saved, ["Boston"]).Read()), "campus missing from the catalog");
+
+        var edited = new PreferencesSurvey(new SchedulePreferences(), []);
+        edited._daysOff[5].IsChecked = true;
+        edited._preferredInstructors!.Text = "Example";
+        var before = edited.Read();
+        Require(before.DaysOff == DaySet.Friday && before.PreferredInstructors.Count == 1, "manual edits");
+        edited._description!.Text = "online";
+        edited.FillFromDescription();
+        var filled = edited.Read();
+        Require(filled.Format == FormatPreference.Online && filled.DaysOff == DaySet.Friday && filled.PreferredInstructors.Count == 1, "fill keeps manual edits");
+        edited.UndoFill();
+        Require(before.Equals(edited.Read()), "undo keeps manual edits");
     }
 
     private StackPanel Presets()
@@ -295,7 +339,7 @@ internal sealed class PreferencesSurvey : StackPanel
         _format.Header = "Format";
         _campus = new ComboBox { Header = "Campus", HorizontalAlignment = HorizontalAlignment.Stretch };
         _campus.Items.Add(new TextChoice(null, "No preference"));
-        foreach (var campus in _campuses) _campus.Items.Add(new TextChoice(campus, campus));
+        foreach (var campus in PreferenceSurveyChoices.Campuses(_campuses, _draft.Campus)) _campus.Items.Add(new TextChoice(campus, campus));
         _campus.SelectedIndex = 0;
         for (var i = 0; i < _campus.Items.Count; i++)
             if (_campus.Items[i] is TextChoice choice && choice.Value == _draft.Campus) _campus.SelectedIndex = i;
@@ -349,6 +393,7 @@ internal sealed class PreferencesSurvey : StackPanel
                     Start = (start.SelectedItem as TimeChoice)?.Minutes ?? 18 * 60,
                     End = (end.SelectedItem as TimeChoice)?.Minutes ?? 20 * 60,
                     Strength = strength.SelectedItem is EnumChoice<PreferenceStrength> blockStrength ? blockStrength.Value : PreferenceStrength.Required,
+                    IsEnabled = _draft.BlockedTimes.FirstOrDefault(block => block.Id == id)?.IsEnabled ?? true,
                 });
             }
             next.BlockedTimes = blocks;
@@ -384,15 +429,9 @@ internal sealed class PreferencesSurvey : StackPanel
     private static ComboBox TimeBox(int selected, int from, int to)
     {
         var box = new ComboBox { MinWidth = 120 };
-        var index = 0;
-        var chosen = 0;
-        for (var minutes = from; minutes <= to; minutes += 30)
-        {
-            box.Items.Add(new TimeChoice(minutes, TimeOfDay.Label(minutes)));
-            if (Math.Abs(minutes - selected) < 15) chosen = index;
-            index++;
-        }
-        box.SelectedIndex = chosen;
+        var times = PreferenceSurveyChoices.Times(selected, from, to);
+        foreach (var minutes in times) box.Items.Add(new TimeChoice(minutes, TimeOfDay.Label(minutes)));
+        box.SelectedIndex = times.IndexOf(selected);
         return box;
     }
 

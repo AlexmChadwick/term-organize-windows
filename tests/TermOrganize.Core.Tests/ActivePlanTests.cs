@@ -40,13 +40,15 @@ public class ActivePlanTests
     }
 
     [Fact]
-    public void EqualCountsKeepTheLaterPlanInTheFile()
+    public void EqualCountsKeepTheFirstPlanInTheFile()
     {
-        // Swift max(by:) returns the last of equal maxima.
+        // Swift max(by:) returns the first of equal maxima: an equal element never
+        // replaces the result (stdlib SequenceAlgorithms.swift).
         var first = Plan("202710", crns: 3, name: "First");
         var second = Plan("202710", crns: 3, name: "Second");
         var now = new DateTime(2026, 10, 12, 9, 0, 0);
-        Assert.Same(second, ActivePlan.Primary([first, second], now));
+        Assert.Same(first, ActivePlan.Primary([first, second], now));
+        Assert.Same(second, ActivePlan.Primary([second, first], now));
     }
 
     [Fact]
@@ -82,13 +84,15 @@ public class ActivePlanTests
     }
 
     [Fact]
-    public void EqualEndsKeepTheLaterPlanInTheFile()
+    public void EqualEndsKeepTheFirstPlanInTheFile()
     {
         // The full summer (202750) and Summer 2 (202760) both end August 20, 2027.
+        // Swift max(by:) on the end date returns the first of equal maxima.
         var summer2 = Plan("202760", name: "Summer2");
         var full = Plan("202750", name: "Full");
         var now = new DateTime(2027, 8, 25, 9, 0, 0);
-        Assert.Same(full, ActivePlan.Primary([summer2, full], now));
+        Assert.Same(summer2, ActivePlan.Primary([summer2, full], now));
+        Assert.Same(full, ActivePlan.Primary([full, summer2], now));
     }
 
     [Fact]

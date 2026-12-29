@@ -70,7 +70,14 @@ jobs:
           python -m pip install --only-binary=:all: -r scripts/packaging-requirements.txt
           python -B scripts/check_package.py x64 artifacts/release
           python -B scripts/check_package.py arm64 artifacts/release
-          python -B scripts/prepare_release.py "$GITHUB_REF_NAME" --stage artifacts/release
+          python -B scripts/prepare_release.py "$GITHUB_REF_NAME" --stage artifacts/release --winget artifacts/winget
+
+      - uses: actions/upload-artifact@v4
+        if: steps.sign.outputs.signed == 'true'
+        with:
+          name: winget-draft
+          path: artifacts/winget/
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         if: steps.sign.outputs.signed == 'true'

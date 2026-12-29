@@ -5,6 +5,7 @@ import hashlib
 import tempfile
 import unittest
 from pathlib import Path
+from zipfile import ZipFile
 
 import prepare_release as release
 
@@ -23,6 +24,17 @@ class ReleaseTests(unittest.TestCase):
         for tag in (release.VERSION, "v0.0.0", self.tag + "-rc.2", self.tag + "\n", "v*", "v../../"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 release.check_tag(tag)
+
+    def test_release_and_store_copy_identify_the_unofficial_build(self):
+        for filename in (
+            "CHANGELOG.md",
+            f"docs/RELEASE_NOTES_{release.VERSION}.md",
+            "docs/MICROSOFT_STORE_LISTING.md",
+        ):
+            text = (release.ROOT / filename).read_text(encoding="utf-8")
+            self.assertIn(release.VERSION, text)
+            self.assertIn("unofficial", text.lower())
+            self.assertIn("not affiliated with northeastern university or sandbox", text.lower())
 
     def test_hashes_exactly_the_two_distributions_and_notices(self):
         release.stage_files(self.tag, self.folder)
@@ -49,3 +61,32 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.stage_files(self.tag, self.folder)
         self.assertFalse((self.folder / "SHA256SUMS").exists())
+
+    def test_winget_uses_each_signed_installer_and_its_own_signature(self):
+        for arch in release.ARCHES:
+            with ZipFile(self.folder / f"TermOrganize-{self.tag}-win-{arch}.msix", "w") as package:
+                package.writestr("AppxSignature.p7x", arch.encode())
+        hashes = release.stage_files(self.tag, self.folder)
+        output = self.folder / "winget"
+        release.render_winget(self.tag, self.folder, hashes, output)
+        manifests = list((output / release.MANIFESTS).glob("*.yaml"))
+        self.assertEqual(3, len(manifests))
+        for path in manifests:
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(f"PackageVersion: {release.VERSION}\n", text)
+            self.assertIn(f"PackageIdentifier: {release.PACKAGE_ID}\n", text)
+            if path.name.endswith(".installer.yaml"):
+                self.assertNotIn("__", text)
+                self.assertIn("PackageFamilyName: TermOrganize_wmazyzrpc95f0", text)
+                for arch in release.ARCHES:
+                    name = f"TermOrganize-{self.tag}-win-{arch}.msix"
+                    signature = hashlib.sha256(arch.encode()).hexdigest().upper()
+                    self.assertIn(
+                        f"/download/{self.tag}/{name}\n"
+                        f'  InstallerSha256: "{hashes[name].upper()}"\n'
+                        f'  SignatureSha256: "{signature}"',
+                        text,
+                    )
+            if ".locale." in path.name:
+                self.assertIn("unofficial", text)
+                self.assertIn("not affiliated with Northeastern University or Sandbox", text)

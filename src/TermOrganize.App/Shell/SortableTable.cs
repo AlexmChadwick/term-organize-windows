@@ -215,26 +215,25 @@ internal sealed class SortableTable : UserControl
         var keys = shown.Select(row => row.Key).ToList();
         var keyed = keys.Count > 0 && keys.All(key => key is not null);
         selectedKey ??= SelectedKey;
+        var reordered = keyed && !keys.SequenceEqual(_paintedKeys) && keys.Intersect(_paintedKeys).Any();
+        var focused = reordered && ContainsFocus(_list);
+        var across = _bodyScroll?.HorizontalOffset;
+        var down = _bodyScroll?.VerticalOffset;
         _painting = true;
-        if (keyed && keys.SequenceEqual(_paintedKeys) && _list.Items.Count == keys.Count)
+        if (keyed && _list.Items.Count == keys.Count)
         {
-            // The same rows in the same order keep their containers, and so their scroll position and focus.
+            // Keep realized containers through a sort. Clearing the focused item lets WinUI
+            // move focus elsewhere even after the replacement row has been selected.
             for (var i = 0; i < shown.Count; i++)
             {
                 if (_list.Items[i] is not ListViewItem item) continue;
                 item.Tag = shown[i].Tag;
                 item.Content = RowContent(shown[i]);
             }
-            SelectPainted(selectedKey);
         }
         else
         {
-            var restore = keyed && keys.Intersect(_paintedKeys).Any();
-            var focused = restore && ContainsFocus(_list);
-            var across = _bodyScroll?.HorizontalOffset;
-            var down = _bodyScroll?.VerticalOffset;
             _list.Items.Clear();
-            _paintedKeys = keys;
             foreach (var row in shown)
             {
                 _list.Items.Add(new ListViewItem
@@ -245,13 +244,14 @@ internal sealed class SortableTable : UserControl
                     Padding = new Thickness(0),
                 });
             }
-            if (keyed) SelectPainted(selectedKey);
-            if (restore)
-            {
-                _list.UpdateLayout();
-                if (focused) FocusSelection();
-                _bodyScroll?.ChangeView(across, down, null, true);
-            }
+        }
+        _paintedKeys = keys;
+        if (keyed) SelectPainted(selectedKey);
+        if (reordered)
+        {
+            _list.UpdateLayout();
+            if (focused && !HasRowFocus) FocusSelection();
+            _bodyScroll?.ChangeView(across, down, null, true);
         }
         _empty.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _painting = false;

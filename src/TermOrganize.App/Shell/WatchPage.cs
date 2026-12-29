@@ -265,27 +265,30 @@ public sealed class WatchPage : UserControl
         await Task.Delay(150);
         var x = scroll.HorizontalOffset;
         var y = scroll.VerticalOffset;
-        var position = _table.SelectedIndex;
         Require(x > 0 && y > 0 && _table.HasRowFocus, $"the focused row is scrolled before reordering ({x}, {y})");
         var before = items.First(item => item.Id == id).NotifyOnWaitlist;
         try
         {
-            _session.Store.SetWaitlistAlert(id, !before);
-            _window.RefreshWatchPage();
-            await Task.Delay(150);
-            Require(_table.SelectedIndex != position, "the selected row changes position");
-            Require(_table.SelectedKey == id && _selected?.Id == id, "a reordered list keeps the selected row");
-            Require(_table.HasRowFocus, "a reordered list keeps focus on that row");
-            var after = _table.BodyScroll ?? throw new InvalidOperationException("Watchlist scroller lost.");
-            var offsets = $"({x}, {y}) to ({after.HorizontalOffset}, {after.VerticalOffset})";
-            Require(Math.Abs(after.HorizontalOffset - x) < 1 && Math.Abs(after.VerticalOffset - y) < 1,
-                $"a reordered list keeps scroll offsets {offsets}");
-            ScreenshotSweep.Log($"watch refresh ok (checkbox and row focus, row {position} to {_table.SelectedIndex}, scroll {offsets})");
+            foreach (var enabled in new[] { !before, before })
+            {
+                var position = _table.SelectedIndex;
+                _session.Store.SetWaitlistAlert(id, enabled);
+                _window.RefreshWatchPage();
+                await Task.Delay(150);
+                var after = _table.BodyScroll ?? throw new InvalidOperationException("Watchlist scroller lost.");
+                var offsets = $"({x}, {y}) to ({after.HorizontalOffset}, {after.VerticalOffset})";
+                ScreenshotSweep.Log($"watch row {position} to {_table.SelectedIndex}, scroll {offsets}");
+                Require(_table.SelectedIndex != position, "the selected row changes position");
+                Require(_table.SelectedKey == id && _selected?.Id == id, "a reordered list keeps the selected row");
+                Require(_table.HasRowFocus, "a reordered list keeps focus on that row");
+                Require(Math.Abs(after.HorizontalOffset - x) < 1 && Math.Abs(after.VerticalOffset - y) < 1,
+                    $"a reordered list keeps scroll offsets {offsets}");
+            }
+            ScreenshotSweep.Log("watch refresh ok (checkbox focus, row focus and scroll offsets in both sort positions)");
         }
         finally
         {
-            _session.Store.SetWaitlistAlert(id, before);
-            Show();
+            if (_selected?.NotifyOnWaitlist != before) _session.Store.SetWaitlistAlert(id, before);
         }
     }
 

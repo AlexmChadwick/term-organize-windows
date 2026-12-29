@@ -44,6 +44,12 @@ Bundled catalogs are Fall 2026 (`term-202710`, gzip and the Mac LZFSE `.catalog`
 
 Ctrl+1 through Ctrl+8 switch the sidebar, in the order listed above. Ctrl+N new schedule, Ctrl+Shift+N new degree plan, Ctrl+O import a degree-audit PDF, Ctrl+E export, Ctrl+P print, Ctrl+R reload the term, Ctrl+, settings, Alt+Ctrl+0 show or hide the sidebar.
 
+On the Free Rooms page, Tab reaches each room row and each class block in a room's day, and Enter opens them. The pane dividers take focus and move with the left and right arrow keys. Reordering courses inside a degree plan is still drag only.
+
+## Accessibility
+
+The app follows the Windows high contrast schemes: the window chrome, navigation pane, cards, tables, calendars, and status colors resolve from the scheme instead of hardcoded colors, and text is dimmed with theme brushes rather than opacity. The Windows text size setting scales text through WinUI text scaling; canvas-drawn graphics such as calendar blocks keep their computed pixel geometry. The screenshot sweep runs an accessibility audit on Windows that fails CI when a marked control has no automation name or is missing from the tab order.
+
 ## Build, test, and run
 
 You need the [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0).

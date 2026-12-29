@@ -1,0 +1,86 @@
+# Copyright (C) 2026 Term Organize contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+
+import unittest
+from io import BytesIO
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+import check_package as package
+from PIL import Image
+
+
+class ManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.manifest = ET.parse(package.APP / "Package.appxmanifest").getroot()
+        self.identity = package.element(self.manifest, "Identity")
+        self.identity.set("ProcessorArchitecture", "x64")
+        app = package.element(self.manifest, "Applications/Application")
+        app.set("Executable", "TermOrganize.App.exe")
+        app.set("EntryPoint", "Windows.FullTrustApplication")
+        self.visual = package.element(app, "uap:VisualElements")
+        # MSBuild adds this framework dependency and resolves the executable tokens.
+        namespace = package.NS[""]
+        dependencies = package.element(self.manifest, "Dependencies")
+        ET.SubElement(
+            dependencies,
+            f"{{{namespace}}}PackageDependency",
+            Name="Microsoft.WindowsAppRuntime.1.8",
+            Publisher="CN=Microsoft",
+            MinVersion="8.10.0.0",
+        )
+        self.runtime = ET.fromstring(f'<Package xmlns="{namespace}"/>')
+        self.framework = ET.SubElement(
+            self.runtime,
+            f"{{{namespace}}}Identity",
+            Name="Microsoft.WindowsAppRuntime.1.8",
+            Publisher="CN=Microsoft",
+            Version="8.11.0.0",
+            ProcessorArchitecture="x64",
+        )
+
+    def test_source_identity_and_assets(self):
+        package.check_manifest(self.manifest, self.runtime, "x64")
+        self.assertEqual(
+            (package.ROOT / "LICENSE").read_text(encoding="utf-8"),
+            (package.ROOT / "src/TermOrganize.Core/LICENSE.txt").read_text(encoding="utf-8"),
+        )
+        for name, size in package.LOGOS.items():
+            data = (package.APP / "Assets" / name).read_bytes()
+            self.assertEqual(size, package.check_image(data, name))
+
+    def test_rejects_identity_branding_and_runtime_drift(self):
+        for node, key, value in (
+            (self.identity, "Name", "Other"),
+            (self.identity, "Publisher", "CN=Other"),
+            (self.identity, "Version", "0.1.0.0"),
+            (self.identity, "ProcessorArchitecture", "arm64"),
+            (self.visual, "Description", "Course search"),
+            (self.visual, "Square44x44Logo", "missing.png"),
+            (self.framework, "Version", "8.9.0.0"),
+            (self.framework, "ProcessorArchitecture", "arm64"),
+            (self.framework, "Publisher", "CN=Other"),
+        ):
+            with self.subTest(key=key, value=value):
+                original = node.attrib[key]
+                node.set(key, value)
+                with self.assertRaises(ValueError):
+                    package.check_manifest(self.manifest, self.runtime, "x64")
+                node.set(key, original)
+
+    def test_rejects_placeholder_artwork(self):
+        for color in ((200, 16, 46, 255), (0, 0, 0, 0)):
+            png = BytesIO()
+            Image.new("RGBA", (44, 44), color).save(png, format="PNG")
+            with self.assertRaisesRegex(ValueError, "no visible artwork"):
+                package.check_image(png.getvalue(), "logo")
+
+    def test_rejects_missing_or_empty_notices_and_private_keys(self):
+        with ZipFile(BytesIO(), "w") as archive:
+            archive.writestr("LICENSE", b"")
+            for name in ("NOTICE.md", "LICENSE"):
+                with self.assertRaisesRegex(ValueError, name):
+                    package.require_files(archive, name)
+            archive.writestr("nested/test.PFX", b"fixture")
+            with self.assertRaisesRegex(ValueError, "key file"):
+                package.check_payload(archive, "x64")

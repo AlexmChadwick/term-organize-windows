@@ -346,7 +346,7 @@ public sealed class RoomsPage : UserControl
             dayBox.Visibility = mode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
             host.Children.Clear();
             if (mode.SelectedIndex == 0)
-                host.Children.Add(new RoomDayColumn(room, index, weekday, 8, 18, _session));
+                host.Children.Add(new RoomDayColumn(room, weekday, key => CourseWindow.Open(_session, key)));
             else
             {
                 var sections = room.Bookings.Select(booking => index.Section(booking.Crn)).OfType<CourseSection>().DistinctBy(section => section.Crn).ToList();
@@ -545,17 +545,15 @@ internal sealed class RoomTrack : UserControl
 /// <summary>One day of a room, hour by hour, from the room's bookings.</summary>
 internal sealed class RoomDayColumn : UserControl
 {
-    public RoomDayColumn(RoomSchedule room, CatalogIndex index, int weekday, int startHour, int endHour, AppSession session)
+    public RoomDayColumn(RoomSchedule room, int weekday, Action<CourseKey> openCourse)
     {
-        var events = room.CalendarEvents(index).Where(item => item.Day == weekday).ToList();
-        const double hourHeight = 38;
+        var layout = new RoomDayLayout(room, weekday);
         const double axis = 52;
-        var height = (endHour - startHour) * hourHeight;
         var highContrast = Chrome.HighContrast;
-        var canvas = new Canvas { Width = axis + 220, Height = height + 8 };
-        for (var hour = startHour; hour <= endHour; hour++)
+        var canvas = new Canvas { Width = axis + 220, Height = layout.Height };
+        for (var hour = layout.StartHour; hour <= layout.EndHour; hour++)
         {
-            var y = (hour - startHour) * hourHeight;
+            var y = layout.Top(hour * 60);
             canvas.Children.Add(new Line
             {
                 X1 = axis,
@@ -573,16 +571,14 @@ internal sealed class RoomDayColumn : UserControl
             Canvas.SetTop(label, y - 8);
             canvas.Children.Add(label);
         }
-        foreach (var item in events)
+        foreach (var item in layout.Bookings)
         {
-            var top = (item.Start / 60d - startHour) * hourHeight;
-            var blockHeight = Math.Max(18, (item.End - item.Start) / 60d * hourHeight);
-            var color = Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B);
-            // A button, not a tapped border: the keyboard and Narrator reach the class, not only the pointer.
+            var course = CourseColor.ForCourse(item.Course);
+            var color = Color.FromArgb(255, course.R, course.G, course.B);
             var card = new Button
             {
                 Width = 200,
-                Height = blockHeight,
+                Height = RoomDayLayout.BlockHeight(item),
                 Background = new SolidColorBrush(highContrast
                     ? Chrome.SystemColor(UIElementType.ButtonFace, Color.FromArgb(255, 45, 45, 45))
                     : Color.FromArgb(46, color.R, color.G, color.B)),
@@ -597,23 +593,26 @@ internal sealed class RoomDayColumn : UserControl
                 IsTabStop = true,
                 Content = new TextBlock
                 {
-                    Text = item.Title,
+                    Text = item.Course.ToString(),
                     FontSize = 11,
                     TextWrapping = TextWrapping.Wrap,
                     IsTextScaleFactorEnabled = false,
                 },
             };
             AutomationProperties.SetAutomationId(card, "a11y-room-day-block");
-            AutomationProperties.SetName(card, ShellSpeech.RoomClassBlock(item.Title, TimeOfDay.RangeLabel(item.Start, item.End)));
+            AutomationProperties.SetName(card, ShellSpeech.RoomClassBlock(item.Course.ToString(), TimeOfDay.RangeLabel(item.Start, item.End)));
             Canvas.SetLeft(card, axis + 4);
-            Canvas.SetTop(card, top);
-            var course = item.Title;
-            card.Click += (_, _) =>
-            {
-                if (CourseKey.Parse(course) is CourseKey key) CourseWindow.Open(session, key);
-            };
+            Canvas.SetTop(card, layout.Top(item.Start));
+            card.GotFocus += (_, _) => card.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+            card.Click += (_, _) => openCourse(item.Course);
             canvas.Children.Add(card);
         }
-        Content = new ScrollViewer { Content = canvas, MaxHeight = 420 };
+        Content = new ScrollViewer
+        {
+            Content = canvas,
+            MaxHeight = 420,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
     }
 }

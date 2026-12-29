@@ -12,6 +12,7 @@ public sealed class CatalogSession
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, CatalogIndex> _indexes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _latestRequest = new(StringComparer.Ordinal);
     private int _selection;
 
     public CatalogIndex? Index { get; private set; }
@@ -21,9 +22,14 @@ public sealed class CatalogSession
     public string? Warning { get; private set; }
 
     /// <summary>Starts a selection. Every earlier one is superseded.</summary>
-    public int Begin()
+    public int Begin(string? termCode = null)
     {
-        lock (_gate) return ++_selection;
+        lock (_gate)
+        {
+            var selection = ++_selection;
+            if (termCode is not null) _latestRequest[termCode] = selection;
+            return selection;
+        }
     }
 
     public bool IsCurrent(int selection)
@@ -31,23 +37,43 @@ public sealed class CatalogSession
         lock (_gate) return selection == _selection;
     }
 
+    /// <summary>The displayed index can still belong to the previous selection during a download.</summary>
+    public bool IsSelected(string code)
+    {
+        lock (_gate) return Index?.Term.Code == code && _latestRequest.GetValueOrDefault(code) == _selection;
+    }
+
     public CatalogIndex? IndexFor(string? termCode)
     {
         lock (_gate) return termCode is not null && _indexes.TryGetValue(termCode, out var index) ? index : null;
     }
 
-    /// <summary>Keeps the catalog in memory, and shows it only if this is still the newest selection.</summary>
-    public bool Publish(int selection, CatalogIndex index)
+    /// <summary>Only the newest request for this term may update its cache. Only the newest selection may show it.</summary>
+    public bool Publish(int selection, CatalogIndex index, bool saveDownload = false)
     {
         lock (_gate)
         {
-            _indexes[index.Term.Code] = index;
+            var code = index.Term.Code;
+            if (_latestRequest.TryGetValue(code, out var latest) && selection < latest) return false;
+            _latestRequest[code] = selection;
+            if (saveDownload) TermCatalogCache.Save(index.Catalog);
+            _indexes[code] = index;
             if (selection != _selection) return false;
             Index = index;
             Term = index.Term;
             Error = null;
             Warning = null;
             return true;
+        }
+    }
+
+    /// <summary>A full download may have replaced this catalog while course details were loading.</summary>
+    public void SaveIfCurrent(TermCatalog catalog)
+    {
+        lock (_gate)
+        {
+            if (_indexes.TryGetValue(catalog.Term.Code, out var index) && ReferenceEquals(index.Catalog, catalog))
+                TermCatalogCache.Save(catalog);
         }
     }
 

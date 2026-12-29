@@ -65,7 +65,8 @@ public static class TermCatalogCache
         BannerClient? client = null,
         Action<int, int>? progress = null,
         IReadOnlyDictionary<CourseKey, Course>? knowledge = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool saveToCache = true)
     {
         client ??= BannerClient.Shared;
         var sections = await client.FetchAllSectionsAsync(term.Code, progress: progress, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -74,7 +75,8 @@ public static class TermCatalogCache
         var attributes = await client.FetchAttributesAsync(term.Code, cancellationToken).ConfigureAwait(false);
         knowledge ??= LocalKnowledge(term.Code);
         var catalog = CatalogBuilder.Merge(TryLoad(term.Code), sections, term, subjects, campuses, attributes, knowledge: knowledge);
-        Save(catalog);
+        // A session defers this write until it can publish the index under the same lock.
+        if (saveToCache) Save(catalog);
         return catalog;
     }
 }

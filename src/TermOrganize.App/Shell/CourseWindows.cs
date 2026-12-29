@@ -274,7 +274,7 @@ internal static class CourseDetail
         // A full reload during these requests already saved a newer catalog for this term.
         if (!changed || !ReferenceEquals(session.IndexFor(term)?.Catalog, index.Catalog)) return;
         index.Catalog.RecomputePostreqs();
-        try { TermCatalogCache.Save(index.Catalog); } catch (Exception) { }
+        try { session.SaveIfCurrent(index.Catalog); } catch (Exception) { }
     }
 
     private static (Course? Course, string? TermCode) FindLocalCourse(AppSession session, CourseKey key)

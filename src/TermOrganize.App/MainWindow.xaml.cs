@@ -245,31 +245,28 @@ public sealed partial class MainWindow : Window
         if (Host.Children.FirstOrDefault() is WatchPage watch) watch.Show();
     }
 
-    internal async Task OpenWatchAsync(WatchItem item)
+    internal Task OpenWatchAsync(WatchItem item) =>
+        App.Session.OpenWatchAsync(item, SelectWatchTermAsync,
+            () => CourseWindow.Open(App.Session, item.CourseKey, item.TermCode));
+
+    private Task<bool> SelectWatchTermAsync(string code)
     {
-        var session = App.Session;
-        if (session.Index?.Term.Code != item.TermCode)
+        var choice = TermPicker.Items.OfType<TermChoice>().FirstOrDefault(row => row.Term.Code == code);
+        if (choice is null)
         {
-            var choice = TermPicker.Items.OfType<TermChoice>().FirstOrDefault(row => row.Term.Code == item.TermCode);
-            if (choice is null)
-            {
-                SetStatus($"Term {item.TermCode} is unavailable.");
-                return;
-            }
-            _fillingTerms = true;
-            TermPicker.SelectedItem = choice;
-            _fillingTerms = false;
-            // The picker may have moved on while this term downloaded.
-            if (!await SelectTermAsync(choice)) return;
+            SetStatus($"Term {code} is unavailable.");
+            return Task.FromResult(false);
         }
-        if (session.Index?.Term.Code == item.TermCode) CourseWindow.Open(session, item.CourseKey, item.TermCode);
+        _fillingTerms = true;
+        try { TermPicker.SelectedItem = choice; }
+        finally { _fillingTerms = false; }
+        return SelectTermAsync(choice);
     }
 
     /// <summary>False when a later selection replaced this one.</summary>
     private async Task<bool> SelectTermAsync(TermChoice choice)
     {
         var generation = ++_termGeneration;
-        App.Session.Store.ReplacePreferences(CopyPrefs(prefs => prefs.SelectedTermCode = choice.Term.Code));
         var current = await App.Session.SelectAsync(choice.Term, progress: text => DispatcherQueue.TryEnqueue(() =>
         {
             if (generation == _termGeneration) SetStatus(text);
@@ -296,13 +293,6 @@ public sealed partial class MainWindow : Window
         // A failed reload keeps the current page and says why in the status line.
         SetStatus(App.Session.Warning ?? "");
         if (App.Session.Warning is null) Show(_area);
-    }
-
-    private AppPreferences CopyPrefs(Action<AppPreferences> change)
-    {
-        var prefs = App.Session.Store.Preferences;
-        change(prefs);
-        return prefs;
     }
 
     private sealed class TermChoice(Term term)

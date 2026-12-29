@@ -20,6 +20,79 @@ public sealed class CatalogRecoveryTests : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
+    private static TermCatalog Snapshot(string code, string crn) => new()
+    {
+        Term = new Term(code, "Test term"),
+        Sections = [new CourseSection { Crn = crn, Subject = "CS", Number = "3000" }],
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpeningAWatchInTheDisplayedTermSupersedesThePendingWatch(bool fail)
+    {
+        const string displayed = "202730";
+        TermCatalogCache.Save(Snapshot(displayed, "20001"));
+        var path = Path.Combine(_root, "UserData.json");
+        var pending = new TaskCompletionSource<TermCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new AppSession(new UserDataStore(path), (_, _, _) => pending.Task);
+        var picker = displayed;
+        var opened = new List<string>();
+        Task<bool> Pick(string code)
+        {
+            picker = code;
+            return session.SelectAsync(new Term(code, "Test term"));
+        }
+        Task Open(string code) => session.OpenWatchAsync(new WatchItem { TermCode = code }, Pick, () => opened.Add(code));
+
+        Assert.True(await Pick(displayed));
+        var first = Open(Code);
+        Assert.False(first.IsCompleted);
+        Assert.Equal(Code, picker);
+        Assert.Equal(displayed, session.Index!.Term.Code);
+        await Open(displayed);
+        Assert.Equal(displayed, picker);
+        Assert.Equal(displayed, new UserDataStore(path).Preferences.SelectedTermCode);
+        if (fail) pending.SetException(new IOException("offline"));
+        else pending.SetResult(Snapshot(Code, "10001"));
+        await first;
+
+        Assert.Equal(displayed, Assert.Single(opened));
+        Assert.Equal(displayed, session.Index!.Term.Code);
+        Assert.Equal(displayed, new UserDataStore(path).Preferences.SelectedTermCode);
+        Assert.Null(session.Error);
+        Assert.Null(session.Warning);
+    }
+
+    [Fact]
+    public async Task OlderDownloadOfTheSameTermCannotReplaceTheIndexLookupOrCache()
+    {
+        var older = new TaskCompletionSource<TermCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newer = new TaskCompletionSource<TermCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var downloads = new Queue<Task<TermCatalog>>([older.Task, newer.Task]);
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => downloads.Dequeue());
+        var term = new Term(Code, "Summer");
+        var first = session.SelectAsync(term, force: true);
+        var second = session.SelectAsync(term, force: true);
+        newer.SetResult(Snapshot(Code, "10002"));
+        Assert.True(await second);
+        var stale = Snapshot(Code, "10001");
+        older.SetResult(stale);
+        Assert.False(await first);
+        Assert.Same(session.Index, session.IndexFor(Code));
+        Assert.NotNull(session.Index!.Section("10002"));
+        Assert.Null(session.IndexFor(Code)!.Section("10001"));
+        Assert.Equal("10002", Assert.Single(TermCatalogCache.TryLoad(Code)!.Sections).Crn);
+
+        session.SaveIfCurrent(stale);
+        Assert.Equal("10002", Assert.Single(TermCatalogCache.TryLoad(Code)!.Sections).Crn);
+        Assert.True(session.RefreshCourse(Code, new CourseKey("CS", "4000"),
+            [new BannerSection { CourseReferenceNumber = "10003", Subject = "CS", CourseNumber = "4000" }]));
+        Assert.NotNull(session.Index!.Section("10002"));
+        Assert.Null(session.Index.Section("10001"));
+    }
+
     [Fact]
     public void UsesFirstReadableMatchingSnapshotInFormatOrder()
     {

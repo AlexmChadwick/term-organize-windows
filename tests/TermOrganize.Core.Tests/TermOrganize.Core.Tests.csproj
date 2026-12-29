@@ -20,6 +20,8 @@
     <None Include="..\..\src\TermOrganize.Core\Catalog\term-202730.catalog" Link="Catalog\term-202730.catalog" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Exercise the window's session without loading WinUI. -->
+    <Compile Include="..\..\src\TermOrganize.App\Session.cs" Link="Session.cs" />
     <ProjectReference Include="..\..\src\TermOrganize.Core\TermOrganize.Core.csproj" />
   </ItemGroup>
 </Project>

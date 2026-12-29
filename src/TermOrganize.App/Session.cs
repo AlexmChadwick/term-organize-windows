@@ -8,8 +8,9 @@ namespace TermOrganize;
 public sealed class AppSession
 {
     private readonly CatalogSession _catalogs = new();
+    private readonly Func<Term, Action<int, int>, CancellationToken, Task<TermCatalog>> _download;
 
-    public UserDataStore Store { get; } = new();
+    public UserDataStore Store { get; }
     public CatalogIndex? Index => _catalogs.Index;
     public Term? Term => _catalogs.Term;
     public string? Error => _catalogs.Error;
@@ -20,7 +21,14 @@ public sealed class AppSession
     /// <summary>Increments when UserData.json is reloaded after another process writes it.</summary>
     public int ExternalDataRevision { get; private set; }
 
-    public AppSession()
+    internal AppSession(UserDataStore store, Func<Term, Action<int, int>, CancellationToken, Task<TermCatalog>> download)
+    {
+        Store = store;
+        _download = download;
+    }
+
+    public AppSession() : this(new UserDataStore(), (term, progress, token) =>
+        TermCatalogCache.DownloadAsync(term, progress: progress, cancellationToken: token, saveToCache: false))
     {
         try { Store.WatchForExternalEdits(); }
         catch (Exception) { /* save-time merge still protects the file */ }
@@ -48,6 +56,12 @@ public sealed class AppSession
 
     public void RememberTerms(IReadOnlyList<Term> terms) => KnownTerms = terms;
 
+    internal async Task OpenWatchAsync(WatchItem item, Func<string, Task<bool>> selectTerm, Action open)
+    {
+        if (!_catalogs.IsSelected(item.TermCode) && !await selectTerm(item.TermCode)) return;
+        if (_catalogs.IsSelected(item.TermCode)) open();
+    }
+
     /// <summary>
     /// Switches to a Banner term. A term already in memory, in the download cache, or
     /// bundled with the app opens immediately. Anything else is downloaded and kept.
@@ -55,7 +69,12 @@ public sealed class AppSession
     /// </summary>
     public async Task<bool> SelectAsync(Term term, bool force = false, Action<string>? progress = null, CancellationToken cancellationToken = default)
     {
-        var selection = _catalogs.Begin();
+        var selection = _catalogs.Begin(term.Code);
+        if (!force && Store.Preferences.SelectedTermCode != term.Code)
+        {
+            Store.Preferences.SelectedTermCode = term.Code;
+            Store.ReplacePreferences(Store.Preferences);
+        }
         if (!force && _catalogs.IndexFor(term.Code) is CatalogIndex loaded) return Publish(selection, loaded);
         if (!force)
         {
@@ -73,11 +92,11 @@ public sealed class AppSession
         progress?.Invoke($"Downloading {term.Name}\u2026");
         try
         {
-            var catalog = await TermCatalogCache.DownloadAsync(
+            var catalog = await _download(
                 term,
-                progress: (done, total) => progress?.Invoke(total <= 0 ? $"Downloading {term.Name}\u2026" : $"Downloading {term.Name}\u2026 {done:N0} sections"),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            return Publish(selection, CatalogIndex.Build(catalog));
+                (done, total) => progress?.Invoke(total <= 0 ? $"Downloading {term.Name}\u2026" : $"Downloading {term.Name}\u2026 {done:N0} sections"),
+                cancellationToken).ConfigureAwait(false);
+            return Publish(selection, CatalogIndex.Build(catalog), saveDownload: true);
         }
         catch (Exception ex)
         {
@@ -96,6 +115,8 @@ public sealed class AppSession
 
     /// <summary>One term's catalog, whether or not it is the selected term.</summary>
     public CatalogIndex? IndexFor(string? termCode) => _catalogs.IndexFor(termCode);
+
+    public void SaveIfCurrent(TermCatalog catalog) => _catalogs.SaveIfCurrent(catalog);
 
     /// <summary>
     /// Replaces one course's sections in one term with a live Banner response and rebuilds the lookup tables.
@@ -137,9 +158,9 @@ public sealed class AppSession
         return BundledCatalog.Load();
     }
 
-    private bool Publish(int selection, CatalogIndex index)
+    private bool Publish(int selection, CatalogIndex index, bool saveDownload = false)
     {
-        if (!_catalogs.Publish(selection, index)) return false;
+        if (!_catalogs.Publish(selection, index, saveDownload)) return false;
         Changed?.Invoke();
         ClampCredits();
         return true;

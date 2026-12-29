@@ -17,5 +17,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.10" />
     <PackageReference Include="ModelContextProtocol" Version="2.2.0" />
+    <!-- Keep the patched JSON reader until the hosting and MCP dependencies require it. -->
+    <PackageReference Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 </Project>

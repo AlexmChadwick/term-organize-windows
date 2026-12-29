@@ -71,22 +71,9 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
     {
         try
         {
-            var line = JsonSerializer.Serialize(UpNextLines.FromDisk());
-            var template = $$"""
-            {
-              "type": "AdaptiveCard",
-              "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-              "version": "1.5",
-              "body": [
-                { "type": "TextBlock", "text": "Up Next", "weight": "Bolder", "size": "Medium", "color": "Attention" },
-                { "type": "TextBlock", "text": {{line}}, "wrap": true, "size": "Large" },
-                { "type": "TextBlock", "text": "From your primary schedule. Unofficial, and not affiliated with Northeastern.", "wrap": true, "isSubtle": true, "size": "Small" }
-              ]
-            }
-            """;
             var update = new WidgetUpdateRequestOptions(widgetId)
             {
-                Template = template,
+                Template = CardTemplate(UpNextLines.ModelFromDisk()),
                 Data = "{}",
                 CustomState = "",
             };
@@ -96,6 +83,46 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
         {
             // A failed push leaves the last card. The tray flyout is still there.
         }
+    }
+
+    /// <summary>Today rows on the card. The provider API does not expose the widget size, so a fixed cap keeps the small widget fitting.</summary>
+    private const int MaxCardRows = 3;
+
+    /// <summary>
+    /// The adaptive card: separate text blocks with a size hierarchy instead of one large
+    /// block, so the small and medium widgets both fit and the unofficial notice stays
+    /// visible. Past rows read subtle and the current row bold, on top of the ", finished"
+    /// and ", in progress" markers in the row text. Every text is JSON-encoded before it
+    /// enters the card.
+    /// </summary>
+    private static string CardTemplate(UpNextMenu.Model model)
+    {
+        var blocks = new List<string> { TextBlock("Up Next", size: "Medium", weight: "Bolder", color: "Attention") };
+        if (model.Header.Length > 0)
+            blocks.Add(TextBlock(model.Header, size: "Small", subtle: true));
+        foreach (var line in model.Lines)
+            blocks.Add(TextBlock(line));
+        foreach (var row in model.Today.Take(MaxCardRows))
+            blocks.Add(TextBlock(row.DisplayText, size: "Small", subtle: row.IsPast, weight: row.IsCurrent ? "Bolder" : null));
+        blocks.Add(TextBlock("From your primary schedule. Unofficial, and not affiliated with Northeastern.", size: "Small", subtle: true));
+        return $$"""
+        {
+          "type": "AdaptiveCard",
+          "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+          "version": "1.5",
+          "body": [{{string.Join(",\n          ", blocks)}}]
+        }
+        """;
+    }
+
+    private static string TextBlock(string text, string? size = null, string? weight = null, string? color = null, bool subtle = false)
+    {
+        var properties = new List<string> { $"\"text\": {JsonSerializer.Serialize(text)}", "\"wrap\": true" };
+        if (size is not null) properties.Add($"\"size\": \"{size}\"");
+        if (weight is not null) properties.Add($"\"weight\": \"{weight}\"");
+        if (color is not null) properties.Add($"\"color\": \"{color}\"");
+        if (subtle) properties.Add("\"isSubtle\": true");
+        return $"{{ \"type\": \"TextBlock\", {string.Join(", ", properties)} }}";
     }
 }
 
@@ -121,15 +148,15 @@ internal static class UpNextLines
         return UpNextMenu.Build(plan, index, termName, now).Text;
     }
 
-    /// <summary>The widget card text, read from disk by the widget host process.</summary>
-    public static string FromDisk()
+    /// <summary>The widget card model, read from disk by the widget host process.</summary>
+    public static UpNextMenu.Model ModelFromDisk()
     {
         try
         {
             var store = new UserDataStore();
             var now = TermCalendar.Now();
             var plan = ActivePlan.Primary(store.Plans, now);
-            if (plan is null) return UpNextMenu.Build(null, null, null, now).Text;
+            if (plan is null) return UpNextMenu.Build(null, null, null, now);
             TermCatalog? catalog = null;
             try { catalog = TermCatalogCache.TryLoad(plan.TermCode); }
             catch (Exception) { catalog = null; }
@@ -142,15 +169,15 @@ internal static class UpNextLines
             {
                 string? name = null;
                 foreach (var term in BundledCatalog.BundledTerms())
-                    if (term.Code == plan.TermCode) name = term.Name;
-                return UpNextMenu.Build(plan, null, name, now).Text;
+                    if (term.Code == plan.TermCode) name = term.ShortName;
+                return UpNextMenu.Build(plan, null, name, now);
             }
             var index = CatalogIndex.Build(catalog);
-            return UpNextMenu.Build(plan, index, index.Term.Name, now).Text;
+            return UpNextMenu.Build(plan, index, null, now);
         }
         catch (Exception)
         {
-            return "Up Next couldn\u2019t read the schedule.";
+            return new UpNextMenu.Model(UpNextMenu.Kind.DataUnavailable, "", ["Up Next couldn\u2019t read the schedule."], []);
         }
     }
 }

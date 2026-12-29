@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
     private int _shownDataRevision;
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _seatAlert = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _upNextTimer;
     private TaskbarIcon? _tray;
 
@@ -152,7 +153,21 @@ public sealed partial class MainWindow : Window
         Show(tag);
     }
 
-    public void SetUpNext(string text) => _upNext.Text = text;
+    /// <summary>
+    /// A seat alert shows on its own line above Up Next, so the one-minute tick never
+    /// overwrites it. It clears when the user opens the app or the watchlist.
+    /// </summary>
+    public void SetSeatAlert(string text)
+    {
+        _seatAlert.Text = text;
+        _seatAlert.Visibility = Visibility.Visible;
+    }
+
+    private void ClearSeatAlert()
+    {
+        _seatAlert.Text = "";
+        _seatAlert.Visibility = Visibility.Collapsed;
+    }
 
     public void SetStatus(string text) =>
         Disclaimer.Text = string.IsNullOrWhiteSpace(text)
@@ -162,6 +177,7 @@ public sealed partial class MainWindow : Window
     private void Show(string tag)
     {
         _area = tag;
+        if (tag == "watch") ClearSeatAlert();
         _shownIndex = App.Session.Index;
         _shownError = App.Session.Error;
         _shownDataRevision = App.Session.ExternalDataRevision;
@@ -924,6 +940,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowWindow(object sender, RoutedEventArgs e)
     {
+        ClearSeatAlert();
         AppWindow.Show();
         Activate();
     }
@@ -977,6 +994,7 @@ public sealed partial class MainWindow : Window
     {
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(new TextBlock { Text = "Up Next", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        panel.Children.Add(_seatAlert);
         panel.Children.Add(_upNext);
         var open = new Button { Content = "Open Term Organize", HorizontalAlignment = HorizontalAlignment.Left };
         open.Click += ShowWindow;

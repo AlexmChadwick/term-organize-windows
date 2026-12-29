@@ -59,13 +59,21 @@ public class UserDataStoreTests
 public class BannerSmokeTests
 {
     [Fact]
-    public void PublicClientsIdentifyTheCurrentRelease()
+    public async Task PublicClientsIdentifyTheCurrentRelease()
     {
         using var banner = BannerTermList.Create();
         using var catalog = ProgramCatalogClient.Create();
+        string? agent = null;
+        using var client = new BannerClient(new BannerHandler(request =>
+        {
+            agent = request.Headers.UserAgent.ToString();
+            return BannerHandler.Reply("[]");
+        }));
+        await client.FetchTermsAsync();
         var version = typeof(LegalText).Assembly.GetName().Version!.ToString(3);
         Assert.Equal($"TermOrganize/{version}", banner.DefaultRequestHeaders.UserAgent.ToString());
         Assert.Equal($"TermOrganize/{version}", catalog.DefaultRequestHeaders.UserAgent.ToString());
+        Assert.Equal($"TermOrganize/{version}", agent);
     }
 
     [SkippableFact]

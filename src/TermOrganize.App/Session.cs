@@ -110,6 +110,38 @@ public sealed class AppSession
         _indexes.Values.OrderByDescending(index => index.Term.Code, StringComparer.Ordinal).ToList();
 
     /// <summary>
+    /// The index for a term kept in memory, in the download cache, or bundled with the app,
+    /// without changing the term on screen. Up Next uses it for the active plan's term, so
+    /// planning next semester never hides today's classes.
+    /// </summary>
+    public CatalogIndex? IndexForTerm(string code)
+    {
+        if (_indexes.TryGetValue(code, out var loaded)) return loaded;
+        TermCatalog? catalog = null;
+        try { catalog = TermCatalogCache.TryLoad(code); }
+        catch (Exception) { catalog = null; }
+        if (catalog is null)
+        {
+            try { catalog = BundledCatalog.TryLoad(code); }
+            catch (Exception) { catalog = null; }
+        }
+        if (catalog is null) return null;
+        var index = CatalogIndex.Build(catalog);
+        _indexes[code] = index;
+        return index;
+    }
+
+    /// <summary>The display name of a known term, for messages about a term that is not loaded.</summary>
+    public string? TermName(string code)
+    {
+        foreach (var term in KnownTerms)
+            if (term.Code == code) return term.Name;
+        foreach (var term in BundledCatalog.BundledTerms())
+            if (term.Code == code) return term.Name;
+        return null;
+    }
+
+    /// <summary>
     /// Replaces one course's sections with a live Banner response and rebuilds the lookup tables.
     /// Seat counts, schedules, and rooms then see the same sections.
     /// False when an empty response left the known sections in place.

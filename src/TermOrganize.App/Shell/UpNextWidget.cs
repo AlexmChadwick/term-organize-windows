@@ -101,50 +101,45 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
 
 internal static class UpNextLines
 {
-    public static string Current(UserDataStore store, CatalogIndex? index, DateTime now)
+    /// <summary>
+    /// The tray flyout text: the next class of the active My Schedule plan, chosen by term
+    /// window rather than by the term being browsed, so planning next semester never hides
+    /// today's classes.
+    /// </summary>
+    public static string Current(AppSession session, DateTime now)
     {
-        var term = index?.Term;
-        var plan = term is null ? null : store.PrimaryPlan(term.Code);
-        if (index is null || plan is null || term is null)
-            return "No class on the calendar yet. Pick sections in a schedule.";
-        var minutes = now.Hour * 60 + now.Minute;
-        var today = (int)now.DayOfWeek;
-        string? next = null;
-        var best = int.MaxValue;
-        foreach (var crn in plan.SelectedCRNs)
-        {
-            var section = index.Section(crn);
-            if (section is null) continue;
-            foreach (var meeting in section.WeeklyMeetings)
-            {
-                if (meeting.Start is not int start || !meeting.Days.Contains(today)) continue;
-                var delta = start >= minutes - 60 ? start - minutes : start + 24 * 60 - minutes;
-                if (delta < best)
-                {
-                    best = delta;
-                    next = $"{section.CourseKey} \u00b7 {meeting.Days.CompactLabel} {meeting.TimeLabel} \u00b7 {meeting.LocationLabel}";
-                }
-            }
-        }
-        return next ?? "Nothing else today.";
+        var plan = ActivePlan.Primary(session.Store.Plans, now);
+        var index = plan is null ? null : session.IndexForTerm(plan.TermCode);
+        var termName = plan is null ? null : index?.Term.Name ?? session.TermName(plan.TermCode);
+        return UpNextMenu.Build(plan, index, termName, now).Text;
     }
 
+    /// <summary>The widget card text, read from disk by the widget host process.</summary>
     public static string FromDisk()
     {
         try
         {
             var store = new UserDataStore();
-            var code = store.Preferences.SelectedTermCode;
-            if (string.IsNullOrEmpty(code))
-                return "No class on the calendar yet. Pick sections in a schedule.";
+            var now = TermCalendar.Now();
+            var plan = ActivePlan.Primary(store.Plans, now);
+            if (plan is null) return UpNextMenu.Build(null, null, null, now).Text;
             TermCatalog? catalog = null;
-            try { catalog = TermCatalogCache.TryLoad(code); } catch (Exception) { catalog = null; }
+            try { catalog = TermCatalogCache.TryLoad(plan.TermCode); }
+            catch (Exception) { catalog = null; }
             if (catalog is null)
             {
-                try { catalog = BundledCatalog.TryLoad(code); }
+                try { catalog = BundledCatalog.TryLoad(plan.TermCode); }
                 catch (Exception) { catalog = null; }
             }
-            return Current(store, catalog is null ? null : CatalogIndex.Build(catalog), TermCalendar.Now());
+            if (catalog is null)
+            {
+                string? name = null;
+                foreach (var term in BundledCatalog.BundledTerms())
+                    if (term.Code == plan.TermCode) name = term.Name;
+                return UpNextMenu.Build(plan, null, name, now).Text;
+            }
+            var index = CatalogIndex.Build(catalog);
+            return UpNextMenu.Build(plan, index, index.Term.Name, now).Text;
         }
         catch (Exception)
         {

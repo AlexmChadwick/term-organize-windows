@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 using H.NotifyIcon;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -33,6 +34,7 @@ public sealed partial class MainWindow : Window
     private int _shownDataRevision;
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
+    private DispatcherQueueTimer? _upNextTimer;
     private TaskbarIcon? _tray;
 
     public MainWindow()
@@ -62,7 +64,11 @@ public sealed partial class MainWindow : Window
         // Only the title text is the drag region. The term box and theme button stay real controls.
         SetTitleBar(DragRegion);
         Root.SizeChanged += (_, _) => SyncChromeMetrics();
-        Activated += (_, _) => SyncCaptionSpacer();
+        Activated += (_, _) =>
+        {
+            SyncCaptionSpacer();
+            StartUpNextTicker();
+        };
         AppWindow.Closing += (_, args) =>
         {
             if (_exiting) return;
@@ -935,9 +941,37 @@ public sealed partial class MainWindow : Window
 
     public void RefreshUpNext()
     {
-        var session = App.Session;
-        var line = UpNextLines.Current(session.Store, session.Index, TermCalendar.Now());
-        _upNext.Text = line == "Nothing else today." ? "Nothing else today. The tray flyout is Up Next." : line;
+        try
+        {
+            _upNext.Text = UpNextLines.Current(App.Session, TermCalendar.Now());
+        }
+        catch (Exception)
+        {
+            // Up Next is a convenience. A failure here must not break the chrome refresh.
+        }
+    }
+
+    /// <summary>
+    /// The Mac menu bar extra ticks every minute, so "in 25 min" stays honest. The timer
+    /// starts on the first activation, when the window's dispatcher queue exists.
+    /// </summary>
+    private void StartUpNextTicker()
+    {
+        if (_upNextTimer is not null) return;
+        try
+        {
+            _upNextTimer = DispatcherQueue.CreateTimer();
+            _upNextTimer.Interval = TimeSpan.FromMinutes(1);
+            _upNextTimer.Tick += (_, _) =>
+            {
+                if (!_exiting) RefreshUpNext();
+            };
+            _upNextTimer.Start();
+        }
+        catch (Exception)
+        {
+            // Without the ticker the flyout still refreshes on navigation and plan edits.
+        }
     }
 
     private TaskbarIcon BuildTray()

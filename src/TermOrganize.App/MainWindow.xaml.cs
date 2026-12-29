@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 using H.NotifyIcon;
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -34,7 +33,7 @@ public sealed partial class MainWindow : Window
     private int _shownDataRevision;
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
-    private DispatcherQueueTimer? _upNextTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _upNextTimer;
     private TaskbarIcon? _tray;
 
     public MainWindow()

@@ -17,10 +17,21 @@ public static class UpNextMenu
         NoClasses,
         NoSchedule,
         DataUnavailable,
+        Loading,
     }
 
     /// <summary>One of today's classes, so a host can dim past rows and mark the current one.</summary>
-    public sealed record TodayRow(string Text, bool IsPast, bool IsCurrent);
+    public sealed record TodayRow(string Text, bool IsPast, bool IsCurrent)
+    {
+        /// <summary>
+        /// The row as the hosts show it. Past and current classes carry the state the Mac
+        /// speaks (", finished", ", in progress"), so a plain text flyout and a screen
+        /// reader tell them apart where the Mac dims and highlights the row instead.
+        /// </summary>
+        public string DisplayText => IsCurrent
+            ? Text + ", in progress"
+            : IsPast ? Text + ", finished" : Text;
+    }
 
     /// <summary>
     /// Header names the term and the plan. Lines is the card or the state message and ends
@@ -36,7 +47,7 @@ public static class UpNextMenu
                 var parts = new List<string>();
                 if (Header.Length > 0) parts.Add(Header);
                 parts.AddRange(Lines);
-                foreach (var row in Today) parts.Add(row.Text);
+                foreach (var row in Today) parts.Add(row.DisplayText);
                 return string.Join("\n", parts);
             }
         }
@@ -45,30 +56,38 @@ public static class UpNextMenu
     /// <summary>
     /// The Up Next content for a plan and the catalog index of its term. A null plan means
     /// no schedule is marked as My Schedule; a null index means the term's course data is
-    /// not on this PC. <paramref name="termName"/> names the plan's term in the header and
-    /// is used only when the index is missing.
+    /// not on this PC. The header names the term with the index's short name, as the Mac
+    /// menu does, and falls back to <paramref name="termName"/> when the index is missing.
     /// </summary>
     public static Model Build(SchedulePlan? plan, CatalogIndex? index, string? termName, DateTime now)
     {
-        var header = plan is null
-            ? ""
-            : string.Join(" \u00b7 ", new[] { termName, plan.Name }.Where(part => !string.IsNullOrEmpty(part)));
         if (plan is null)
             return new Model(Kind.NoSchedule, "", ["No Schedule Yet", "Mark a schedule as My Schedule to see its classes here."], []);
-        if (index is null || index.Term.Code != plan.TermCode)
+        // An index for another term names nothing here: the plan's term data is missing.
+        var usable = index is not null && index.Term.Code == plan.TermCode ? index : null;
+        var header = HeaderFor(plan, usable, termName);
+        if (usable is null)
             return new Model(Kind.DataUnavailable, header, DataUnavailableLines(), []);
-        switch (UpNext.Find(plan, index, now))
+        switch (UpNext.Find(plan, usable, now))
         {
             case UpNext.Result.TermEnded:
-                return new Model(Kind.TermEnded, header, ["Term Complete", $"The last class day of {index.Term.ShortName} has passed."], []);
+                return new Model(Kind.TermEnded, header, ["Term Complete", $"The last class day of {usable.Term.ShortName} has passed."], []);
             case UpNext.Result.NoClasses:
                 return new Model(Kind.NoClasses, header, ["No Classes", $"{plan.Name} has no classes with fixed times."], []);
             case UpNext.Result.Class found:
-                return ClassModel(plan, index, found.Meeting, now, header);
+                return ClassModel(plan, usable, found.Meeting, now, header);
             default:
                 return new Model(Kind.DataUnavailable, header, DataUnavailableLines(), []);
         }
     }
+
+    /// <summary>The state while the plan's term catalog loads in the background.</summary>
+    public static Model Loading(SchedulePlan plan, string? termName) =>
+        new(Kind.Loading, HeaderFor(plan, null, termName), ["Loading schedule\u2026"], []);
+
+    /// <summary>The Mac header: the term's short name, else the given name, then the plan.</summary>
+    private static string HeaderFor(SchedulePlan plan, CatalogIndex? index, string? termName) =>
+        string.Join(" \u00b7 ", new[] { index?.Term.ShortName ?? termName, plan.Name }.Where(part => !string.IsNullOrEmpty(part)));
 
     private static string[] DataUnavailableLines() =>
         ["Course Data Unavailable", "The course data for this schedule\u2019s term isn\u2019t on this PC. Open Term Organize to download it."];

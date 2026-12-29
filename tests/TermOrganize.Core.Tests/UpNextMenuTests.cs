@@ -76,8 +76,10 @@ public class UpNextMenuTests
     [Fact]
     public void AnIndexForAnotherTermShowsCourseDataUnavailable()
     {
-        var model = UpNextMenu.Build(Plan("12345"), Index("202730", Section()), "Spring 2027", MondayNine);
+        // The other term's index names nothing: the header keeps the plan's own term name.
+        var model = UpNextMenu.Build(Plan("12345"), Index("202730", Section()), "Fall 2026", MondayNine);
         Assert.Equal(UpNextMenu.Kind.DataUnavailable, model.Kind);
+        Assert.Equal("Fall 2026 \u00b7 My Schedule", model.Header);
     }
 
     [Fact]
@@ -192,10 +194,96 @@ public class UpNextMenuTests
     }
 
     [Fact]
+    public void TheTextMarksPastAndCurrentRows()
+    {
+        // The hosts show Model.Text, so the past and current states must be visible in
+        // the text itself, as the Mac speaks ", finished" and ", in progress".
+        var index = CatalogIndex.Build(new TermCatalog
+        {
+            Term = new Term("202710", "Fall 2026 Semester"),
+            Courses = [new Course { Subject = "CS", Number = "3000", Title = "Algorithms and Data", MinCredits = 4, MaxCredits = 4 }],
+            Sections =
+            [
+                Section(start: 8 * 60, end: 9 * 60),
+                new CourseSection
+                {
+                    Crn = "12346",
+                    Subject = "CS",
+                    Number = "3000",
+                    Title = "Algorithms and Data",
+                    ClassType = "Lecture",
+                    Meetings = [new Meeting { Days = DaySet.Monday, Start = 10 * 60, End = 11 * 60, BuildingCode = "WVH", Room = "210" }],
+                },
+            ],
+        });
+        var plan = new SchedulePlan
+        {
+            Name = "My Schedule",
+            TermCode = "202710",
+            IsPrimary = true,
+            SelectedCRNs = ["12345", "12346"],
+            Courses = [new PlanCourse { Key = new CourseKey("CS", "3000") }],
+        };
+        var model = UpNextMenu.Build(plan, index, "Fall 2026", new DateTime(2026, 10, 12, 9, 30, 0));
+        Assert.Equal("8:00 AM CS 3000 Lecture WVH 210, finished", model.Today[0].DisplayText);
+        Assert.Equal("10:00 AM CS 3000 Lecture WVH 210", model.Today[1].DisplayText);
+        Assert.Contains("8:00 AM CS 3000 Lecture WVH 210, finished", model.Text);
+        Assert.DoesNotContain("10:00 AM CS 3000 Lecture WVH 210,", model.Text);
+
+        var current = UpNextMenu.Build(Plan("12345"), Index("202710", Section()), "Fall 2026", new DateTime(2026, 10, 12, 10, 15, 0));
+        Assert.Equal("10:00 AM CS 3000 Lecture WVH 210, in progress", Assert.Single(current.Today).DisplayText);
+        Assert.Contains("10:00 AM CS 3000 Lecture WVH 210, in progress", current.Text);
+    }
+
+    [Fact]
+    public void TheHeaderUsesTheIndexShortName()
+    {
+        // The Mac header reads term.shortName, so a present index names the term even
+        // when the caller passed no name.
+        var model = UpNextMenu.Build(Plan("12345"), Index("202710", Section()), null, MondayNine);
+        Assert.Equal("Fall 2026 \u00b7 My Schedule", model.Header);
+    }
+
+    [Fact]
     public void TheHeaderFallsBackToThePlanName()
     {
-        var model = UpNextMenu.Build(Plan("12345"), Index("202710", Section()), null, MondayNine);
+        var model = UpNextMenu.Build(Plan("12345"), null, null, MondayNine);
         Assert.Equal("My Schedule", model.Header);
+    }
+
+    [Fact]
+    public void TheHeaderShortensACollegeTermName()
+    {
+        // A CPS plan: the Mac header reads "Fall 2026 · My Schedule", not the full
+        // "Fall 2026 · CPS Quarter · My Schedule".
+        var index = CatalogIndex.Build(new TermCatalog
+        {
+            Term = new Term("202714", "Fall 2026 CPS Quarter"),
+            Courses = [new Course { Subject = "CS", Number = "3000", Title = "Algorithms and Data", MinCredits = 4, MaxCredits = 4 }],
+            Sections = [Section()],
+        });
+        var plan = new SchedulePlan
+        {
+            Name = "My Schedule",
+            TermCode = "202714",
+            IsPrimary = true,
+            SelectedCRNs = ["12345"],
+            Courses = [new PlanCourse { Key = new CourseKey("CS", "3000") }],
+        };
+        var model = UpNextMenu.Build(plan, index, "Fall 2026 CPS Quarter", MondayNine);
+        Assert.Equal(UpNextMenu.Kind.Class, model.Kind);
+        Assert.Equal("Fall 2026 \u00b7 My Schedule", model.Header);
+    }
+
+    [Fact]
+    public void TheLoadingStateNamesTheTermAndPlan()
+    {
+        var model = UpNextMenu.Loading(Plan("12345"), "Fall 2026");
+        Assert.Equal(UpNextMenu.Kind.Loading, model.Kind);
+        Assert.Equal("Fall 2026 \u00b7 My Schedule", model.Header);
+        Assert.Equal("Loading schedule\u2026", Assert.Single(model.Lines));
+        Assert.Empty(model.Today);
+        Assert.Contains("Loading schedule", model.Text);
     }
 
     [Fact]

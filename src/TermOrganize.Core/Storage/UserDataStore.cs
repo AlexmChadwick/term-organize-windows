@@ -360,7 +360,7 @@ public sealed class UserDataStore
         lock (_gate)
         {
             using var writer = LockFile() ?? throw new IOException("Another process is saving the watchlist.");
-            merged = FoldInDisk(out var unreadable);
+            merged = FoldInDisk(out _);
             outcome = WatchlistComparison.CompareFetched(Watchlist, live, requested, startedAt: startedAt);
             if (outcome.UpdatedIds.Count > 0)
             {
@@ -369,8 +369,9 @@ public sealed class UserDataStore
                 try
                 {
                     merged |= WriteHoldingLock(out var saved);
-                    // A file that is not UserData JSON is never replaced. The open window keeps the counts in memory.
-                    if (!saved && !unreadable) throw new IOException("The watchlist could not be saved.");
+                    // A file that is not UserData JSON is never replaced, so the check was not saved.
+                    // It changes nothing and raises no alert; the next check tries again.
+                    if (!saved) throw new IOException("The watchlist could not be saved.");
                 }
                 catch (Exception)
                 {

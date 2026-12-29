@@ -394,6 +394,24 @@ public class WatchlistTests
     }
 
     [Fact]
+    public async Task ACheckAgainstAnUnreadableFileRaisesNoAlertUntilTheFileRecovers()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        var saved = File.ReadAllBytes(path);
+        // Another process leaves bytes that are not UserData JSON. A save must not replace them.
+        File.WriteAllText(path, "not user data");
+        await Assert.ThrowsAsync<IOException>(() => SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1))));
+        Assert.Equal(0, store.Watchlist[0].LastSeatsRemaining);
+        Assert.Equal("not user data", File.ReadAllText(path));
+        File.WriteAllBytes(path, saved);
+        Assert.Single((await SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1)))).Alerts);
+        Assert.Equal(1, new UserDataStore(path).Watchlist[0].LastSeatsRemaining);
+    }
+
+    [Fact]
     public async Task SavesFromTwoStoresAtOnceKeepEveryWatch()
     {
         using var folder = new TemporaryFolder();

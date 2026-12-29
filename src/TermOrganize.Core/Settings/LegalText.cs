@@ -19,8 +19,8 @@ public static class LegalText
     public const string LicenseGrant = "Term Organize is free software: you can redistribute it and modify it under the terms of the GNU Affero General Public License, version 3, as published by the Free Software Foundation.";
     public const string NoWarranty = "This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.";
     public const string LicenseNotice = "You should have received a copy of the GNU Affero General Public License along with this program. If not, see https://www.gnu.org/licenses/.";
-    public const string SourceCodeUrl = "https://github.com/AlexmChadwick/Northeastern-Term-Organize";
-    public const string SourceOffer = "Term Organize is free software licensed under the GNU Affero General Public License v3.0. The Mac and iPhone app this Windows version was ported from is at " + SourceCodeUrl + ". The complete corresponding source for this Windows version is the repository you built or received it from.";
+    public const string SourceCodeUrl = "https://github.com/AlexmChadwick/term-organize-windows";
+    public const string SourceOffer = "Term Organize is free software under the GNU Affero General Public License v3.0. The Windows source code is available at " + SourceCodeUrl + ". See LICENSE and NOTICE.md in the app folder and third-party notices under Licenses.";
     public const string UnofficialNotice = "Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.";
     public const string PlatformName = "Windows";
     public const string SearchNeuSummary = "This app is an independent Windows adaptation of SearchNEU, the course search built by Sandbox at Northeastern University (sandboxnu). Portions of this app — including the Banner scraping logic, requisite parsing and schedule generation — are derived from SearchNEU's source code.";

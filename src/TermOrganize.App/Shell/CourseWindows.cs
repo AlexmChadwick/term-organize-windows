@@ -461,7 +461,12 @@ internal static class CourseDetail
         var watch = new Button { Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats", HorizontalAlignment = HorizontalAlignment.Left };
         watch.Click += (_, _) =>
         {
-            session.Store.ToggleWatch(section, title, term);
+            try { session.Store.ToggleWatch(section, title, term); }
+            catch (IOException ex)
+            {
+                App.Window?.SetStatus(ex.Message);
+                return;
+            }
             watch.Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats";
         };
         panel.Children.Add(watch);

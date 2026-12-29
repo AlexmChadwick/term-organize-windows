@@ -275,6 +275,23 @@ public sealed class PlanToolTests : IDisposable
     }
 
     [Fact]
+    public void AContendedPlanSaveReportsAStorageErrorAndLeavesTheFileAlone()
+    {
+        _write.create_plan("Existing", null);
+        var before = File.ReadAllBytes(_path);
+        using (new FileStream(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            var error = Assert.Throws<IOException>(() => _write.create_plan("Blocked", null));
+            var result = ToolErrors.FromException(error, "create_plan");
+            Assert.True(result.IsError);
+            Assert.Equal("storage_error", result.StructuredContent?.GetProperty("error").GetProperty("code").GetString());
+        }
+        Assert.Equal(before, File.ReadAllBytes(_path));
+        _write.create_plan("Retry", null);
+        Assert.Equal(2, new UserDataStore(_path).DegreePlans.Count);
+    }
+
+    [Fact]
     public void UnreadableFileIsStorageErrorAndIsNotReplaced()
     {
         File.WriteAllText(_path, "{");

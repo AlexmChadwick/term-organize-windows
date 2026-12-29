@@ -76,8 +76,8 @@ public static class UserDataMerge
     }
 
     /// <summary>
-    /// A seat check only refreshes counts, so it never brings back a watch the other side removed
-    /// and never hides the other side's alert choice.
+    /// Check results are separate from user edits. A new result cannot undo a removal
+    /// or overwrite the other side's alert choice.
     /// </summary>
     private static List<WatchItem> MergeWatchlist(List<WatchItem> baseline, List<WatchItem> local, List<WatchItem> disk)
     {

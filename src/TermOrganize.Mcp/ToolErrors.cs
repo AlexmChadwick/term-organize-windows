@@ -68,6 +68,8 @@ public static class ToolErrors
             ex = ex.InnerException;
         if (ex is ToolFailure failure)
             return Result(failure.Code, failure.Message);
+        if (ex is IOException or UnauthorizedAccessException)
+            return Result("storage_error", ex.Message);
         var name = string.IsNullOrWhiteSpace(toolName) ? "tool" : toolName;
         if (ex is McpProtocolException protocol && protocol.Message.Contains("Unknown tool", StringComparison.OrdinalIgnoreCase))
         {

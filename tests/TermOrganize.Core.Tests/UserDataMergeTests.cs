@@ -115,6 +115,45 @@ public class UserDataMergeTests
     }
 
     [Fact]
+    public void ExportToTheActiveFileMergesPendingChangesUnderTheWriterLock()
+    {
+        var path = TempFile();
+        try
+        {
+            var app = new UserDataStore(path);
+            new UserDataStore(path).CreatePlan("From MCP", "202710");
+            using (new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                Assert.Throws<IOException>(() => app.ExportTo(path));
+            app.ExportTo(path);
+            Assert.Equal("From MCP", Assert.Single(new UserDataStore(path).Plans).Name);
+        }
+        finally { Delete(path); }
+    }
+
+    [Fact]
+    public async Task WatcherClearsTheStoreOnDeletion()
+    {
+        var path = TempFile();
+        var app = new UserDataStore(path);
+        app.CreatePlan("Week", "202710");
+        var seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.ExternalEditApplied += () => seen.TrySetResult();
+        app.WatchForExternalEdits(TimeSpan.FromMilliseconds(40));
+        try
+        {
+            File.Delete(path);
+            await seen.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Empty(app.Plans);
+            Assert.False(File.Exists(path));
+        }
+        finally
+        {
+            app.StopWatching();
+            Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task WatcherReloadsAnOutsideWrite()
     {
         var path = TempFile();
@@ -144,5 +183,6 @@ public class UserDataMergeTests
         if (File.Exists(path)) File.Delete(path);
         if (File.Exists(path + ".bak")) File.Delete(path + ".bak");
         if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp");
+        File.Delete(path + ".lock");
     }
 }

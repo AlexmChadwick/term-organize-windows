@@ -398,6 +398,59 @@ public class WatchlistTests
     }
 
     [Fact]
+    public void AnUnwatchThatTimesOutLeavesTheWatchIntactUntilRetry()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var writer = new UserDataStore(path);
+        writer.Watch(Section("12345", 0), "A", "202710");
+        var window = new UserDataStore(path);
+        var saved = File.ReadAllBytes(path);
+        var changes = 0;
+        window.DidChange = () => changes++;
+        using (new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.Throws<IOException>(() => window.Unwatch("12345", "202710"));
+            Assert.Equal(saved, File.ReadAllBytes(path));
+            Assert.False(File.Exists(path + ".tmp"));
+        }
+        Assert.Equal(0, changes);
+        Assert.Single(window.Watchlist);
+        Assert.Single(new UserDataStore(path).Watchlist);
+
+        writer.CreatePlan("Week", "202710");
+        window.Unwatch("12345", "202710");
+        Assert.Equal(1, changes);
+        var reloaded = new UserDataStore(path);
+        Assert.Empty(reloaded.Watchlist);
+        Assert.Equal("Week", Assert.Single(reloaded.Plans).Name);
+    }
+
+    [Fact]
+    public async Task ACheckCannotRecreateAUserFileDeletedDuringFetch()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.CreatePlan("Week", "202710");
+        store.Watch(Section("12345", 0), "A", "202710");
+        var saves = 0;
+        store.DidChange = () => saves++;
+        var outcome = await SeatCheckService.RunAsync(store, (_, _, _) =>
+        {
+            File.Delete(path);
+            return Found(Section("12345", 1));
+        });
+
+        Assert.Empty(outcome.Alerts);
+        Assert.Empty(outcome.UpdatedIds);
+        Assert.Empty(store.Watchlist);
+        Assert.Empty(store.Plans);
+        Assert.Equal(0, saves);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
     public async Task ACheckThatCannotSaveRaisesNoAlertUntilItCan()
     {
         using var folder = new TemporaryFolder();
@@ -421,6 +474,7 @@ public class WatchlistTests
         // Another process leaves bytes that are not UserData JSON. A save must not replace them.
         File.WriteAllText(path, "not user data");
         await Assert.ThrowsAsync<IOException>(() => SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1))));
+        Assert.Throws<IOException>(() => store.Unwatch("12345", "202710"));
         Assert.Equal(0, store.Watchlist[0].LastSeatsRemaining);
         Assert.Equal("not user data", File.ReadAllText(path));
         File.WriteAllBytes(path, saved);

@@ -77,6 +77,7 @@ public sealed class UserDataStore
         };
         watcher.Changed += OnDiskEvent;
         watcher.Created += OnDiskEvent;
+        watcher.Deleted += OnDiskEvent;
         watcher.Renamed += OnDiskEvent;
         _watcher = watcher;
     }
@@ -88,6 +89,7 @@ public sealed class UserDataStore
             _watcher.EnableRaisingEvents = false;
             _watcher.Changed -= OnDiskEvent;
             _watcher.Created -= OnDiskEvent;
+            _watcher.Deleted -= OnDiskEvent;
             _watcher.Renamed -= OnDiskEvent;
             _watcher.Dispose();
             _watcher = null;
@@ -359,8 +361,8 @@ public sealed class UserDataStore
         bool merged;
         lock (_gate)
         {
-            using var writer = LockFile() ?? throw new IOException("Another process is saving the watchlist.");
-            merged = FoldInDisk(out _);
+            using var writer = LockFile();
+            merged = FoldInDisk();
             outcome = WatchlistComparison.CompareFetched(Watchlist, live, requested, startedAt: startedAt);
             if (outcome.UpdatedIds.Count > 0)
             {
@@ -368,10 +370,7 @@ public sealed class UserDataStore
                 Watchlist = outcome.Items;
                 try
                 {
-                    merged |= WriteHoldingLock(out var saved);
-                    // A file that is not UserData JSON is never replaced, so the check was not saved.
-                    // It changes nothing and raises no alert; the next check tries again.
-                    if (!saved) throw new IOException("The watchlist could not be saved.");
+                    WriteHoldingLock(seatCheck: true);
                 }
                 catch (Exception)
                 {
@@ -390,8 +389,16 @@ public sealed class UserDataStore
         bool merged;
         lock (_gate)
         {
-            if (!change() || _applyingRemote) return;
-            merged = WriteFileLocked();
+            if (_applyingRemote) return;
+            using var writer = LockFile();
+            var before = WatchlistCopy();
+            if (!change()) return;
+            try { merged = WriteHoldingLock(); }
+            catch
+            {
+                Watchlist = before;
+                throw;
+            }
         }
         DidChange?.Invoke();
         if (merged) ExternalEditApplied?.Invoke();
@@ -477,6 +484,11 @@ public sealed class UserDataStore
 
     public void ExportTo(string path)
     {
+        if (Path.GetFullPath(path).Equals(Path.GetFullPath(_path), StringComparison.OrdinalIgnoreCase))
+        {
+            FlushNow();
+            return;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         File.WriteAllText(path, JsonSerializer.Serialize(Data(), AppJson.UserData));
     }
@@ -556,16 +568,15 @@ public sealed class UserDataStore
     /// </summary>
     private bool WriteFileLocked()
     {
-        // A save never drops the user's edit. Without the lock it still has the revision check below.
         using var writer = LockFile();
-        return WriteHoldingLock(out _);
+        return WriteHoldingLock();
     }
 
     /// <summary>
-    /// Keeps other processes from saving between this one's read and write. Null when the lock
-    /// is still held after a short wait. It is never held during a network request.
+    /// Keeps other processes from saving between this one's read and write.
+    /// A timeout fails the save before any file is replaced or change reported.
     /// </summary>
-    private FileStream? LockFile()
+    private FileStream LockFile()
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(_path));
         if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
@@ -578,23 +589,31 @@ public sealed class UserDataStore
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (Environment.TickCount64 >= deadline) return null;
+                if (Environment.TickCount64 >= deadline)
+                    throw new IOException("Could not lock UserData.json to save changes. Please try again.", ex);
             }
             Thread.Sleep(15);
         }
     }
 
     /// <summary>Merges a file another process saved into memory, without writing it back.</summary>
-    private bool FoldInDisk(out bool unreadable)
+    private bool FoldInDisk()
     {
         for (var attempt = 0; attempt < 3; attempt++)
         {
-            if (!TryReadDisk(out var hash, out var disk, out var changed, out unreadable))
+            if (!TryReadDisk(out var hash, out var disk, out var changed, out var unreadable))
             {
                 Thread.Sleep(15);
                 continue;
             }
-            if (unreadable || !changed || disk is null) return false;
+            if (unreadable) throw new IOException("The watchlist file could not be read.");
+            if (!changed) return false;
+            if (disk is null)
+            {
+                // A deletion during the fetch has the same effect as a watcher reload.
+                Adopt(new UserData(), "");
+                return true;
+            }
             AssignFrom(UserDataMerge.Merge(_baseline, Data(), disk));
             _baseline = UserDataMerge.Clone(disk);
             _diskHash = hash;
@@ -603,9 +622,8 @@ public sealed class UserDataStore
         throw new IOException("The watchlist file could not be read.");
     }
 
-    private bool WriteHoldingLock(out bool saved)
+    private bool WriteHoldingLock(bool seatCheck = false)
     {
-        saved = false;
         _writing = true;
         try
         {
@@ -614,8 +632,9 @@ public sealed class UserDataStore
             {
                 if (!TryReadDisk(out _, out var diskData, out var changed, out var unreadable))
                     continue;
-                if (unreadable)
-                    return false;
+                if (unreadable) throw new IOException("Could not read UserData.json to save changes.");
+                // An outside editor may ignore the lock. Never save or notify from a stale comparison.
+                if (seatCheck && changed) throw new IOException("UserData.json changed during the seat check.");
                 if (changed && diskData is not null)
                 {
                     AssignFrom(UserDataMerge.Merge(_baseline, Data(), diskData));
@@ -633,7 +652,13 @@ public sealed class UserDataStore
                 }
                 var temp = _path + ".tmp";
                 File.WriteAllBytes(temp, payload);
-                File.Move(temp, _path, overwrite: true);
+                // A check of an existing file may only replace it, never create it.
+                if (seatCheck && _diskHash.Length > 0)
+                {
+                    try { File.Replace(temp, _path, null); }
+                    finally { File.Delete(temp); }
+                }
+                else File.Move(temp, _path, overwrite: true);
                 byte[] written;
                 try { written = File.ReadAllBytes(_path); }
                 catch (IOException) { continue; }
@@ -643,10 +668,9 @@ public sealed class UserDataStore
                 _baseline = UserDataMerge.Clone(Data());
                 _diskHash = writtenHash;
                 _diskWriteTimeUtc = File.GetLastWriteTimeUtc(_path);
-                saved = true;
                 return merged;
             }
-            return merged;
+            throw new IOException("Could not verify the saved UserData.json.");
         }
         finally
         {
@@ -710,7 +734,12 @@ public sealed class UserDataStore
             }
             else
             {
-                wrote = WriteFileLocked();
+                try { wrote = WriteFileLocked(); }
+                catch (IOException)
+                {
+                    ScheduleReload();
+                    return;
+                }
                 notify = true;
             }
         }

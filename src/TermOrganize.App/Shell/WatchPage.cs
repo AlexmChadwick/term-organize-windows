@@ -163,7 +163,12 @@ public sealed class WatchPage : UserControl
         stop.Click += (_, _) =>
         {
             if (_selected is not WatchItem item) return;
-            _session.Store.Unwatch(item.Crn, item.TermCode);
+            try { _session.Store.Unwatch(item.Crn, item.TermCode); }
+            catch (IOException ex)
+            {
+                _window.SetStatus(ex.Message);
+                return;
+            }
             _selected = null;
             Show();
             // Leave this button, so a second key press does not remove the next watch.
@@ -226,7 +231,8 @@ public sealed class WatchPage : UserControl
     private void SaveAlert(bool waitlist)
     {
         if (_syncingAlerts || _selected is not WatchItem item) return;
-        _session.Store.SetWaitlistAlert(item.Id, waitlist);
+        try { _session.Store.SetWaitlistAlert(item.Id, waitlist); }
+        catch (IOException ex) { _window.SetStatus(ex.Message); }
         Show();
     }
 

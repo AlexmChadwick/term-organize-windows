@@ -175,7 +175,9 @@ def require_files(package, *names):
 
 def check_payload(package, arch):
     for name in package.namelist():
-        if name.lower().endswith((".pfx", ".p12", ".snk", ".key", ".cer", ".crt", ".pem", ".jks", ".keystore")):
+        if name.lower().endswith(
+            (".pfx", ".p12", ".snk", ".key", ".cer", ".crt", ".pem", ".jks", ".keystore")
+        ):
             raise ValueError(f"Unexpected key file in {package.filename}: {name}")
     require_files(
         package,

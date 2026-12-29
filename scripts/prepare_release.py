@@ -65,7 +65,10 @@ def render_winget(tag: str, folder: Path, hashes: dict[str, str], output: Path) 
             signature = msix.read("AppxSignature.p7x")
         if not signature or f"/releases/download/{tag}/{name}" not in text:
             raise ValueError(f"Missing signature or incorrect WinGet URL for {arch}")
-        for kind, digest in (("INSTALLER", hashes[name]), ("SIGNATURE", hashlib.sha256(signature).hexdigest())):
+        for kind, digest in (
+            ("INSTALLER", hashes[name]),
+            ("SIGNATURE", hashlib.sha256(signature).hexdigest()),
+        ):
             token = f"__{arch.upper()}_{kind}_SHA256__"
             if text.count(token) != 1:
                 raise ValueError(f"Expected one {token} in {installer}")

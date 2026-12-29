@@ -13,6 +13,7 @@ namespace TermOrganize.Core;
 public static class LegalText
 {
     public const string AppName = "Term Organize";
+    public static string AppVersion { get; } = typeof(LegalText).Assembly.GetName().Version!.ToString(3);
     public const string AppCopyright = "Copyright (C) 2026 Term Organize contributors.";
     public const string UpstreamCopyright = "Copyright (C) Sandbox at Northeastern University and the SearchNEU contributors";
     public const string LicenseName = "GNU Affero General Public License v3.0";

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using TermOrganize.Core;
 
 namespace TermOrganize.Mcp;
 
@@ -93,7 +94,7 @@ public static class Program
         builder.Services
             .AddMcpServer(server =>
             {
-                server.ServerInfo = new Implementation { Name = "Term Organize", Version = "1.1.0" };
+                server.ServerInfo = new Implementation { Name = LegalText.AppName, Version = LegalText.AppVersion };
                 server.ServerInstructions = Instructions;
                 server.ProtocolVersion = "2025-06-18";
             })

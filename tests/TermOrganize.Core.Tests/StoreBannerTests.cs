@@ -58,6 +58,16 @@ public class UserDataStoreTests
 
 public class BannerSmokeTests
 {
+    [Fact]
+    public void PublicClientsIdentifyTheCurrentRelease()
+    {
+        using var banner = BannerTermList.Create();
+        using var catalog = ProgramCatalogClient.Create();
+        var version = typeof(LegalText).Assembly.GetName().Version!.ToString(3);
+        Assert.Equal($"TermOrganize/{version}", banner.DefaultRequestHeaders.UserAgent.ToString());
+        Assert.Equal($"TermOrganize/{version}", catalog.DefaultRequestHeaders.UserAgent.ToString());
+    }
+
     [SkippableFact]
     [Trait("Category", "LiveBanner")]
     public async Task LiveBannerListsFall2026()

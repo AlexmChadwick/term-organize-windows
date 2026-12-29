@@ -10,7 +10,7 @@ using System.Text.Json;
 namespace TermOrganize.Core;
 
 /// <summary>
-/// Downloads catalog editions, the A–Z program index, and a program's requirements,
+/// Downloads catalog editions, the A to Z program index, and a program's requirements,
 /// and keeps them on disk so the degree page can open offline after the first fetch.
 /// </summary>
 public static class ProgramCatalogClient
@@ -161,7 +161,7 @@ public static class ProgramCatalogClient
     public static HttpClient Create()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TermOrganize", "1.0"));
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TermOrganize", LegalText.AppVersion));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("text/html"));
         return client;
     }

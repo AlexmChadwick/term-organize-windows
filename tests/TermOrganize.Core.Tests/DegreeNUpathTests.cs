@@ -190,6 +190,18 @@ public class DegreeNUpathTests
     }
 
     [Fact]
+    public void WithdrawnExperienceCourseLeavesBothChecksMissing()
+    {
+        var plan = new DegreePlan { Completed = [Course("CS 4535", 0)] };
+        var audit = DegreeAudit.Run(plan, Requirements(), attributes: CourseAttributes());
+        var experience = audit.NoteChecks.Single(check => check.CheckKind is DegreeAudit.NoteCheck.Kind.Coop);
+        Assert.Equal(DegreeAudit.Status.Missing, experience.Status);
+        var ex = Item(Nupath(audit), NUPath.Ex)!;
+        Assert.Equal(DegreeAudit.Status.Missing, ex.Status);
+        Assert.Empty(ex.Courses);
+    }
+
+    [Fact]
     public void WithoutACoopAnExperienceCourseCounts()
     {
         var plan = Plan();

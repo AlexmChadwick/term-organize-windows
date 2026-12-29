@@ -37,6 +37,7 @@ public sealed class BannerCodeDescription
 public sealed class BannerSectionPage
 {
     public bool? Success { get; set; }
+    [JsonRequired]
     public int TotalCount { get; set; }
     public List<BannerSection>? Data { get; set; }
 }

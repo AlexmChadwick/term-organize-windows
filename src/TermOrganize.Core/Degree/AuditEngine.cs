@@ -318,7 +318,6 @@ internal sealed class AuditEngine
                     _unmatched.Add(substitution);
                     continue;
                 }
-                if (count.RowId is not null) _pool[taken].CountsTowardHours = true;
                 Consume(taken, rule.Id, bySubstitution: true, satisfying: count.Course);
                 _optionsCounted[rule.Id] = _optionsCounted.GetValueOrDefault(rule.Id) + 1;
             }
@@ -486,7 +485,7 @@ internal sealed class AuditEngine
             detail = "No co-op in the plan";
             if (NUpathRequirement.SatisfiedThroughCoop(note) is NUPath path)
             {
-                var course = SortedPool().Where(use => Nupaths(use)?.Contains(path) == true)
+                var course = SortedPool().Where(use => use.Credits > 0 && Nupaths(use)?.Contains(path) == true)
                     .OrderBy(use => use.IsCompleted ? 0 : 1).ThenBy(use => use.Order).FirstOrDefault();
                 if (course is not null)
                 {
@@ -513,6 +512,7 @@ internal sealed class AuditEngine
         var unknown = new List<DegreeAudit.CourseUse>();
         foreach (var use in uses)
         {
+            if (use.Credits <= 0 && !IsCoop(use)) continue;
             var paths = Nupaths(use);
             if (paths is null)
             {
@@ -898,7 +898,7 @@ internal sealed class AuditEngine
     private CourseKey? SingleMatch(DegreeAudit.CourseUse use, string ruleId)
     {
         if (_effective.GetValueOrDefault(ruleId) is not Effective.KindEffective { RuleKind: RequirementKind.Choose choose } kind) return null;
-        if (choose.Count is null && use.Credits <= 0) return null;
+        if (use.Credits <= 0) return null;
         var counted = Uses(ruleId).Select(item => item.Satisfies ?? item.Key).ToHashSet();
         foreach (var option in choose.Options)
         {
@@ -908,7 +908,7 @@ internal sealed class AuditEngine
                 if (alternative.Count == 1 && _equivalences.AreEquivalent(alternative[0], use.Key)) return alternative[0];
             }
         }
-        if (use.Credits <= 0 || (choose.Count is not null && use.Credits < 2)) return null;
+        if (choose.Count is not null && use.Credits < 2) return null;
         if (kind.AnyCourse) return use.Key;
         return choose.Ranges.Count == 0 ? null : CourseInRange(use.Key, choose.Ranges);
     }
@@ -981,7 +981,7 @@ internal sealed class AuditEngine
 
     private string? StandIn(CourseKey required, HashSet<string>? claimed = null)
     {
-        bool Free(string id) => _available.Contains(id) && _pool[id].CountsTowardHours && (claimed is null || !claimed.Contains(id));
+        bool Free(string id) => _available.Contains(id) && _pool[id].CanFillRequirement && (claimed is null || !claimed.Contains(id));
         if (_instances.TryGetValue(required, out var own))
         {
             var best = MinByComesFirst(own.Where(Free));
@@ -1039,7 +1039,7 @@ internal sealed class AuditEngine
     private string? Row(Guid rowId)
     {
         foreach (var (id, use) in _pool)
-            if (use.RowId == rowId && _available.Contains(id)) return id;
+            if (use.RowId == rowId && use.CanFillRequirement && _available.Contains(id)) return id;
         return null;
     }
 
@@ -1184,7 +1184,7 @@ internal sealed class AuditEngine
                 if (_instances.TryGetValue(equivalent, out var ids)) candidates.AddRange(ids);
             foreach (var id in candidates)
             {
-                if (!freeSet.Contains(id) || !_pool[id].CountsTowardHours || !claimed.Add(id)) continue;
+                if (!freeSet.Contains(id) || !_pool[id].CanFillRequirement || !claimed.Add(id)) continue;
                 current.Add((key, id));
                 Extend(position + 1);
                 claimed.Remove(id);

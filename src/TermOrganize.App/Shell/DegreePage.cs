@@ -367,18 +367,7 @@ public sealed class DegreePage : UserControl
     private NumberBox CreditBox(DegreePlanCourse course, Course listed, TextBlock summary, string line, string? pin)
     {
         var span = VariableCredits.Of(listed);
-        var chosen = course.Credits > 0 ? span.Clamp(course.Credits) : span.Starting;
-        var box = new NumberBox
-        {
-            Header = VariableCredits.Caption(chosen, span),
-            Value = chosen,
-            Minimum = span.Low,
-            Maximum = span.High,
-            SmallChange = 1,
-            LargeChange = 1,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            Width = 180,
-        };
+        var box = Chrome.CreditBox(span, course.Credits);
         var id = course.Id;
         var updating = false;
         box.ValueChanged += (_, args) =>

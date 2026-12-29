@@ -16,17 +16,9 @@ public static class TermCatalogCache
 
     public static string PathFor(string termCode) => Path.Combine(Root, CatalogArchive.FileName(termCode));
 
-    public static TermCatalog? TryLoad(string termCode)
-    {
-        var path = PathFor(termCode);
-        return File.Exists(path) ? CatalogArchive.SanitizeEmails(CatalogArchive.Read(path)) : null;
-    }
+    public static TermCatalog? TryLoad(string termCode) => CatalogArchive.TryRead(PathFor(termCode), termCode);
 
-    public static void Save(TermCatalog catalog)
-    {
-        Directory.CreateDirectory(Root);
-        CatalogArchive.Write(CatalogArchive.SanitizeEmails(catalog), PathFor(catalog.Term.Code));
-    }
+    public static void Save(TermCatalog catalog) => CatalogArchive.Write(catalog, PathFor(catalog.Term.Code));
 
     /// <summary>
     /// Course details known from other local terms' catalogs, used to fill in stubs

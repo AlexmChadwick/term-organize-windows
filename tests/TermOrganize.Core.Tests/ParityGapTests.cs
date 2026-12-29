@@ -6,6 +6,7 @@ using System.Text;
 
 namespace TermOrganize.Core.Tests;
 
+[Collection("TermCatalogCache")]
 public class ParityGapTests
 {
     [Fact]

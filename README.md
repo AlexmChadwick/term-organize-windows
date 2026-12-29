@@ -8,7 +8,7 @@ The window has one sidebar: Search, Subjects, Saved, Professors, Free Rooms, Sch
 
 ## What it does
 
-**Search.** The box takes a course, a professor, or a 5-digit CRN. The filter is All, Undergrad, or Grad, and the choice is saved with your settings. Undergrad is a course number below 5000. Grad is 5000 and up. Other filters are open seats, honors, no prerequisites, no corequisites, subject, NUpath, level, meeting days, and campus.
+**Search.** The box takes a course, a professor, or a 5-digit CRN. The filter is All, Undergrad, or Grad, and the choice is saved with your settings. Undergrad is a course number below 5000. Grad is 5000 and up. The filter row also has open seats, honors, no prerequisites, no corequisites, subject, NUpath, level, and campus. All filters adds credits, instruction, class type, meeting days, and start and end times.
 
 **CPS restriction.** When every loaded section of a course is limited to College of Professional Studies students, the course is marked "Restricted to CPS (College of Professional Studies) students". A mix of CPS-only and open sections says "Some sections are CPS only". The note shows on search results and on degree-plan and schedule rows.
 
@@ -18,7 +18,7 @@ A watch row's detail says "N of M open" or "N open" for Open status, "Full" for 
 
 **Schedules.** Generate a week from the courses on a plan, with filters for full sections, honors, online, minimum seats, campus, and a free day. The page can copy CRNs, print, export an image, write an `.ics` file to the desktop, or add the meetings to a Windows calendar named Term Organize. If Calendar refuses the events, the app writes the `.ics` file instead. A variable-credit course has a credit box. The value has to be a whole number inside Banner's range. A blank choice uses the catalog default when that default is inside the range, otherwise the low end.
 
-**Degree plans.** Add terms and courses, import a degree-audit PDF, and audit the plan against the requirements for a catalog year, program, and concentration. The requirements pane covers the requirement tree, substitutions, petitions, and waivers. Ctrl+E on this page writes `degree-plan.pdf` to the desktop. Variable-credit rows use the same credit box as schedules. If the imported PDF has a student name or ID, the PDF export includes them.
+**Degree plans.** Add terms and courses, import a degree-audit PDF, and audit the plan against the requirements for a catalog year, program, and concentration. The requirements pane covers the requirement tree, substitutions, petitions, and waivers. Ctrl+E on this page writes `degree-plan.pdf` to the desktop. Variable-credit rows use the same credit box as schedules. If the plan has a student name or ID, the export asks whether to include them. That box starts unchecked. Printing always leaves them out.
 
 **Watchlist.** Each section has "Watch seats". The watchlist can notify this PC when a seat opens, and, if you turn it on, when a waitlist spot opens. A scheduled check can keep running after you quit. No account is involved.
 
@@ -32,7 +32,7 @@ Instructor emails are kept only when the domain is exactly `northeastern.edu` or
 
 That drops subdomains (`husky.neu.edu`, `coe.neu.edu`, `ece.northeastern.edu`), lookalikes (`northeastern.edu.example.org`, `neu.edu.evil.com`, a fullwidth character, a trailing dot), and obfuscated or malformed text (`mailto:`, a zero-width character, a string that is not an address). The same filter runs when a live Banner response is read, when a catalog file is loaded or saved, and when the MCP server returns an instructor.
 
-The app does not collect student personal data. There is no account, no analytics, and no tracking. It requests public course data from Northeastern's Banner class search at `nubanner.neu.edu`, and degree requirements from the public catalog at `catalog.northeastern.edu`. A degree-audit PDF you choose to import can contain a student name and ID. Those two fields stay in the local data file on this PC. A synced copy of the plan leaves them out, the MCP server does not return them, and a degree-plan PDF includes them only when the plan already has them.
+The app does not collect student personal data. There is no account, no analytics, and no tracking. It requests public course data from Northeastern's Banner class search at `nubanner.neu.edu`, and degree requirements from the public catalog at `catalog.northeastern.edu`. A degree-audit PDF you choose to import can contain a student name and ID. Those two fields stay in the local data file on this PC. A synced copy of the plan leaves them out, the MCP server does not return them, a degree-plan PDF includes them only when you check that box during the export, and printing leaves them out. Exporting your data from Settings writes the whole data file, including those two fields.
 
 ## Your data
 
@@ -57,6 +57,14 @@ dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj
 dotnet test tests/TermOrganize.Mcp.Tests/TermOrganize.Mcp.Tests.csproj
 ```
 
+### Dash check
+
+```bash
+python3 scripts/check_dashes.py
+```
+
+Tracked text files must not gain an en dash (U+2013), an em dash (U+2014), or a minus sign (U+2212). Use a plain hyphen, a comma, or the word "to". When the app has to show or parse one of these characters, write it as an escape such as `\u2013` in C#. Lines that already had one are counted per file in `scripts/dash-baseline.txt`. Lower a count when you remove one, and do not raise it.
+
 ### MCP server
 
 ```bash
@@ -79,7 +87,7 @@ Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers 
 
 No release has been published yet.
 
-On branch pushes and pull requests, `.github/workflows/windows.yml` runs the core tests and uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
+On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check and the core tests, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search. It does not run the MCP tests, so run those locally. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
 
 On `v*` tag pushes, `.github/workflows/release.yml` creates a draft release. Verify the files you receive against the SHA-256 hashes in `SHA256SUMS`. The draft zip is unsigned. The `TermOrganize.App.exe` inside it is signed with the test certificate. Extract the zip and run the executable. Windows SmartScreen may warn when you run it.
 

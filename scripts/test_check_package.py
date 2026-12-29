@@ -41,13 +41,23 @@ class ManifestTests(unittest.TestCase):
 
     def test_source_identity_and_assets(self):
         package.check_manifest(self.manifest, self.runtime, "x64")
-        self.assertEqual(
-            (package.ROOT / "LICENSE").read_text(encoding="utf-8"),
-            (package.ROOT / "src/TermOrganize.Core/LICENSE.txt").read_text(encoding="utf-8"),
-        )
         for name, size in package.LOGOS.items():
             data = (package.APP / "Assets" / name).read_bytes()
             self.assertEqual(size, package.check_image(data, name))
+
+    def test_license_and_notice_match_the_windows_distribution(self):
+        license_text = (package.ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", license_text)
+        self.assertEqual(
+            license_text, (package.ROOT / "src/TermOrganize.Core/LICENSE.txt").read_text(encoding="utf-8")
+        )
+        notice = " ".join((package.ROOT / "NOTICE.md").read_text(encoding="utf-8").split())
+        self.assertIn("AGPL-3.0-only", notice)
+        self.assertIn("https://github.com/AlexmChadwick/term-organize-windows", notice)
+        self.assertIn("Sandbox at Northeastern University and the SearchNEU contributors", notice)
+        self.assertIn(
+            "not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox", notice
+        )
 
     def test_rejects_identity_branding_and_runtime_drift(self):
         for node, key, value in (

@@ -255,7 +255,7 @@ jobs:
             Self-signed test build for download testing. This is not a Microsoft Store release, and the certificate is not a public CA. The package publisher is `CN=Term Organize`. See `LICENSE` and `NOTICE.md` for license terms and credits.
 
             1. Download `TermOrganize-Test.cer`, `install-test-cert.ps1`, `SHA256SUMS`, the app package for your PC (`TermOrganize-<tag>-win-x64.msix` or `win-arm64`), and the matching `Microsoft.WindowsAppRuntime.1.8-win-x64.msix` or `win-arm64`.
-            2. Check the names against `SHA256SUMS`.
+            2. Use `Get-FileHash -Algorithm SHA256` on each downloaded file and compare its hash with the corresponding entry in `SHA256SUMS` before running the installer.
             3. Put the certificate, the script, the runtime package, and the app `.msix` in one folder. Open PowerShell as Administrator and run `.\install-test-cert.ps1`. It imports the certificate into `LocalMachine\TrustedPeople`, installs the Windows App Runtime, then installs the app.
             4. Or unzip `TermOrganize-<tag>-win-<arch>.zip` and run `TermOrganize.App.exe`. That exe is Authenticode-signed with the same test certificate. Windows may still warn until the certificate is trusted. The zip is self-contained and does not need the runtime package.
 

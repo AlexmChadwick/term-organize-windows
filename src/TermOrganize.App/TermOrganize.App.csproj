@@ -25,6 +25,9 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationTitle>Term Organize</ApplicationTitle>
+    <AssemblyTitle>$(ApplicationTitle)</AssemblyTitle>
+    <Product>$(ApplicationTitle)</Product>
+    <Copyright>Copyright (C) 2026 Term Organize contributors.</Copyright>
     <Description>Unofficial Northeastern course search, schedules, and degree plans. Not affiliated with Northeastern University or Sandbox.</Description>
     <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <Version>1.1.0</Version>

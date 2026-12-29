@@ -126,6 +126,22 @@ def check_exe(data, arch):
     with pefile.PE(data=data, fast_load=True) as exe:
         expect("executable machine", exe.FILE_HEADER.Machine, MACHINE[arch])
         exe.parse_data_directories([pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
+        strings = next(
+            table.entries
+            for group in exe.FileInfo
+            for entry in group
+            if entry.Key == b"StringFileInfo"
+            for table in entry.StringTable
+        )
+        for key, value in {
+            "FileDescription": "Term Organize",
+            "ProductName": "Term Organize",
+            "CompanyName": "Term Organize contributors",
+            "FileVersion": VERSION,
+            "Comments": PROJECT.findtext(".//Description"),
+            "LegalCopyright": PROJECT.findtext(".//Copyright"),
+        }.items():
+            expect(key, strings[key.encode()].decode(), value)
         resources = {}
         for group in exe.DIRECTORY_ENTRY_RESOURCE.entries:
             entries = []

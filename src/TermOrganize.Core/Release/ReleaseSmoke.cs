@@ -43,7 +43,7 @@ public static class ReleaseSmoke
         catch (Exception ex)
         {
             Step("FAIL");
-            Step(ex.ToString());
+            Step(DiagnosticSummary.Describe(ex));
             return 1;
         }
     }
@@ -56,7 +56,7 @@ public static class ReleaseSmoke
         var term = terms.FirstOrDefault(candidate => IsNeuTerm(candidate) && TermCalendar.Contains(candidate, today))
             ?? terms.FirstOrDefault(IsNeuTerm)
             ?? throw new InvalidOperationException("no 6-digit Northeastern term");
-        step($"term {term.Code} {term.Name}");
+        step("term selected");
 
         var subjectsTask = banner.FetchSubjectsAsync(term.Code, cancellationToken);
         var campusesTask = banner.FetchCampusesAsync(term.Code, cancellationToken);
@@ -100,7 +100,7 @@ public static class ReleaseSmoke
         }
         var courseKey = chosen.Value;
         Require(pool.Count > 0, "section search was empty");
-        step($"course {courseKey} sections {pool.Count}");
+        step($"sections {pool.Count}");
 
         if (!pool.Any(HasWeeklyMeeting) || !pool.Any(HasRoom))
         {
@@ -128,7 +128,7 @@ public static class ReleaseSmoke
             named.AddRange(instructors);
         }
         Require(named.Count > 0, "faculty lookup was empty for every CRN");
-        step($"professor {named[0].DisplayName}");
+        step($"instructors {named.Count}");
 
         var catalog = CatalogBuilder.Merge(null, pool, term, subjects, campuses, null);
         var index = CatalogIndex.Build(catalog);
@@ -157,8 +157,8 @@ public static class ReleaseSmoke
         Require(description.Length >= 20, "course description was empty");
         step($"description {description.Length}");
 
-        var storePath = Path.Combine(directory, "user-data.json");
-        var store = new UserDataStore(storePath);
+        using var scratch = new DiagnosticStore();
+        var store = scratch.Store;
         store.ToggleSaved(courseKey, term.Code);
         store.RecordView(courseKey, term.Code);
         Require(store.IsSaved(courseKey, term.Code), "save did not stick");
@@ -211,7 +211,7 @@ public static class ReleaseSmoke
         var importedKeys = imported.Plan.Terms.SelectMany(item => item.Courses).Select(item => item.Key)
             .Concat(imported.Plan.Completed.Select(item => item.Key));
         Require(importedKeys.Contains(courseKey), "degree audit import is missing " + courseKey);
-        step($"degree {courseKey}");
+        step("degree round trip");
 
         Require(index.Buildings.Count > 0, "rooms search was empty");
         var moment = RoomAvailability.Moment.From(TermCalendar.Now());
@@ -234,7 +234,7 @@ public static class ReleaseSmoke
         preferences.PreferredCampus = campuses[0].Name;
         store.ReplacePreferences(preferences);
 
-        var reloaded = new UserDataStore(storePath);
+        var reloaded = new UserDataStore(store.FilePath);
         Require(reloaded.IsSaved(courseKey, term.Code), "saved course did not reload");
         Require(reloaded.IsWatching(watched.Crn, term.Code), "watchlist did not reload");
         Require(reloaded.Watchlist.Count > 0, "watchlist was empty");
@@ -253,7 +253,7 @@ public static class ReleaseSmoke
         Require(!string.IsNullOrWhiteSpace(LegalText.UnofficialNotice), "disclaimer was empty");
         Require(!string.IsNullOrWhiteSpace(LegalText.SourceOffer), "AGPL source offer was empty");
         Require(!string.IsNullOrWhiteSpace(LegalText.SearchNeuSummary), "SearchNEU credit was empty");
-        step($"campus {campuses[0].Name}");
+        step("campus persisted");
     }
 
     private static bool IsNeuTerm(Term term) =>

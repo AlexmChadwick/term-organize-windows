@@ -285,18 +285,24 @@ public class EmailPrivacyAndCourseInfoTests
     }
 
     [Fact]
-    public async Task DescriptionFetchFailureIsTracedSoReleaseBuildsKeepTheDiagnostic()
+    public async Task DescriptionFailureTracesTheCategoryWithoutRequestDetails()
     {
         var listener = new CaptureListener();
         System.Diagnostics.Trace.Listeners.Add(listener);
         try
         {
-            using var client = new BannerClient(new CourseHandler(descriptionStatus: HttpStatusCode.InternalServerError), maxAttempts: 1);
+            var handler = new CourseHandler(descriptionException: new HttpRequestException("PRIVATE_REQUEST_FIXTURE"));
+            using var client = new BannerClient(handler, maxAttempts: 1);
             await client.FetchCourseDetailsAsync("202710", "99999", new Course { Subject = "CS", Number = "3000", Title = "T" }, await Subjects(default));
         }
         finally { System.Diagnostics.Trace.Listeners.Remove(listener); }
 
-        Assert.Contains(listener.Messages, message => message.Contains("Failed to fetch course description") && message.Contains("99999"));
+        var trace = string.Join(Environment.NewLine, listener.Messages);
+        Assert.Contains("Failed to fetch course description", trace);
+        Assert.Contains(nameof(HttpRequestException), trace);
+        Assert.DoesNotContain("PRIVATE_REQUEST_FIXTURE", trace);
+        Assert.DoesNotContain("202710", trace);
+        Assert.DoesNotContain("99999", trace);
     }
 
     [Fact]

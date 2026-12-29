@@ -72,7 +72,7 @@ internal static class UnpackagedBootstrap
         catch (Exception ex)
         {
             // A packaged app already has the runtime and throws here.
-            ScreenshotSweep.Log("bootstrap: " + ScreenshotSweep.Describe(ex));
+            ScreenshotSweep.Log("bootstrap: " + DiagnosticSummary.Describe(ex));
         }
 #endif
     }

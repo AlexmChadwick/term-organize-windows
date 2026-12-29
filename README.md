@@ -38,6 +38,12 @@ The app does not collect student personal data. There is no account, no analytic
 
 Plans, the watchlist, saved courses, and settings are `%LOCALAPPDATA%\TermOrganize\UserData.json`. Settings can export and import that file. An MSIX install virtualizes `LocalApplicationData`; the path the MCP server uses is described in [docs/MCP.md](docs/MCP.md).
 
+Settings accepts JSON exports up to 16 MiB. A larger file leaves the current data and its backup unchanged. The limit applies only to imports. Keep exported files private.
+
+The folder sync helper expects ordinary folders and the filenames it writes. It stops if it encounters a symbolic link, junction or noncanonical record filename. It also refuses to overwrite an existing staging file. If a sync was interrupted, check that no writer is active before moving a leftover `.tmp` file aside.
+
+Live seat notifications show section details. When Windows cannot display one, the reminder file records only the kind of opening. On the next launch, check the watchlist for current availability.
+
 Bundled catalogs are Fall 2026 (`term-202710`, gzip and the Mac LZFSE `.catalog`) and Spring 2027 (`term-202730.json.gz`). The loader reads gzip before `.catalog`. A fresh launch opens the newest bundled term. Live sections come from `nubanner.neu.edu`.
 
 ## Keyboard
@@ -47,6 +53,8 @@ Ctrl+1 through Ctrl+8 switch the sidebar, in the order listed above. Ctrl+N new 
 ## Build, test, and run
 
 You need the [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0).
+
+Restore checks direct and transitive NuGet packages against published advisories. Windows CI restores the full solution and fails on advisory warnings and reported feed errors.
 
 ### Tests
 
@@ -93,7 +101,7 @@ On `v*` tag pushes, `.github/workflows/release.yml` creates a draft release. Ver
 
 To sideload the draft MSIX, Windows must allow sideloading and trust the test certificate. Put `TermOrganize-Test.cer`, the matching Windows App Runtime and app MSIX packages, and `install-test-cert.ps1` in one folder. Run the script in PowerShell as Administrator to trust the test certificate and install both packages.
 
-To run the app checks locally on Windows, pass `--selftest <dir>` to `TermOrganize.App.exe` for the smoke test or `--screenshot-sweep <dir>` to capture UI screenshots.
+To run the app checks locally on Windows, pass `--selftest <dir>` to `TermOrganize.App.exe` for the smoke test or `--screenshot-sweep <dir>` to capture UI screenshots. Both checks use a fresh temporary user data store. Their diagnostic logs include progress and failure categories and omit exception messages and file paths.
 
 ### Compile check on Linux
 

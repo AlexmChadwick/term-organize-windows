@@ -3,6 +3,7 @@
 
 using Microsoft.UI.Xaml;
 using Microsoft.Windows.AppLifecycle;
+using TermOrganize.Core;
 
 namespace TermOrganize;
 
@@ -30,7 +31,9 @@ public partial class App : Application
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         ScreenshotSweep.Log("launch");
-        Session = new AppSession();
+        var scratch = ScreenshotSweep.Enabled ? new DiagnosticStore() : null;
+        if (scratch is not null) AppDomain.CurrentDomain.ProcessExit += (_, _) => scratch.Dispose();
+        Session = new AppSession(scratch?.Store);
         Window = new MainWindow();
         Window.Activate();
         if (ScreenshotSweep.Enabled)

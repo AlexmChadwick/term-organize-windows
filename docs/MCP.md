@@ -28,7 +28,7 @@ Flags:
 | `--read-only` | `TERM_ORGANIZE_MCP_READONLY=1` (also `true` or `TRUE`) | Hide every write tool. `list_plans` and `get_plan` stay available. |
 | `--help` |  | Print usage on stderr and exit. |
 
-Logging goes to stderr so it does not break the JSON-RPC stream.
+The server reserves stdout for JSON-RPC. It disables request logging. Help, fixed usage errors and server failure summaries go to stderr without argument values, local paths or exception messages.
 
 ## Where plans are stored
 

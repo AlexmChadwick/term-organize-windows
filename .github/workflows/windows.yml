@@ -31,6 +31,9 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
+      - name: Restore and check direct and transitive packages for all projects
+        run: dotnet restore TermOrganize.sln -p:Platform=x64
+
       - name: Test the core library
         run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --nologo --filter "Category!=LiveBanner"
 

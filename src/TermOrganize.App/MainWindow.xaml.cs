@@ -31,7 +31,7 @@ public sealed partial class MainWindow : Window
     private CatalogIndex? _shownIndex;
     private string? _shownError;
     private int _shownDataRevision;
-    private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
+    private readonly string _themePath = Path.Combine(Path.GetDirectoryName(App.Session.Store.FilePath)!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
     private TaskbarIcon? _tray;
 
@@ -46,7 +46,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             // The tray is not part of the window parse. A failure here must not look like a XAML load error.
-            ScreenshotSweep.Log("tray: " + ScreenshotSweep.Describe(ex));
+            ScreenshotSweep.Log("tray: " + DiagnosticSummary.Describe(ex));
         }
         try
         {
@@ -598,7 +598,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ScreenshotSweep.CaptureAsync(this);
-            try { FinishSweep(); } catch (Exception ex) { ScreenshotSweep.Log("finish: " + ScreenshotSweep.Describe(ex)); }
+            try { FinishSweep(); } catch (Exception ex) { ScreenshotSweep.Log("finish: " + DiagnosticSummary.Describe(ex)); }
             Environment.Exit(0);
         }
         catch (Exception ex)

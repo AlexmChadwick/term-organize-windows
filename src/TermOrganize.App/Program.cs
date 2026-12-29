@@ -31,11 +31,11 @@ public static class Program
                 try
                 {
                     Directory.CreateDirectory(selfTestDirectory);
-                    File.WriteAllText(Path.Combine(selfTestDirectory, "selftest.log"), ex.ToString());
+                    File.WriteAllText(Path.Combine(selfTestDirectory, "selftest.log"), DiagnosticSummary.Describe(ex));
                 }
                 catch (Exception)
                 {
-                    Console.Error.WriteLine(ex);
+                    Console.Error.WriteLine(DiagnosticSummary.Describe(ex));
                 }
                 Environment.Exit(1);
             }

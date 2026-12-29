@@ -9,7 +9,7 @@ public sealed class AppSession
 {
     private readonly Dictionary<string, CatalogIndex> _indexes = new(StringComparer.Ordinal);
 
-    public UserDataStore Store { get; } = new();
+    public UserDataStore Store { get; }
     private CatalogView _view = new();
     private int _selection;
 
@@ -23,8 +23,9 @@ public sealed class AppSession
     /// <summary>Increments when UserData.json is reloaded after another process writes it.</summary>
     public int ExternalDataRevision { get; private set; }
 
-    public AppSession()
+    public AppSession(UserDataStore? store = null)
     {
+        Store = store ?? new UserDataStore();
         try { Store.WatchForExternalEdits(); }
         catch (Exception) { /* save-time merge still protects the file */ }
         Store.ExternalEditApplied += () =>

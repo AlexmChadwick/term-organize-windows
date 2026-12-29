@@ -50,7 +50,10 @@ public static class SeatAlertLog
 
     public static void Append(IEnumerable<WatchlistAlert> alerts, string? path = null)
     {
-        var lines = alerts.Select(alert => alert.Title + "\t" + alert.Body).ToList();
+        // Keep only which reminders are pending. A missed toast should not
+        // create a second plaintext copy of watchlist entries.
+        var lines = alerts.Select(alert => alert.AlertKind == WatchlistAlert.Kind.Seats ? "seats" : "waitlist")
+            .Distinct().ToList();
         if (lines.Count == 0) return;
         var file = path ?? DefaultPath;
         var directory = Path.GetDirectoryName(file);
@@ -63,13 +66,16 @@ public static class SeatAlertLog
         var file = path ?? DefaultPath;
         if (!File.Exists(file)) return [];
         var found = new List<(string, string)>();
-        foreach (var line in File.ReadAllLines(file))
+        const string body = "Open your watchlist to check current availability.";
+        foreach (var line in File.ReadLines(file))
         {
-            var tab = line.IndexOf('\t');
-            if (tab <= 0) continue;
-            found.Add((line[..tab], line[(tab + 1)..]));
+            // Recognize the old title prefixes without replaying stored text.
+            if (line == "seats" || line.StartsWith("Seats open in ", StringComparison.Ordinal))
+                found.Add(("Seats open", body));
+            else if (line == "waitlist" || line.StartsWith("Waitlist spot open in ", StringComparison.Ordinal))
+                found.Add(("Waitlist spot open", body));
         }
         File.Delete(file);
-        return found;
+        return found.Distinct().ToList();
     }
 }

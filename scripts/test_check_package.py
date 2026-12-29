@@ -85,6 +85,18 @@ class ManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "no visible artwork"):
                 package.check_image(png.getvalue(), "logo")
 
+    def test_license_resource_names_have_no_dotted_qualifiers(self):
+        for source in (package.APP / "Licenses").glob("*.txt"):
+            with self.subTest(source=source.name):
+                self.assertEqual(source.name.count("."), 1)
+        self.assertIn("Licenses/HNotifyIcon-LICENSE.txt", package.SOURCE_NOTICES)
+
+    def test_release_comment_names_the_windows_app_runtime_framework(self):
+        workflow = (package.ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        self.assertIn("The MSIX depends on the Windows App Runtime", workflow)
+        self.assertIn("framework package, so a clean machine needs the copy", workflow)
+        self.assertNotIn("The MSIX is framework-dependent", workflow)
+
     def test_rejects_missing_or_empty_notices_and_private_keys(self):
         with ZipFile(BytesIO(), "w") as archive:
             archive.writestr("LICENSE", b"")

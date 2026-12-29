@@ -30,6 +30,14 @@ LOGOS = {
     "SplashScreen.png": (620, 300),
     "tray.png": (32, 32),
 }
+SOURCE_NOTICES = (
+    "LICENSE",
+    "NOTICE.md",
+    "Licenses/HNotifyIcon-LICENSE.txt",
+    "Licenses/lzfse-LICENSE.txt",
+    "Licenses/PdfPig-LICENSE.txt",
+    "Licenses/PdfPig-NOTICES.txt",
+)
 
 
 def expect(label, actual, expected):
@@ -195,14 +203,7 @@ def check_payload(package, arch):
         f["name"] == "Microsoft.NETCore.App" for f in config["runtimeOptions"].get("includedFrameworks", [])
     ):
         raise ValueError("The package must include the .NET runtime")
-    for name in (
-        "LICENSE",
-        "NOTICE.md",
-        "Licenses/H.NotifyIcon-LICENSE.txt",
-        "Licenses/lzfse-LICENSE.txt",
-        "Licenses/PdfPig-LICENSE.txt",
-        "Licenses/PdfPig-NOTICES.txt",
-    ):
+    for name in SOURCE_NOTICES:
         require_files(package, name)
         source = (APP if name.startswith("Licenses/") else ROOT) / name
         if package.read(name).replace(b"\r\n", b"\n") != source.read_bytes().replace(b"\r\n", b"\n"):

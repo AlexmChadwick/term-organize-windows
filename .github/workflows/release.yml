@@ -128,9 +128,9 @@ jobs:
             Copy-Item $appPackages[0].FullName $signedMsix
 
             # The package folder also contains Microsoft.WindowsAppRuntime.1.8.msix for
-            # x64, arm64, x86, and win32. The MSIX is framework-dependent, so a clean
-            # machine needs the copy for this architecture. Those packages are already
-            # Microsoft-signed; do not sign them again.
+            # x64, arm64, x86, and win32. The MSIX depends on the Windows App Runtime
+            # framework package, so a clean machine needs the copy for this architecture.
+            # Those packages are already Microsoft-signed; do not sign them again.
             $runtimePackages = @(Get-ChildItem (Join-Path $root 'artifacts/msix') -Recurse -Filter 'Microsoft.WindowsAppRuntime*.msix')
             $runtimeMatch = @($runtimePackages | Where-Object { (Get-MsixArchitecture $_.FullName) -eq $arch })
             if ($runtimeMatch.Count -ne 1) {

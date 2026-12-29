@@ -149,6 +149,23 @@ public class WatchlistTests
     }
 
     [Fact]
+    public async Task NotificationBadgeExcludesAMissingWatchWithOldOpenSeats()
+    {
+        using var folder = new TemporaryFolder();
+        var store = new UserDataStore(Path.Combine(folder.FullName, "UserData.json"));
+        store.Watch(Section("12345", 2), "A", "202710");
+        store.Watch(Section("67890", 0), "A", "202710");
+
+        var outcome = await SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("67890", 1)));
+
+        Assert.Equal(2, outcome.Items.Single(item => item.MissingFromLastCheck == true).OpenSeats);
+        Assert.Equal("67890", Assert.Single(outcome.Alerts).Crn);
+        var count = WatchlistService.OpenCount(outcome);
+        Assert.Equal(1, count);
+        Assert.Equal(1, Assert.Single(WatchlistNotifications.Content(outcome.Alerts, count)).Badge);
+    }
+
+    [Fact]
     public void TheMissingFlagStaysOnThisDevice()
     {
         var item = new WatchItem { TermCode = "202710", Crn = "12345", CourseKey = new("CS", "3000") };

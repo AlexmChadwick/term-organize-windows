@@ -192,8 +192,9 @@ public sealed class WatchlistService
         Notifier.Post(WatchlistNotifications.Content(outcome.Alerts, OpenCount(outcome)));
     }
 
-    /// <summary>Watched sections with open seats; a queued section is not open.</summary>
-    public static int OpenCount(WatchlistComparison.Outcome outcome) => outcome.Items.Count(item => item.OpenSeats > 0);
+    /// <summary>Listed watches with open seats. Queued sections do not count.</summary>
+    public static int OpenCount(WatchlistComparison.Outcome outcome) =>
+        outcome.Items.Count(item => item.MissingFromLastCheck != true && item.OpenSeats > 0);
 
     private async Task<Dictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>> FetchLiveAsync(
         IReadOnlyList<WatchItem> items,

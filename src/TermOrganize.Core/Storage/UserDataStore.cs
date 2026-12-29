@@ -401,10 +401,32 @@ public sealed class UserDataStore
         File.WriteAllText(path, JsonSerializer.Serialize(Data(), AppJson.UserData));
     }
 
+    // Only the user-selected export is subject to this limit. Existing stores
+    // and backups must remain readable even if they grow larger.
+    public const int MaxImportBytes = 16 * 1024 * 1024;
+
     public void ImportReplacing(string path)
     {
-        var data = JsonSerializer.Deserialize<UserData>(File.ReadAllText(path), AppJson.UserData) ?? new UserData();
+        var data = JsonSerializer.Deserialize<UserData>(ReadImport(path), AppJson.UserData) ?? new UserData();
         Apply(data, remote: false);
+    }
+
+    private static string ReadImport(string path)
+    {
+        // Size and read the same open file. A growing file must neither extend
+        // the allocation nor turn a partial read into a replacement.
+        using var file = File.OpenRead(path);
+        var length = file.Length;
+        if (length > MaxImportBytes)
+            throw new InvalidDataException("The selected export exceeds the 16 MiB import limit.");
+        var bytes = new byte[(int)length];
+        file.ReadExactly(bytes);
+        if (file.ReadByte() != -1)
+            throw new InvalidDataException("The export changed while it was being read.");
+
+        // Keep the BOM detection previously provided by File.ReadAllText.
+        using var reader = new StreamReader(new MemoryStream(bytes));
+        return reader.ReadToEnd();
     }
 
     public void FlushNow() => Save(report: true);

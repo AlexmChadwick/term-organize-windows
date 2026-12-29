@@ -201,7 +201,15 @@ public sealed class SettingsPage : UserControl
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
         var file = await picker.PickSingleFileAsync();
         if (file is null) return;
-        _session.Store.ImportReplacing(file.Path);
+        try
+        {
+            _session.Store.ImportReplacing(file.Path);
+        }
+        catch (Exception error) when (error is InvalidDataException or EndOfStreamException)
+        {
+            _window.SetStatus("Nothing was imported. Choose a complete export no larger than 16 MiB.");
+            return;
+        }
         _window.SetStatus("Imported " + file.Name);
     }
 

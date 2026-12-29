@@ -20,6 +20,8 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (TrySmokeDirectory(args, out var smokeDirectory))
+            Environment.Exit(SmokeSuite.Run(smokeDirectory));
         if (TrySelfTestDirectory(args, out var selfTestDirectory))
         {
             try
@@ -82,6 +84,31 @@ public static class Program
 
     private static bool Has(string[] args, string flag) =>
         args.Any(arg => arg.Equals(flag, StringComparison.OrdinalIgnoreCase));
+
+    private static bool TrySmokeDirectory(string[] args, out string directory)
+    {
+        directory = "";
+        for (var i = 0; i < args.Length; i++)
+        {
+            var arg = args[i];
+            if (arg.Equals("--smoke", StringComparison.OrdinalIgnoreCase))
+            {
+                directory = i + 1 < args.Length && !args[i + 1].StartsWith('-')
+                    ? args[i + 1].Trim().Trim('"')
+                    : Path.Combine(Path.GetTempPath(), "term-organize-smoke");
+                return true;
+            }
+            const string prefix = "--smoke=";
+            if (arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                directory = arg[prefix.Length..].Trim().Trim('"');
+                if (directory.Length == 0)
+                    directory = Path.Combine(Path.GetTempPath(), "term-organize-smoke");
+                return true;
+            }
+        }
+        return false;
+    }
 
     private static bool TrySelfTestDirectory(string[] args, out string directory)
     {

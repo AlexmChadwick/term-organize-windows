@@ -57,6 +57,21 @@ public class HighContrastXamlTests
         }
     }
 
+    [Theory]
+    [InlineData("", "ButtonText", "ButtonFace")]
+    [InlineData("PointerOver", "HighlightText", "Highlight")]
+    [InlineData("Pressed", "HighlightText", "Highlight")]
+    [InlineData("Selected", "HighlightText", "Highlight")]
+    [InlineData("SelectedPointerOver", "HighlightText", "Highlight")]
+    [InlineData("SelectedPressed", "HighlightText", "Highlight")]
+    public void NavigationPairsSchemeTextWithItsOwnBackground(string state, string text, string fill)
+    {
+        var brushes = ThemeDictionary(Window(), "HighContrast").Elements()
+            .ToDictionary(element => (string)element.Attribute(Key)!, element => (string?)element.Attribute("Color"));
+        Assert.Equal($"{{ThemeResource SystemColor{text}Color}}", brushes["NavigationViewItemForeground" + state]);
+        Assert.Equal($"{{ThemeResource SystemColor{fill}Color}}", brushes["NavigationViewItemBackground" + state]);
+    }
+
     [Fact]
     public void TheDisclaimerUsesABrushInsteadOfOpacity()
     {

@@ -238,6 +238,7 @@ internal static class ScreenshotSweep
             }
         }
         window.HideCaptureOverlay();
+        window.CheckContrastPairs();
         audit.Flush(Directory);
         Log("capture finished");
     }

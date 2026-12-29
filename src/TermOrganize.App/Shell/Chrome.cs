@@ -11,6 +11,29 @@ using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
 
+/// <summary>Read the active scheme once per repaint, including changes between two contrast schemes.</summary>
+internal sealed record ContrastScheme(Color ButtonFace, Color ButtonText, Color Highlight, Color HighlightText,
+    Color Window, Color WindowText, Color GrayText)
+{
+    public static ContrastScheme? Current
+    {
+        get
+        {
+            if (!Chrome.HighContrast) return null;
+            var black = Color.FromArgb(255, 0, 0, 0);
+            var white = Color.FromArgb(255, 255, 255, 255);
+            return new(
+                Chrome.SystemColor(UIElementType.ButtonFace, black),
+                Chrome.SystemColor(UIElementType.ButtonText, white),
+                Chrome.SystemColor(UIElementType.Highlight, white),
+                Chrome.SystemColor(UIElementType.HighlightText, black),
+                Chrome.SystemColor(UIElementType.Window, black),
+                Chrome.SystemColor(UIElementType.WindowText, white),
+                Chrome.SystemColor(UIElementType.GrayText, white));
+        }
+    }
+}
+
 internal static class Chrome
 {
     /// <summary>24px beside a compact pane, 36px when the window is at least 1008px wide.</summary>
@@ -296,11 +319,11 @@ internal static class Chrome
         return role switch
         {
             ContrastRole.Transparent => Color.FromArgb(0, 0, 0, 0),
-            ContrastRole.PageBackground => SystemColor(UIElementType.Background, fallback),
+            ContrastRole.PageBackground => SystemColor(UIElementType.Window, fallback),
             ContrastRole.CardBackground => SystemColor(UIElementType.ButtonFace, fallback),
             ContrastRole.CardStroke => SystemColor(UIElementType.WindowText, fallback),
             ContrastRole.ControlFill => SystemColor(UIElementType.ButtonFace, fallback),
-            ContrastRole.ControlHover => SystemColor(UIElementType.Hotlight, fallback),
+            ContrastRole.ControlHover => SystemColor(UIElementType.ButtonFace, fallback),
             ContrastRole.TextPrimary => SystemColor(UIElementType.WindowText, fallback),
             ContrastRole.TextSecondary => SystemColor(UIElementType.WindowText, fallback),
             ContrastRole.TextDisabled => SystemColor(UIElementType.GrayText, fallback),

@@ -67,8 +67,7 @@ public sealed partial class MainWindow : Window
         {
             // High contrast can change while the app runs; repaint the chrome from the scheme then.
             var theme = Root.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
-            PaintChrome(theme);
-            PaintCaptionButtons(theme == ElementTheme.Dark);
+            PaintChrome(theme, ContrastScheme.Current);
         };
         Activated += (_, _) => SyncCaptionSpacer();
         AppWindow.Closing += (_, args) =>
@@ -305,7 +304,7 @@ public sealed partial class MainWindow : Window
         if (theme == ElementTheme.Default)
             theme = Root.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
         // Brushes are assigned before the theme flip so the selected pill does not keep the previous theme.
-        PaintChrome(theme);
+        PaintChrome(theme, ContrastScheme.Current);
         void Apply(FrameworkElement element)
         {
             element.RequestedTheme = ElementTheme.Default;
@@ -328,7 +327,7 @@ public sealed partial class MainWindow : Window
         _suppressNav = false;
     }
 
-    private void PaintChrome(ElementTheme theme)
+    internal void PaintChrome(ElementTheme theme, ContrastScheme? scheme)
     {
         var dark = theme == ElementTheme.Dark;
         var page = Chrome.ThemedBrush(theme, "SolidBackgroundFillColorBaseBrush",
@@ -343,10 +342,19 @@ public sealed partial class MainWindow : Window
             dark ? Color.FromArgb(255, 96, 96, 96) : Color.FromArgb(255, 200, 200, 200));
         var muted = Chrome.ThemedBrush(theme, "TextFillColorSecondaryBrush",
             dark ? Color.FromArgb(255, 200, 200, 200) : Color.FromArgb(255, 96, 96, 96));
+        if (scheme is not null)
+        {
+            page = new SolidColorBrush(scheme.Window);
+            fill = new SolidColorBrush(scheme.ButtonFace);
+            fg = new SolidColorBrush(scheme.ButtonText);
+            hover = new SolidColorBrush(scheme.Highlight);
+            stroke = muted = fg;
+        }
+        var hotText = scheme is null ? fg : new SolidColorBrush(scheme.HighlightText);
         // Mica shows through a transparent root. Screenshots and SKUs without Mica use the solid fill,
         // because RenderTargetBitmap records a transparent Mica surface as black. High contrast also
         // stays on the solid fill: Mica ignores the scheme colors.
-        var showMica = _mica && !ScreenshotSweep.Enabled && !Chrome.HighContrast;
+        var showMica = _mica && !ScreenshotSweep.Enabled && scheme is null;
         Root.Background = showMica ? new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)) : page;
         TitleBar.Background = page;
         Commands.Background = page;
@@ -358,15 +366,11 @@ public sealed partial class MainWindow : Window
         Nav.Resources["NavigationViewBorderThickness"] = new Thickness(0);
         Nav.Resources["NavigationViewPaneContentGridMargin"] = new Thickness(0);
         Color ink, selectedInk, pill, hoverFill, pressedFill, selectedHover;
-        if (Chrome.HighContrast)
+        if (scheme is not null)
         {
-            // The scheme owns these colors now. Selection reads as the scheme's highlight pair.
-            ink = Chrome.SystemColor(UIElementType.WindowText, dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 0, 0, 0));
-            selectedInk = Chrome.SystemColor(UIElementType.HighlightText, ink);
-            pill = Chrome.SystemColor(UIElementType.Highlight, ink);
-            hoverFill = Chrome.SystemColor(UIElementType.Hotlight, pill);
-            pressedFill = hoverFill;
-            selectedHover = pill;
+            ink = scheme.ButtonText;
+            selectedInk = scheme.HighlightText;
+            pill = hoverFill = pressedFill = selectedHover = scheme.Highlight;
         }
         else
         {
@@ -378,63 +382,57 @@ public sealed partial class MainWindow : Window
             selectedHover = dark ? Color.FromArgb(0x33, 255, 255, 255) : Color.FromArgb(0x26, 0, 0, 0);
         }
         void NavBrush(string key, Color color) => Nav.Resources[key] = new SolidColorBrush(color);
+        NavBrush("NavigationViewItemForeground", ink);
         foreach (var key in new[]
         {
-            "NavigationViewItemForeground",
             "NavigationViewItemForegroundPointerOver",
             "NavigationViewItemForegroundPressed",
-        })
-            NavBrush(key, ink);
-        foreach (var key in new[]
-        {
             "NavigationViewItemForegroundSelected",
             "NavigationViewItemForegroundSelectedPointerOver",
             "NavigationViewItemForegroundSelectedPressed",
         })
             NavBrush(key, selectedInk);
-        NavBrush("NavigationViewItemBackground", Color.FromArgb(0, 0, 0, 0));
+        NavBrush("NavigationViewItemBackground", scheme?.ButtonFace ?? Color.FromArgb(0, 0, 0, 0));
         NavBrush("NavigationViewItemBackgroundPointerOver", hoverFill);
         NavBrush("NavigationViewItemBackgroundPressed", pressedFill);
         NavBrush("NavigationViewItemBackgroundSelected", pill);
         NavBrush("NavigationViewItemBackgroundSelectedPointerOver", selectedHover);
         NavBrush("NavigationViewItemBackgroundSelectedPressed", selectedHover);
-        PaintControl(TermPicker, fill, hover, fg, stroke, "ComboBox");
+        PaintControl(TermPicker, fill, hover, fg, hotText, stroke, "ComboBox");
         TermPicker.Background = fill;
         TermPicker.Foreground = fg;
         TermPicker.BorderBrush = stroke;
         TermPicker.Resources["ComboBoxPlaceHolderForeground"] = muted;
-        TermPicker.Resources["ComboBoxPlaceHolderForegroundPointerOver"] = muted;
+        TermPicker.Resources["ComboBoxPlaceHolderForegroundPointerOver"] = scheme is null ? muted : hotText;
         TermPicker.Resources["ComboBoxDropDownGlyphForeground"] = fg;
         TermPicker.Resources["ComboBoxForegroundFocused"] = fg;
-        PaintControl(ThemeButton, fill, hover, fg, stroke, "Button");
+        PaintControl(ThemeButton, fill, hover, fg, hotText, stroke, "Button");
         ThemeButton.Background = fill;
         ThemeButton.Foreground = fg;
         ThemeButton.BorderBrush = stroke;
-        PaintCaptionButtons(dark);
+        PaintCaptionButtons(dark, scheme);
     }
 
-    private static void PaintControl(FrameworkElement element, Brush fill, Brush hover, Brush foreground, Brush stroke, string prefix)
+    private static void PaintControl(FrameworkElement element, Brush fill, Brush hover, Brush foreground, Brush hotText, Brush stroke, string prefix)
     {
         element.Resources[prefix + "Background"] = fill;
         element.Resources[prefix + "BackgroundPointerOver"] = hover;
         element.Resources[prefix + "BackgroundPressed"] = hover;
         element.Resources[prefix + "Foreground"] = foreground;
-        element.Resources[prefix + "ForegroundPointerOver"] = foreground;
-        element.Resources[prefix + "ForegroundPressed"] = foreground;
+        element.Resources[prefix + "ForegroundPointerOver"] = hotText;
+        element.Resources[prefix + "ForegroundPressed"] = hotText;
         element.Resources[prefix + "BorderBrush"] = stroke;
         element.Resources[prefix + "BorderBrushPointerOver"] = stroke;
         element.Resources[prefix + "BorderBrushPressed"] = stroke;
     }
 
-    private void PaintCaptionButtons(bool dark)
+    private void PaintCaptionButtons(bool dark, ContrastScheme? scheme)
     {
         Color fg, inactive, hover, pressed;
-        if (Chrome.HighContrast)
+        if (scheme is not null)
         {
-            fg = Chrome.SystemColor(UIElementType.WindowText, Color.FromArgb(255, 255, 255, 255));
-            inactive = Chrome.SystemColor(UIElementType.GrayText, fg);
-            hover = Chrome.SystemColor(UIElementType.Highlight, fg);
-            pressed = hover;
+            fg = inactive = scheme.ButtonText;
+            hover = pressed = scheme.Highlight;
         }
         else
         {
@@ -447,14 +445,14 @@ public sealed partial class MainWindow : Window
         var bar = AppWindow.TitleBar;
         bar.BackgroundColor = clear;
         bar.InactiveBackgroundColor = clear;
-        bar.ButtonBackgroundColor = clear;
-        bar.ButtonInactiveBackgroundColor = clear;
+        bar.ButtonBackgroundColor = scheme?.ButtonFace ?? clear;
+        bar.ButtonInactiveBackgroundColor = scheme?.ButtonFace ?? clear;
         bar.ButtonForegroundColor = fg;
         bar.ButtonInactiveForegroundColor = inactive;
         bar.ButtonHoverBackgroundColor = hover;
-        bar.ButtonHoverForegroundColor = fg;
+        bar.ButtonHoverForegroundColor = scheme?.HighlightText ?? fg;
         bar.ButtonPressedBackgroundColor = pressed;
-        bar.ButtonPressedForegroundColor = fg;
+        bar.ButtonPressedForegroundColor = scheme?.HighlightText ?? fg;
     }
 
     private void SyncChromeMetrics()

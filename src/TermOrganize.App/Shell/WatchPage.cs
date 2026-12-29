@@ -243,30 +243,57 @@ public sealed class WatchPage : UserControl
     internal async Task VerifyRefreshAsync()
     {
         var items = _session.Store.Watchlist;
-        if (items.Count < 3) throw new InvalidOperationException("The watch refresh check needs three watches.");
-        var id = items[1].Id;
+        Require(items.Count >= 4, "the sweep has at least four watches");
+        // Fit the last two rows in view, with room to scroll in both directions.
+        _table.MaxHeight = 144;
+        var id = items[^2].Id;
         _table.SortBy(TableSortKeys.WatchNotifyColumn);
-        _table.Select(id);
+        Require(_table.Select(id), "the watched row is present");
         UpdateLayout();
         await Task.Delay(100);
         Require(_selected?.Id == id, "selecting a row fills the detail pane");
 
-        var focused = _alerts.Focus(FocusState.Programmatic) && SortableTable.ContainsFocus(_alerts);
-        Show();
+        RequireFocus(_alerts.Focus(FocusState.Programmatic) && SortableTable.ContainsFocus(_alerts), "waitlist checkbox");
+        _window.RefreshWatchPage();
         await Task.Delay(100);
         Require(_table.SelectedKey == id && _selected?.Id == id, "a refresh keeps the selected row");
-        if (focused) Require(SortableTable.ContainsFocus(_alerts), "a refresh keeps focus on the waitlist checkbox");
+        Require(SortableTable.ContainsFocus(_alerts), "a refresh keeps focus on the waitlist checkbox");
 
-        var rowFocused = _table.FocusSelection() && _table.HasRowFocus;
+        RequireFocus(_table.FocusSelection() && _table.HasRowFocus, "selected row");
+        var scroll = _table.BodyScroll ?? throw new InvalidOperationException("Watchlist scroller missing.");
+        scroll.ChangeView(96, scroll.ScrollableHeight, null, true);
+        await Task.Delay(150);
+        var x = scroll.HorizontalOffset;
+        var y = scroll.VerticalOffset;
+        var position = _table.SelectedIndex;
+        Require(x > 0 && y > 0 && _table.HasRowFocus, $"the focused row is scrolled before reordering ({x}, {y})");
         var before = items.First(item => item.Id == id).NotifyOnWaitlist;
-        _session.Store.SetWaitlistAlert(id, !before);
-        Show();
-        await Task.Delay(100);
-        Require(_table.SelectedKey == id && _selected?.Id == id, "a reordered list keeps the selected row");
-        if (rowFocused) Require(_table.HasRowFocus, "a reordered list keeps row focus");
-        _session.Store.SetWaitlistAlert(id, before);
-        Show();
-        ScreenshotSweep.Log($"watch refresh ok (checkbox focus tested: {focused}, row focus tested: {rowFocused})");
+        try
+        {
+            _session.Store.SetWaitlistAlert(id, !before);
+            _window.RefreshWatchPage();
+            await Task.Delay(150);
+            Require(_table.SelectedIndex != position, "the selected row changes position");
+            Require(_table.SelectedKey == id && _selected?.Id == id, "a reordered list keeps the selected row");
+            Require(_table.HasRowFocus, "a reordered list keeps focus on that row");
+            var after = _table.BodyScroll ?? throw new InvalidOperationException("Watchlist scroller lost.");
+            var offsets = $"({x}, {y}) to ({after.HorizontalOffset}, {after.VerticalOffset})";
+            Require(Math.Abs(after.HorizontalOffset - x) < 1 && Math.Abs(after.VerticalOffset - y) < 1,
+                $"a reordered list keeps scroll offsets {offsets}");
+            ScreenshotSweep.Log($"watch refresh ok (checkbox and row focus, row {position} to {_table.SelectedIndex}, scroll {offsets})");
+        }
+        finally
+        {
+            _session.Store.SetWaitlistAlert(id, before);
+            Show();
+        }
+    }
+
+    private static void RequireFocus(bool focused, string control)
+    {
+        if (!focused && !Environment.UserInteractive)
+            throw new PlatformNotSupportedException($"Watch refresh unsupported without interactive focus on the {control}.");
+        Require(focused, $"the {control} receives initial focus");
     }
 
     private static void Require(bool condition, string rule)

@@ -227,6 +227,10 @@ jobs:
             if ($null -eq $exit -or $exit -ne 0) { throw "UI sweep exit code $exit; wrote $($pngs.Count) screenshots; expected at least 60." }
             throw "UI sweep wrote $($pngs.Count) screenshots; expected at least 60."
           }
+          $log = Join-Path $out "sweep.log"
+          $watch = Select-String -Path $log -SimpleMatch 'watch refresh ok'
+          if (-not $watch) { throw "The UI sweep did not verify watchlist focus and scrolling." }
+          Write-Host $watch.Line
           Write-Host "UI sweep wrote $($pngs.Count) screenshots, exit $exit."
 
       - name: Functional self-test against live Banner

@@ -150,7 +150,9 @@ internal sealed class SortableTable : UserControl
             || _list.Focus(FocusState.Programmatic);
     }
 
-    public bool HasRowFocus => ContainsFocus(_list);
+    internal bool HasRowFocus => _list.SelectedItem is ListViewItem item && ContainsFocus(item);
+    internal int SelectedIndex => _list.SelectedIndex;
+    internal ScrollViewer? BodyScroll => _bodyScroll;
 
     internal void SortBy(int index)
     {
@@ -247,8 +249,8 @@ internal sealed class SortableTable : UserControl
             if (restore)
             {
                 _list.UpdateLayout();
-                _bodyScroll?.ChangeView(across, down, null, true);
                 if (focused) FocusSelection();
+                _bodyScroll?.ChangeView(across, down, null, true);
             }
         }
         _empty.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;

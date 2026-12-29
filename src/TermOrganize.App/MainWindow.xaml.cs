@@ -684,11 +684,13 @@ public sealed partial class MainWindow : Window
 
     public async Task VerifyWatchRefreshAsync()
     {
-        if (App.Session.Index is null) return;
+        if (App.Session.Index is null) throw new InvalidOperationException("Watch refresh requires a loaded catalog.");
         SeedWatchItems();
         Select("watch");
         await Task.Delay(100);
-        if (Host.Children.FirstOrDefault() is WatchPage watch) await watch.VerifyRefreshAsync();
+        if (Host.Children.FirstOrDefault() is not WatchPage watch)
+            throw new InvalidOperationException("Watch refresh requires the watchlist page.");
+        await watch.VerifyRefreshAsync();
     }
 
     public void ApplyCaptureTheme(ElementTheme theme) => ApplyTheme(theme);

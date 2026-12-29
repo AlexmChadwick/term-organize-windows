@@ -98,8 +98,7 @@ public sealed class DegreePage : UserControl
         lines.Add("");
         foreach (var line in DegreePlanFormat.BodyLines(_plan))
             lines.Add(new string(' ', line.Indent * 2) + line.Text);
-        if (NativePrint.Show(owner, _plan.Name, lines)) _window.SetStatus("Sent the degree plan to the printer.");
-        else _window.SetStatus("Print was canceled.");
+        _window.SetStatus(NativePrint.Show(owner, _plan.Name, lines).Status("degree plan"));
     }
 
     private void Reload()

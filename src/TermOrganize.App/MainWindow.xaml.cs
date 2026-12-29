@@ -543,7 +543,7 @@ public sealed partial class MainWindow : Window
     private async Task ExportAsync()
     {
         if (_area == "schedules" && Host.Children.FirstOrDefault() is SchedulesPage schedules)
-            schedules.ExportIcs();
+            await schedules.ExportIcsAsync();
         else if (_area == "degree" && Host.Children.FirstOrDefault() is DegreePage degree)
             await degree.ExportPdfAsync();
         else

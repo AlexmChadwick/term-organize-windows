@@ -247,6 +247,8 @@ public sealed class SchedulePreferences : IEquatable<SchedulePreferences>
 {
     public const int BackToBackMinutes = 30;
 
+    private static readonly TimeBand[] AllBands = Enum.GetValues<TimeBand>();
+
     public Dictionary<TimeBand, TimePreference> TimeOfDay { get; set; } = [];
     public TimeLimit? EarliestStart { get; set; }
     public TimeLimit? LatestEnd { get; set; }
@@ -281,8 +283,8 @@ public sealed class SchedulePreferences : IEquatable<SchedulePreferences>
     }
 
     [JsonIgnore] public bool IsDefault => Equals(new SchedulePreferences());
-    [JsonIgnore] public List<TimeBand> PreferredBands => Enum.GetValues<TimeBand>().Where(b => this[b] == TimePreference.Prefer).ToList();
-    [JsonIgnore] public List<TimeBand> AvoidedBands => Enum.GetValues<TimeBand>().Where(b => this[b] == TimePreference.Avoid).ToList();
+    [JsonIgnore] public List<TimeBand> PreferredBands => AllBands.Where(b => this[b] == TimePreference.Prefer).ToList();
+    [JsonIgnore] public List<TimeBand> AvoidedBands => AllBands.Where(b => this[b] == TimePreference.Avoid).ToList();
     [JsonIgnore] public bool HasTimeOfDayPreference => TimeOfDay.Count > 0;
     [JsonIgnore] public List<BlockedTime> ActiveBlockedTimes => BlockedTimes.Where(b => b.IsActive).ToList();
     [JsonIgnore] public bool HasWishes => ActiveCount > 0;

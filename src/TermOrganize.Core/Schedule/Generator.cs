@@ -551,19 +551,27 @@ public sealed class ScheduleLimits
 
 public static partial class ScheduleGenerator
 {
+    private static readonly ScheduleFilterReason[] AllFilterReasons = Enum.GetValues<ScheduleFilterReason>();
+
     public static uint RejectionReasons(CourseSection section, ScheduleFilters filters, SchedulePreferences? preferences = null, IEnumerable<string>? excluded = null)
     {
         preferences ??= new SchedulePreferences();
         excluded ??= [];
         uint reasons = 0;
         if (excluded.Contains(section.Crn)) reasons |= ScheduleFilterReason.ExcludedByUser.Bit();
-        var weekly = section.WeeklyMeetings.ToList();
-        if (filters.EarliestStart is int earliest && weekly.Any(m => (m.Start ?? int.MaxValue) < earliest))
-            reasons |= ScheduleFilterReason.StartsTooEarly.Bit();
-        if (filters.LatestEnd is int latest && weekly.Any(m => (m.End ?? 0) > latest))
-            reasons |= ScheduleFilterReason.EndsTooLate.Bit();
-        if (!filters.FreeDays.IsEmpty && weekly.Any(m => !m.Days.IsDisjoint(filters.FreeDays)))
-            reasons |= ScheduleFilterReason.FreeDay.Bit();
+        if (filters.EarliestStart is not null || filters.LatestEnd is not null || !filters.FreeDays.IsEmpty)
+        {
+            // One pass over the weekly meetings instead of a materialized list plus one scan per filter.
+            foreach (var meeting in section.WeeklyMeetings)
+            {
+                if (filters.EarliestStart is int earliest && (meeting.Start ?? int.MaxValue) < earliest)
+                    reasons |= ScheduleFilterReason.StartsTooEarly.Bit();
+                if (filters.LatestEnd is int latest && (meeting.End ?? 0) > latest)
+                    reasons |= ScheduleFilterReason.EndsTooLate.Bit();
+                if (!filters.FreeDays.IsEmpty && !meeting.Days.IsDisjoint(filters.FreeDays))
+                    reasons |= ScheduleFilterReason.FreeDay.Bit();
+            }
+        }
         if (!filters.IncludeHonors && section.Honors) reasons |= ScheduleFilterReason.Honors.Bit();
         if (!filters.IncludeOnline && section.IsOnline) reasons |= ScheduleFilterReason.Online.Bit();
         if (filters.HideFullSections && !section.IsOpen) reasons |= ScheduleFilterReason.Seats.Bit();
@@ -677,7 +685,7 @@ public static partial class ScheduleGenerator
                 }
                 else
                 {
-                    foreach (var reason in Enum.GetValues<ScheduleFilterReason>())
+                    foreach (var reason in AllFilterReasons)
                     {
                         if ((reasons & reason.Bit()) == 0) continue;
                         rejections[reason] = rejections.GetValueOrDefault(reason) + 1;
@@ -1147,8 +1155,8 @@ public static partial class ScheduleGenerator
     {
         public int MaxClassesPerDay = int.MaxValue;
         public int MaxMinutesPerDay = int.MaxValue;
-        public int[] DayClasses = [];
-        public int[] DayMinutes = [];
+        public IReadOnlyList<int> DayClasses => _dayClasses;
+        public IReadOnlyList<int> DayMinutes => _dayMinutes;
         public int TravelMinutes;
         public (int Lower, int Upper)? CreditWindow;
         public List<int> SlotMinCredits = [];
@@ -1172,8 +1180,6 @@ public static partial class ScheduleGenerator
                 _dayClasses.Add(classes[day]);
                 _dayMinutes.Add(minutes[day]);
             }
-            DayClasses = _dayClasses.ToArray();
-            DayMinutes = _dayMinutes.ToArray();
         }
     }
 

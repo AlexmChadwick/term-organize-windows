@@ -198,7 +198,7 @@ internal static class ScreenshotSweep
     public static async Task CaptureAsync(MainWindow window)
     {
         System.IO.Directory.CreateDirectory(Directory);
-        AccessibilityAudit.Reset();
+        var audit = new AccessibilityAudit();
         Log($"capture directory {Directory}");
         var root = (FrameworkElement)window.Content;
         var laidOut = DateTime.UtcNow.AddSeconds(20);
@@ -222,7 +222,7 @@ internal static class ScreenshotSweep
                 window.ApplyCaptureTheme(theme.Theme);
                 await Task.Delay(150);
                 foreach (var page in Pages)
-                    await Shot(window, root, theme.Name, size.Name, page);
+                    await Shot(audit, window, root, theme.Name, size.Name, page);
             }
         }
         foreach (var size in Sizes)
@@ -234,30 +234,22 @@ internal static class ScreenshotSweep
                 window.ApplyCaptureTheme(theme.Theme);
                 await Task.Delay(150);
                 foreach (var state in States)
-                    await Shot(window, root, theme.Name, size.Name, state);
+                    await Shot(audit, window, root, theme.Name, size.Name, state);
             }
         }
         window.HideCaptureOverlay();
-        AccessibilityAudit.Flush(Directory);
+        audit.Flush(Directory);
         Log("capture finished");
     }
 
-    private static async Task Shot(MainWindow window, FrameworkElement root, string theme, string size, string page)
+    private static async Task Shot(AccessibilityAudit audit, MainWindow window, FrameworkElement root, string theme, string size, string page)
     {
         Log($"page {theme} {size} {page}");
         window.PrepareCapture(page);
         root.UpdateLayout();
         await Task.Delay(120);
         var context = $"{theme} {size} {page}";
-        AccessibilityAudit.Run(root, context);
-        if (page == "rooms" && App.Session.Index is not null)
-        {
-            // The rooms page must render its rows and its pane dividers for the audit to mean anything.
-            // Day blocks are only present when the selected room has classes that weekday, so they are
-            // checked whenever they render, not required.
-            AccessibilityAudit.ExpectSeen("a11y-room-row", context);
-            AccessibilityAudit.ExpectSeen("a11y-pane-splitter", context);
-        }
+        audit.Run(root, page, context);
         var path = Path.Combine(Directory, $"{theme}-{size}-{page}.png");
         await SaveAsync(root, path);
     }

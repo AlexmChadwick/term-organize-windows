@@ -1,6 +1,7 @@
 # Copyright (C) 2026 Term Organize contributors.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import json
 import unittest
 from io import BytesIO
 from xml.etree import ElementTree as ET
@@ -38,6 +39,15 @@ class ManifestTests(unittest.TestCase):
             Version="8.11.0.0",
             ProcessorArchitecture="x64",
         )
+
+    def dependency_archive(self, libraries, omit=()):
+        stream = BytesIO()
+        notices = {notice for group in package.LIBRARY_NOTICES.values() for notice in group}
+        with ZipFile(stream, "w") as archive:
+            archive.writestr("TermOrganize.App.deps.json", json.dumps({"libraries": libraries}))
+            for name in sorted(notices - set(omit)):
+                archive.writestr(name, b"notice")
+        return ZipFile(stream)
 
     def test_source_identity_and_assets(self):
         package.check_manifest(self.manifest, self.runtime, "x64")
@@ -84,6 +94,48 @@ class ManifestTests(unittest.TestCase):
             Image.new("RGBA", (44, 44), color).save(png, format="PNG")
             with self.assertRaisesRegex(ValueError, "no visible artwork"):
                 package.check_image(png.getvalue(), "logo")
+
+    def test_dependency_notices_cover_every_mapped_library(self):
+        libraries = {f"{name}/1.0.0": {"type": "package"} for name in package.LIBRARY_NOTICES}
+        with self.dependency_archive(libraries) as archive:
+            package.check_dependency_notices(archive)
+
+    def test_dependency_notices_reject_a_new_transitive_library(self):
+        libraries = {
+            "Microsoft.Web.WebView2/1.0.0": {"type": "package"},
+            "New.Transitive/2.0.0": {"type": "package"},
+        }
+        with self.dependency_archive(libraries) as archive:
+            with self.assertRaisesRegex(ValueError, "New.Transitive"):
+                package.check_dependency_notices(archive)
+
+    def test_dependency_notices_reject_each_missing_transitive_notice(self):
+        libraries = {
+            "Microsoft.Web.WebView2/1.0.0": {"type": "package"},
+            "Microsoft.WindowsAppSDK.ML/1.0.0": {"type": "package"},
+        }
+        for omitted in package.TRANSITIVE_NOTICES:
+            with self.subTest(omitted=omitted), self.dependency_archive(libraries, {omitted}) as archive:
+                with self.assertRaisesRegex(ValueError, omitted):
+                    package.check_dependency_notices(archive)
+
+    def test_dependency_notices_require_the_deps_file(self):
+        with ZipFile(BytesIO(), "w") as archive:
+            with self.assertRaisesRegex(ValueError, "TermOrganize.App.deps.json"):
+                package.check_dependency_notices(archive)
+
+    def test_transitive_notices_are_resolved_from_restored_assets(self):
+        project = ET.parse(package.APP / "TermOrganize.App.csproj").getroot()
+        target = next(node for node in project.findall("Target") if node.get("Name") == "IncludeTransitiveNotices")
+        self.assertIn("ResolvePackageAssets", target.get("DependsOnTargets", ""))
+        task = target.find("ResolvePackageDependencies")
+        self.assertIsNotNone(task)
+        self.assertEqual(task.get("ProjectAssetsFile"), "$(ProjectAssetsFile)")
+        output = task.find("Output")
+        self.assertEqual(output.get("TaskParameter"), "FileDefinitions")
+        names = {node.text for node in target.findall(".//NoticeName")}
+        self.assertEqual(names, {name.rsplit("/", 1)[1] for name in package.TRANSITIVE_NOTICES})
+        self.assertGreaterEqual(len(target.findall("Error")), 2)
 
     def test_license_resource_names_have_no_dotted_qualifiers(self):
         for source in (package.APP / "Licenses").glob("*.txt"):

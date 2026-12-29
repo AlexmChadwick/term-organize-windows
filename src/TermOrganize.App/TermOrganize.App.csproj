@@ -126,6 +126,49 @@
     </ItemGroup>
   </Target>
 
+  <!-- Resolve transitive notice files from the restored assets. Direct PackageReference
+       Pkg* properties do not include these packages. -->
+  <Target Name="IncludeTransitiveNotices" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolvePackageAssets"
+          Condition="'$(IsWindowsBuild)' == 'true'">
+    <ResolvePackageDependencies
+      ProjectPath="$(MSBuildProjectFullPath)"
+      ProjectAssetsFile="$(ProjectAssetsFile)"
+      ProjectLanguage="$(Language)"
+      TargetFramework="$(TargetFramework)">
+      <Output TaskParameter="FileDefinitions" ItemName="_RestoredPackageFile" />
+    </ResolvePackageDependencies>
+    <ItemGroup>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.Web.WebView2' and '%(_RestoredPackageFile.Path)' == 'LICENSE.txt'">
+        <NoticeName>WebView2-LICENSE.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.Web.WebView2' and '%(_RestoredPackageFile.Path)' == 'NOTICE.txt'">
+        <NoticeName>WebView2-NOTICE.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.WindowsAppSDK.ML' and '%(_RestoredPackageFile.Path)' == 'license.txt'">
+        <NoticeName>WindowsAppSDK-ML-license.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.WindowsAppSDK.ML' and '%(_RestoredPackageFile.Path)' == 'ThirdPartyNotices.txt'">
+        <NoticeName>WindowsAppSDK-ML-ThirdPartyNotices.txt</NoticeName>
+      </_TransitiveNotice>
+    </ItemGroup>
+    <ItemGroup>
+      <_MissingTransitiveNotice Include="WebView2-LICENSE.txt;WebView2-NOTICE.txt;WindowsAppSDK-ML-license.txt;WindowsAppSDK-ML-ThirdPartyNotices.txt" />
+      <_MissingTransitiveNotice Remove="@(_TransitiveNotice->'%(NoticeName)')" />
+    </ItemGroup>
+    <Error Condition="'@(_MissingTransitiveNotice)' != ''"
+           Text="Could not resolve required transitive notices from '$(ProjectAssetsFile)': @(_MissingTransitiveNotice)" />
+    <Error Condition="!Exists('%(_TransitiveNotice.Identity)')"
+           Text="Resolved transitive notice '%(_TransitiveNotice.Identity)' does not exist." />
+    <ItemGroup>
+      <Content Include="@(_TransitiveNotice)" Link="Licenses\%(_TransitiveNotice.NoticeName)"
+               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
   <!-- C++ copies this DLL from the native targets. The managed SDK does not,
        and MakeAppx requires the manifest Path to exist at the package root.
        Foundation 1.8.260803002 is the version WindowsAppSDK 1.8.260921001 pulls in.

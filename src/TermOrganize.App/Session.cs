@@ -13,6 +13,8 @@ public sealed class AppSession
     public CatalogIndex? Index => _catalogs.Index;
     public Term? Term => _catalogs.Term;
     public string? Error => _catalogs.Error;
+    /// <summary>Why the last reload failed while the loaded catalog stayed on screen.</summary>
+    public string? Warning => _catalogs.Warning;
     public IReadOnlyList<Term> KnownTerms { get; private set; } = [];
     public event Action? Changed;
     /// <summary>Increments when UserData.json is reloaded after another process writes it.</summary>
@@ -79,7 +81,9 @@ public sealed class AppSession
         }
         catch (Exception ex)
         {
-            if (!_catalogs.Fail(selection, term, $"Couldn\u2019t download {term.Name}. {ex.Message}")) return false;
+            // A superseded or canceled attempt changes nothing. A failed reload of the shown term
+            // keeps its catalog with a warning; any other failure drops the catalog.
+            if (!_catalogs.Fail(selection, term, ex, cancellationToken)) return false;
             Changed?.Invoke();
             return true;
         }
@@ -96,13 +100,20 @@ public sealed class AppSession
     /// <summary>
     /// Replaces one course's sections in one term with a live Banner response and rebuilds the lookup tables.
     /// Seat counts, schedules, and rooms then see the same sections.
+    /// False when the term is not in memory or an empty response left the known sections in place.
     /// </summary>
-    public void RefreshCourse(string termCode, CourseKey key, IReadOnlyList<BannerSection> sections)
+    public bool RefreshCourse(string termCode, CourseKey key, IReadOnlyList<BannerSection> sections)
     {
-        if (_catalogs.RefreshCourse(termCode, key, sections) is not null) ClampCredits();
+        var refreshed = _catalogs.RefreshCourse(termCode, key, sections, out var applied);
+        if (refreshed is null || !applied) return false;
+        ClampCredits();
+        return true;
     }
 
     public IReadOnlyList<CourseSection> Sections(CourseKey key) => Index?.Sections(key) ?? [];
+
+    /// <summary>One term's sections for a course, whether or not it is the selected term.</summary>
+    public IReadOnlyList<CourseSection> Sections(string termCode, CourseKey key) => IndexFor(termCode)?.Sections(key) ?? [];
 
     private static TermCatalog OpenStartupCatalog(string? savedCode)
     {

@@ -17,6 +17,8 @@ public sealed class CatalogSession
     public CatalogIndex? Index { get; private set; }
     public Term? Term { get; private set; }
     public string? Error { get; private set; }
+    /// <summary>Why the last reload failed while the loaded catalog stayed on screen.</summary>
+    public string? Warning { get; private set; }
 
     /// <summary>Starts a selection. Every earlier one is superseded.</summary>
     public int Begin()
@@ -44,11 +46,12 @@ public sealed class CatalogSession
             Index = index;
             Term = index.Term;
             Error = null;
+            Warning = null;
             return true;
         }
     }
 
-    /// <summary>Reports a failed download. A superseded failure leaves the shown term alone.</summary>
+    /// <summary>Reports a failed load with a ready message. A superseded failure leaves the shown term alone.</summary>
     public bool Fail(int selection, Term? term, string error)
     {
         lock (_gate)
@@ -60,6 +63,25 @@ public sealed class CatalogSession
                 Term = term;
             }
             Error = error;
+            Warning = null;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Reports a failed download. A superseded or caller-canceled attempt changes nothing. A failed
+    /// reload of the shown term keeps its catalog with a warning; any other failure drops the catalog.
+    /// </summary>
+    public bool Fail(int selection, Term term, Exception error, CancellationToken cancellationToken = default)
+    {
+        lock (_gate)
+        {
+            if (selection != _selection) return false;
+            var failed = new CatalogView(Index, Term, Error, Warning).AfterFailedDownload(term, error, cancellationToken);
+            Index = failed.Index;
+            Term = failed.Term;
+            Error = failed.Error;
+            Warning = failed.Warning;
             return true;
         }
     }
@@ -68,12 +90,22 @@ public sealed class CatalogSession
     /// Replaces one course's sections in the term they were fetched for and rebuilds its lookup tables.
     /// Null when that term is not in memory.
     /// </summary>
-    public CatalogIndex? RefreshCourse(string termCode, CourseKey key, IReadOnlyList<BannerSection> sections)
+    public CatalogIndex? RefreshCourse(string termCode, CourseKey key, IReadOnlyList<BannerSection> sections) =>
+        RefreshCourse(termCode, key, sections, out _);
+
+    /// <summary>
+    /// Replaces one course's sections in the term they were fetched for and rebuilds its lookup tables.
+    /// Null when that term is not in memory. <paramref name="applied"/> is false when an empty
+    /// response left the known sections in place.
+    /// </summary>
+    public CatalogIndex? RefreshCourse(string termCode, CourseKey key, IReadOnlyList<BannerSection> sections, out bool applied)
     {
         lock (_gate)
         {
+            applied = false;
             if (!_indexes.TryGetValue(termCode, out var index)) return null;
-            CatalogBuilder.ApplyCourseRefresh(index.Catalog, key, sections);
+            applied = CatalogBuilder.ApplyCourseRefresh(index.Catalog, key, sections);
+            if (!applied) return index;
             var rebuilt = CatalogIndex.Build(index.Catalog);
             _indexes[termCode] = rebuilt;
             if (Index?.Term.Code == termCode)

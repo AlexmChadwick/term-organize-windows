@@ -198,6 +198,7 @@ internal static class ScreenshotSweep
     public static async Task CaptureAsync(MainWindow window)
     {
         System.IO.Directory.CreateDirectory(Directory);
+        AccessibilityAudit.Reset();
         Log($"capture directory {Directory}");
         var root = (FrameworkElement)window.Content;
         var laidOut = DateTime.UtcNow.AddSeconds(20);
@@ -237,6 +238,7 @@ internal static class ScreenshotSweep
             }
         }
         window.HideCaptureOverlay();
+        AccessibilityAudit.Flush(Directory);
         Log("capture finished");
     }
 
@@ -246,6 +248,16 @@ internal static class ScreenshotSweep
         window.PrepareCapture(page);
         root.UpdateLayout();
         await Task.Delay(120);
+        var context = $"{theme} {size} {page}";
+        AccessibilityAudit.Run(root, context);
+        if (page == "rooms" && App.Session.Index is not null)
+        {
+            // The rooms page must render its rows and its pane dividers for the audit to mean anything.
+            // Day blocks are only present when the selected room has classes that weekday, so they are
+            // checked whenever they render, not required.
+            AccessibilityAudit.ExpectSeen("a11y-room-row", context);
+            AccessibilityAudit.ExpectSeen("a11y-pane-splitter", context);
+        }
         var path = Path.Combine(Directory, $"{theme}-{size}-{page}.png");
         await SaveAsync(root, path);
     }

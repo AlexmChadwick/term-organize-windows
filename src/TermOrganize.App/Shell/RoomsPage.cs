@@ -5,11 +5,13 @@
 
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using TermOrganize.Core;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
 
@@ -25,7 +27,7 @@ public sealed class RoomsPage : UserControl
     private readonly ComboBox _campus = new() { MinWidth = 160, Header = "Campus" };
     private readonly ComboBox _when = new() { MinWidth = 140, Header = "When" };
     private readonly CheckBox _showBusy = new() { Content = "Show rooms in use", IsChecked = true };
-    private readonly TextBlock _status = new() { Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     private CatalogIndex? _index;
     private string _buildingId = AllBuildings;
     private string? _roomId;
@@ -36,6 +38,7 @@ public sealed class RoomsPage : UserControl
     {
         _session = session;
         _index = session.Index;
+        Chrome.Muted(_status);
         var filters = new WrapLayout { Spacing = 8 };
         filters.Children.Add(_when);
         filters.Children.Add(_campus);
@@ -210,18 +213,26 @@ public sealed class RoomsPage : UserControl
         var label = new StackPanel();
         label.Children.Add(new TextBlock { Text = entry.Room.Label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
         var status = new TextBlock { Text = entry.Availability.Summary, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
-        status.Foreground = TintBrush(entry.Availability.Tint(moment));
+        Chrome.StatusTint(status, entry.Availability.Tint(moment));
         label.Children.Add(status);
         grid.Children.Add(label);
         var track = new RoomTrack(RoomAvailability.Bookings(entry.Room, moment.Weekday, moment.Date), moment.Minutes);
         Grid.SetColumn(track, 1);
         grid.Children.Add(track);
         var selectedRow = entry.Room.Id == _roomId;
-        var card = new Border
+        // The whole row is one button so the keyboard and Narrator reach it, not only the pointer.
+        var card = new Button
         {
-            Child = grid,
+            Content = grid,
             CornerRadius = new CornerRadius(4),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(0),
+            BorderThickness = new Thickness(0),
+            IsTabStop = true,
         };
+        AutomationProperties.SetAutomationId(card, "a11y-room-row");
+        AutomationProperties.SetName(card, ShellSpeech.RoomRow(entry.Room.Label, entry.Availability.Summary));
         void PaintRow()
         {
             var theme = card.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
@@ -232,7 +243,7 @@ public sealed class RoomsPage : UserControl
         card.Loaded += (_, _) => PaintRow();
         card.ActualThemeChanged += (_, _) => PaintRow();
         var room = entry.Room;
-        card.Tapped += (_, _) =>
+        card.Click += (_, _) =>
         {
             _roomId = room.Id;
             Paint();
@@ -245,7 +256,8 @@ public sealed class RoomsPage : UserControl
     {
         _axis.Children.Clear();
         var width = Math.Max(0, _axis.ActualWidth - 180);
-        var title = new TextBlock { Text = "Room", FontSize = 12, Opacity = 0.7 };
+        var title = new TextBlock { Text = "Room", FontSize = 12, IsTextScaleFactorEnabled = false };
+        Chrome.Muted(title);
         Canvas.SetLeft(title, 8);
         Canvas.SetTop(title, 6);
         _axis.Children.Add(title);
@@ -255,7 +267,9 @@ public sealed class RoomsPage : UserControl
         for (var hour = RoomAvailability.FirstClassMinute / 60; hour <= RoomAvailability.LastClassMinute / 60; hour += step)
         {
             var x = 180 + width * (hour * 60 - RoomAvailability.FirstClassMinute) / range;
-            var label = new TextBlock { Text = TimeOfDay.HourAxisLabel(hour), FontSize = 10, Opacity = 0.7 };
+            // Axis labels sit at computed pixel positions, so they stay out of text scaling.
+            var label = new TextBlock { Text = TimeOfDay.HourAxisLabel(hour), FontSize = 10, IsTextScaleFactorEnabled = false };
+            Chrome.Muted(label);
             Canvas.SetLeft(label, x - 12);
             Canvas.SetTop(label, 8);
             _axis.Children.Add(label);
@@ -280,8 +294,8 @@ public sealed class RoomsPage : UserControl
             Text = status.DetailedSummary,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
-            Foreground = TintBrush(status.Tint(moment)),
         };
+        Chrome.StatusTint(summary, status.Tint(moment));
         var note = RoomsText.FollowUpNote(status, today);
         var header = new StackPanel { Spacing = 4 };
         header.Children.Add(summary);
@@ -368,20 +382,26 @@ public sealed class RoomsPage : UserControl
         {
             Text = booking.Course.ToString(),
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            Opacity = past ? 0.55 : 1,
             TextWrapping = TextWrapping.Wrap,
         };
+        if (past) Chrome.Disabled(code);
         line.Children.Add(code);
         if (section?.ClassType is string type) line.Children.Add(Chrome.Body(type));
         if (title.Length > 0) line.Children.Add(Chrome.Body(title));
-        var time = new TextBlock { Text = TimeOfDay.RangeLabel(booking.Start, booking.End), Opacity = 0.75, TextWrapping = TextWrapping.Wrap };
+        var time = new TextBlock { Text = TimeOfDay.RangeLabel(booking.Start, booking.End), TextWrapping = TextWrapping.Wrap };
+        Chrome.Muted(time);
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.Children.Add(line);
         var side = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right };
         side.Children.Add(time);
-        if (current) side.Children.Add(new TextBlock { Text = _followNow ? "In progress" : "At this time", Foreground = TintBrush("red") });
+        if (current)
+        {
+            var now = new TextBlock { Text = _followNow ? "In progress" : "At this time" };
+            Chrome.StatusTint(now, "red");
+            side.Children.Add(now);
+        }
         Grid.SetColumn(side, 1);
         row.Children.Add(side);
         var button = new Button
@@ -394,13 +414,6 @@ public sealed class RoomsPage : UserControl
         button.Click += (_, _) => CourseWindow.Open(_session, course);
         return button;
     }
-
-    private static Brush TintBrush(string tint) => tint switch
-    {
-        "red" => new SolidColorBrush(Color.FromArgb(255, 200, 16, 46)),
-        "orange" => new SolidColorBrush(Color.FromArgb(255, 180, 90, 0)),
-        _ => new SolidColorBrush(Color.FromArgb(255, 30, 140, 60)),
-    };
 
     private sealed record WhenChoice(int? Minutes, string Label)
     {
@@ -447,40 +460,55 @@ internal sealed class RoomTrack : UserControl
         var start = RoomAvailability.FirstClassMinute;
         var end = RoomAvailability.LastClassMinute;
         var span = end - start;
+        var highContrast = Chrome.HighContrast;
+        Color TrackColor(byte alpha, UIElementType scheme, byte r, byte g, byte b)
+        {
+            // High contrast drops the translucent tints for solid scheme colors.
+            if (!highContrast) return Color.FromArgb(alpha, r, g, b);
+            var color = Chrome.SystemColor(scheme, Color.FromArgb(255, r, g, b));
+            return Color.FromArgb(255, color.R, color.G, color.B);
+        }
         double X(int minutes)
         {
             var clamped = Math.Clamp(minutes, start, end);
             return width * (clamped - start) / span;
         }
-        _canvas.Children.Add(new Rectangle
+        if (!highContrast)
         {
-            Width = width,
-            Height = 18,
-            Fill = new SolidColorBrush(Color.FromArgb(33, 128, 128, 128)),
-            RadiusX = 4,
-            RadiusY = 4,
-        });
-        foreach (var stretch in RoomAvailability.FreeStretches(_bookings, start, end))
-        {
-            void Bar(int from, int to, byte alpha)
+            _canvas.Children.Add(new Rectangle
             {
-                var left = X(from);
-                var right = X(to);
-                var rect = new Rectangle
+                Width = width,
+                Height = 18,
+                Fill = new SolidColorBrush(TrackColor(33, UIElementType.ButtonFace, 128, 128, 128)),
+                RadiusX = 4,
+                RadiusY = 4,
+            });
+        }
+        // In high contrast a free stretch is simply empty track; the busy blocks and the marker carry the meaning.
+        if (!highContrast)
+        {
+            foreach (var stretch in RoomAvailability.FreeStretches(_bookings, start, end))
+            {
+                void Bar(int from, int to, byte alpha)
                 {
-                    Width = Math.Max(0, right - left),
-                    Height = 18,
-                    Fill = new SolidColorBrush(Color.FromArgb(alpha, 46, 160, 70)),
-                };
-                Canvas.SetLeft(rect, left);
-                _canvas.Children.Add(rect);
-            }
-            if (_marker <= stretch.Start) Bar(stretch.Start, stretch.End, 190);
-            else if (_marker >= stretch.End) Bar(stretch.Start, stretch.End, 70);
-            else
-            {
-                Bar(stretch.Start, _marker, 70);
-                Bar(_marker, stretch.End, 190);
+                    var left = X(from);
+                    var right = X(to);
+                    var rect = new Rectangle
+                    {
+                        Width = Math.Max(0, right - left),
+                        Height = 18,
+                        Fill = new SolidColorBrush(TrackColor(alpha, UIElementType.Highlight, 46, 160, 70)),
+                    };
+                    Canvas.SetLeft(rect, left);
+                    _canvas.Children.Add(rect);
+                }
+                if (_marker <= stretch.Start) Bar(stretch.Start, stretch.End, 190);
+                else if (_marker >= stretch.End) Bar(stretch.Start, stretch.End, 70);
+                else
+                {
+                    Bar(stretch.Start, _marker, 70);
+                    Bar(_marker, stretch.End, 190);
+                }
             }
         }
         foreach (var booking in _bookings)
@@ -491,7 +519,7 @@ internal sealed class RoomTrack : UserControl
             {
                 Width = blockWidth,
                 Height = 18,
-                Background = new SolidColorBrush(Color.FromArgb(90, 80, 80, 80)),
+                Background = new SolidColorBrush(TrackColor(90, UIElementType.GrayText, 80, 80, 80)),
             };
             if (blockWidth >= 46)
             {
@@ -501,6 +529,7 @@ internal sealed class RoomTrack : UserControl
                     FontSize = 9,
                     Margin = new Thickness(3, 1, 3, 0),
                     TextTrimming = TextTrimming.CharacterEllipsis,
+                    IsTextScaleFactorEnabled = false,
                 };
             }
             Canvas.SetLeft(block, left);
@@ -513,7 +542,7 @@ internal sealed class RoomTrack : UserControl
             {
                 Width = 2,
                 Height = 26,
-                Fill = new SolidColorBrush(Color.FromArgb(255, 200, 16, 46)),
+                Fill = new SolidColorBrush(TrackColor(255, UIElementType.Highlight, 200, 16, 46)),
             };
             Canvas.SetLeft(line, X(_marker) - 1);
             Canvas.SetTop(line, -4);
@@ -531,6 +560,7 @@ internal sealed class RoomDayColumn : UserControl
         const double hourHeight = 38;
         const double axis = 52;
         var height = (endHour - startHour) * hourHeight;
+        var highContrast = Chrome.HighContrast;
         var canvas = new Canvas { Width = axis + 220, Height = height + 8 };
         for (var hour = startHour; hour <= endHour; hour++)
         {
@@ -541,9 +571,13 @@ internal sealed class RoomDayColumn : UserControl
                 X2 = canvas.Width,
                 Y1 = y,
                 Y2 = y,
-                Stroke = new SolidColorBrush(Color.FromArgb(40, 128, 128, 128)),
+                Stroke = new SolidColorBrush(highContrast
+                    ? Chrome.SystemColor(UIElementType.GrayText, Color.FromArgb(255, 128, 128, 128))
+                    : Color.FromArgb(40, 128, 128, 128)),
             });
-            var label = new TextBlock { Text = TimeOfDay.Label(hour * 60), FontSize = 11, Opacity = 0.7 };
+            // Axis labels sit at computed pixel positions, so they stay out of text scaling.
+            var label = new TextBlock { Text = TimeOfDay.Label(hour * 60), FontSize = 11, IsTextScaleFactorEnabled = false };
+            Chrome.Muted(label);
             Canvas.SetLeft(label, 0);
             Canvas.SetTop(label, y - 8);
             canvas.Children.Add(label);
@@ -553,21 +587,37 @@ internal sealed class RoomDayColumn : UserControl
             var top = (item.Start / 60d - startHour) * hourHeight;
             var blockHeight = Math.Max(18, (item.End - item.Start) / 60d * hourHeight);
             var color = Color.FromArgb(255, item.Color.R, item.Color.G, item.Color.B);
-            var card = new Border
+            // A button, not a tapped border: the keyboard and Narrator reach the class, not only the pointer.
+            var card = new Button
             {
                 Width = 200,
                 Height = blockHeight,
-                Background = new SolidColorBrush(Color.FromArgb(46, color.R, color.G, color.B)),
-                BorderBrush = new SolidColorBrush(color),
+                Background = new SolidColorBrush(highContrast
+                    ? Chrome.SystemColor(UIElementType.ButtonFace, Color.FromArgb(255, 45, 45, 45))
+                    : Color.FromArgb(46, color.R, color.G, color.B)),
+                BorderBrush = new SolidColorBrush(highContrast
+                    ? Chrome.SystemColor(UIElementType.WindowText, color)
+                    : color),
                 BorderThickness = new Thickness(3, 1, 1, 1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(4, 2, 4, 2),
-                Child = new TextBlock { Text = item.Title, FontSize = 11, TextWrapping = TextWrapping.Wrap },
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                VerticalContentAlignment = VerticalAlignment.Top,
+                IsTabStop = true,
+                Content = new TextBlock
+                {
+                    Text = item.Title,
+                    FontSize = 11,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextScaleFactorEnabled = false,
+                },
             };
+            AutomationProperties.SetAutomationId(card, "a11y-room-day-block");
+            AutomationProperties.SetName(card, ShellSpeech.RoomClassBlock(item.Title, TimeOfDay.RangeLabel(item.Start, item.End)));
             Canvas.SetLeft(card, axis + 4);
             Canvas.SetTop(card, top);
             var course = item.Title;
-            card.Tapped += (_, _) =>
+            card.Click += (_, _) =>
             {
                 if (CourseKey.Parse(course) is CourseKey key) CourseWindow.Open(session, key);
             };

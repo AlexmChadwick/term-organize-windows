@@ -104,13 +104,20 @@ internal static class UpNextLines
     /// <summary>
     /// The tray flyout text: the next class of the active My Schedule plan, chosen by term
     /// window rather than by the term being browsed, so planning next semester never hides
-    /// today's classes.
+    /// today's classes. Only indexes already in memory are read on this thread; a missing
+    /// term loads once in the background and the flyout shows a loading state until it
+    /// arrives, so launch and the one-minute tick never decode a catalog on the UI thread.
     /// </summary>
     public static string Current(AppSession session, DateTime now)
     {
         var plan = ActivePlan.Primary(session.Store.Plans, now);
-        var index = plan is null ? null : session.IndexForTerm(plan.TermCode);
-        var termName = plan is null ? null : index?.Term.Name ?? session.TermName(plan.TermCode);
+        if (plan is null) return UpNextMenu.Build(null, null, null, now).Text;
+        var index = session.IndexInMemory(plan.TermCode);
+        var termName = session.TermName(plan.TermCode);
+        if (index is null)
+            return session.IndexPending(plan.TermCode)
+                ? UpNextMenu.Loading(plan, termName).Text
+                : UpNextMenu.Build(plan, null, termName, now).Text;
         return UpNextMenu.Build(plan, index, termName, now).Text;
     }
 

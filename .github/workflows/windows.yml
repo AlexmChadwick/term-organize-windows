@@ -9,6 +9,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   dashes:
     runs-on: ubuntu-latest
@@ -38,7 +41,12 @@ jobs:
           dotnet-version: 9.0.x
 
       - name: Test the core library
-        run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --nologo --filter "Category!=LiveBanner"
+        env:
+          TERMORGANIZE_LIVE_BANNER: "1"
+        run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --nologo
+
+      - name: Test the MCP server
+        run: dotnet test tests/TermOrganize.Mcp.Tests/TermOrganize.Mcp.Tests.csproj -c Release --nologo
 
   package:
     name: ${{ matrix.job }}
@@ -65,10 +73,9 @@ jobs:
         shell: pwsh
         run: |
           $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=Term Organize" -KeyUsage DigitalSignature -FriendlyName "Term Organize CI" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
-          $password = ConvertTo-SecureString -String "termorganize" -Force -AsPlainText
           New-Item -ItemType Directory -Force -Path artifacts/msix, artifacts/installer | Out-Null
           Export-Certificate -Cert $cert -FilePath artifacts/installer/TermOrganize-Test.cer | Out-Null
-          Export-PfxCertificate -Cert $cert -FilePath src/TermOrganize.App/TermOrganize.pfx -Password $password
+          "CI_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
 
       - name: Package MSIX
         run: >
@@ -79,8 +86,7 @@ jobs:
           -p:WindowsPackageType=MSIX
           -p:GenerateAppxPackageOnBuild=true
           -p:AppxPackageSigningEnabled=true
-          -p:PackageCertificateKeyFile=TermOrganize.pfx
-          -p:PackageCertificatePassword=termorganize
+          -p:PackageCertificateThumbprint=$env:CI_THUMBPRINT
           -p:AppxBundle=Never
           -p:AppxPackageDir=${{ github.workspace }}/artifacts/msix/
 

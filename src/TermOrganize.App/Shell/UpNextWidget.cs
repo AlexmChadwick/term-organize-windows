@@ -80,7 +80,7 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
               "body": [
                 { "type": "TextBlock", "text": "Up Next", "weight": "Bolder", "size": "Medium", "color": "Attention" },
                 { "type": "TextBlock", "text": {{line}}, "wrap": true, "size": "Large" },
-                { "type": "TextBlock", "text": "From your primary schedule. Unofficial, and not affiliated with Northeastern.", "wrap": true, "isSubtle": true, "size": "Small" }
+                { "type": "TextBlock", "text": "Unofficial. Not affiliated with Northeastern University or Sandbox.", "wrap": true, "isSubtle": true, "size": "Small" }
               ]
             }
             """;

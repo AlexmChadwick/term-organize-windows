@@ -52,7 +52,7 @@ public class UserDataStoreTests
         var text = LegalText.LoadLicenseText();
         Assert.NotNull(text);
         Assert.Contains("GNU AFFERO GENERAL PUBLIC LICENSE", text);
-        Assert.Equal("Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.", LegalText.UnofficialNotice);
+        Assert.Equal("Unofficial. Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.", LegalText.UnofficialNotice);
     }
 }
 

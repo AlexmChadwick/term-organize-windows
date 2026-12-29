@@ -154,6 +154,32 @@ public class UserDataMergeTests
     }
 
     [Fact]
+    public async Task WatcherCatchesAnEditBeforeSubscriptionAfterAReadLockIsReleased()
+    {
+        var path = TempFile();
+        var app = new UserDataStore(path);
+        var seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.ExternalEditApplied += () => seen.TrySetResult();
+        try
+        {
+            new UserDataStore(path).CreatePlan("Week", "202710");
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                app.WatchForExternalEdits(TimeSpan.FromMilliseconds(40));
+                await Task.Delay(200);
+                Assert.False(seen.Task.IsCompleted);
+            }
+            await seen.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("Week", Assert.Single(app.Plans).Name);
+        }
+        finally
+        {
+            app.StopWatching();
+            Delete(path);
+        }
+    }
+
+    [Fact]
     public async Task WatcherReloadsAnOutsideWrite()
     {
         var path = TempFile();
@@ -168,6 +194,12 @@ public class UserDataMergeTests
             var finished = await Task.WhenAny(seen.Task, Task.Delay(TimeSpan.FromSeconds(5)));
             Assert.Same(seen.Task, finished);
             Assert.Contains(app.DegreePlans, plan => plan.Name == "From MCP");
+
+            // The initial catch-up read is complete. A later rename must also reach the watcher.
+            seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            mcp.CreatePlan("Later edit", "202710");
+            await seen.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("Later edit", Assert.Single(app.Plans).Name);
         }
         finally
         {
@@ -176,13 +208,10 @@ public class UserDataMergeTests
         }
     }
 
-    private static string TempFile() => Path.Combine(Path.GetTempPath(), "nto-merge-" + Guid.NewGuid().ToString("N") + ".json");
+    private static string TempFile() => Path.Combine(Directory.CreateTempSubdirectory().FullName, "UserData.json");
 
     private static void Delete(string path)
     {
-        if (File.Exists(path)) File.Delete(path);
-        if (File.Exists(path + ".bak")) File.Delete(path + ".bak");
-        if (File.Exists(path + ".tmp")) File.Delete(path + ".tmp");
-        File.Delete(path + ".lock");
+        Directory.Delete(Path.GetDirectoryName(path)!, recursive: true);
     }
 }

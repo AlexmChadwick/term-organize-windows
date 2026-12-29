@@ -73,13 +73,16 @@ public sealed class UserDataStore
         var watcher = new FileSystemWatcher(directory, Path.GetFileName(_path))
         {
             NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
-            EnableRaisingEvents = true,
         };
         watcher.Changed += OnDiskEvent;
         watcher.Created += OnDiskEvent;
         watcher.Deleted += OnDiskEvent;
         watcher.Renamed += OnDiskEvent;
+        watcher.Error += OnWatcherError;
         _watcher = watcher;
+        watcher.EnableRaisingEvents = true;
+        // Catch edits between the initial load and subscription.
+        ScheduleReload();
     }
 
     public void StopWatching()
@@ -91,6 +94,7 @@ public sealed class UserDataStore
             _watcher.Created -= OnDiskEvent;
             _watcher.Deleted -= OnDiskEvent;
             _watcher.Renamed -= OnDiskEvent;
+            _watcher.Error -= OnWatcherError;
             _watcher.Dispose();
             _watcher = null;
         }
@@ -703,6 +707,9 @@ public sealed class UserDataStore
 
     private void OnDiskEvent(object? sender, FileSystemEventArgs e) => ScheduleReload();
 
+    // A full event buffer can drop the rename that published the new file.
+    private void OnWatcherError(object? sender, ErrorEventArgs e) => ScheduleReload();
+
     private void ScheduleReload()
     {
         try { _reloadTimer?.Change(_reloadDelay, Timeout.InfiniteTimeSpan); }
@@ -720,8 +727,12 @@ public sealed class UserDataStore
                 ScheduleReload();
                 return;
             }
-            if (!TryReadDisk(out var hash, out var disk, out var changed, out var unreadable) || unreadable || !changed)
+            if (!TryReadDisk(out var hash, out var disk, out var changed, out var unreadable))
+            {
+                ScheduleReload();
                 return;
+            }
+            if (unreadable || !changed) return;
             if (disk is null)
             {
                 Adopt(new UserData(), "");

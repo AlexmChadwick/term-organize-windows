@@ -11,13 +11,13 @@ Term Organize is unofficial and is not affiliated with Northeastern University o
 | 3. Test the release build | done | [Windows workflow](../.github/workflows/windows.yml) checks Core, MCP, package contents, unsigned fallback, disposable signing, x64 installation and portable smoke tests. ARM64 is built and inspected. |
 | 4. Prepare release copy and channels | done | [Changelog](../CHANGELOG.md), [GitHub notes](RELEASE_NOTES_1.1.0.md), [Store copy](MICROSOFT_STORE_LISTING.md) and [WinGet templates](../winget/manifests/a/AlexmChadwick/TermOrganize/1.1.0/). |
 | 5. Review source and identity | needs Alex | Review #44 first, then this change against the integrated base. Check final CI, license and attribution, privacy, rights to distribute the bundled course data and the source revision. |
-| 6. Configure production signing | needs Alex | Supply the two protected secrets below. The old test secrets are never used for a release. |
+| 6. Configure production signing | needs Alex | Choose the signing provider and package identity first. Publicly trusted code signing keys have had to stay in hardware crypto modules since the June 2023 CA/Browser Forum rules and are usually non-exportable, so an exportable PFX with subject `CN=Term Organize` may be unobtainable. Supply the two protected secrets below only after that choice. The old test secrets are never used for a release. |
 | 7. Authorize the stable tag | needs Alex | Only after integration, confirm the reviewed commit and push the exact tag once. |
 | 8. Sign and generate a GitHub draft | blocked | Requires step 7 and valid production credentials. The [release workflow](../.github/workflows/release.yml) signs both architectures, checks the files, writes checksums and creates a draft only. |
 | 9. Verify final downloads | blocked | Requires the production build. Check signatures, clean installs and upgrade behavior on x64 and ARM64. |
 | 10. Approve publication | needs Alex | Inspect the draft after step 9. Only Alex presses **Publish release**. |
 | 11. Validate WinGet | blocked | Real hashes require signed files. Public download URLs require step 10. There is no automatic submission. |
-| 12. Review Microsoft Store options | needs Alex | Confirm account, reserved name, identity, privacy policy, support, assets, capability explanation and distribution terms. |
+| 12. Review Microsoft Store options | needs Alex | Resolve the AGPL question in [NOTICE.md](../NOTICE.md) before any Store work: app-store terms may conflict with the AGPL and only the copyright holders, including SearchNEU's, can grant an exception. Then confirm account, reserved name, identity, privacy policy, support, assets, capability explanation and distribution terms. |
 | 13. Certify a Store package | blocked | Requires the Partner Center identity and a separate Store build. No Store upload or enrollment is automated. |
 
 ## 1 to 5. Reproduce review checks without releasing
@@ -64,9 +64,11 @@ Use only clean test profiles. Review the `ui-sweep` and `selftest` artifacts. Co
 
 ## 6. Production signing, Alex only
 
-In **Settings > Environments** create or review `windows-release`. Restrict deployment to approved release tags and set Alex as a required reviewer. Limit creation of release tags to trusted maintainers. Keep the private key off the checkout. The current [SignTool](https://learn.microsoft.com/en-us/dotnet/framework/tools/signtool-exe) integration needs one trusted, unexpired code signing certificate and private key in a password-protected PFX. The subject must match the MSIX publisher `CN=Term Organize` exactly.
+First choose the signing provider and the package identity, before creating any secret. Since June 1, 2023 the CA/Browser Forum rules require publicly trusted code signing private keys to be generated and held in hardware crypto modules, and providers describe those keys as non-exportable. An exportable, password-protected PFX from a public CA may therefore be unobtainable; treat that as the likely case, not an exception. The current [SignTool](https://learn.microsoft.com/en-us/dotnet/framework/tools/signtool-exe) integration needs one trusted, unexpired code signing certificate and private key in a password-protected PFX, and the subject must match the MSIX publisher `CN=Term Organize` exactly.
 
-If the available signer has a different subject or uses non-exportable keys, stop before tagging. Review the signing provider and package identity, data migration, MCP paths, installer tests and WinGet family name together. Never substitute a test certificate, add a root or bypass trust checks.
+If the chosen provider cannot deliver that PFX, or the available signer has a different subject or uses non-exportable keys, stop before tagging. Review the signing provider and package identity, data migration, MCP paths, installer tests and WinGet family name together. Never substitute a test certificate, add a root or bypass trust checks.
+
+In **Settings > Environments** create or review `windows-release`. Restrict deployment to approved release tags and set Alex as a required reviewer. Limit creation of release tags to trusted maintainers. Keep the private key off the checkout.
 
 Use PowerShell with `WINDOWS_SIGNING_PFX_PATH` pointing to Alex's existing PFX outside the repository. The second command prompts for its password. Store only these two environment secrets. Do not put a password in a command, file, log or PR.
 
@@ -76,7 +78,7 @@ gh secret set WINDOWS_SIGNING_PFX_PASSWORD --env windows-release
 gh secret list --env windows-release
 ```
 
-CI imports the key into the disposable runner's current-user store, removes the temporary PFX, signs each app MSIX and portable EXE with SHA-256 and an RFC 3161 timestamp, checks trust and signer identity, then removes the key. The framework stays Microsoft-signed. CI never attaches the test installer, a certificate file or a private key.
+CI imports the key into the disposable runner's current-user store, removes the temporary PFX, signs each app MSIX and portable EXE with SHA-256 and an RFC 3161 timestamp from DigiCert's documented HTTP endpoint, checks trust, signer identity and the timestamp, then removes the key. The disposable CI test signature is timestamped with the same endpoint, so the URL is exercised before any tag. The framework stays Microsoft-signed. CI never attaches the test installer, a certificate file or a private key.
 
 ## 7 and 8. Future tag and draft, Alex only
 
@@ -177,7 +179,7 @@ Compare both values with the matching installer entry. In a disposable Windows e
 
 ## 12 and 13. Microsoft Store draft
 
-Alex should review the [listing](MICROSOFT_STORE_LISTING.md) and [Microsoft checklist](https://learn.microsoft.com/windows/apps/publish/store-readiness-checklist). In Partner Center confirm the exact package name, publisher and publisher display name. Record the approved public privacy and support URLs, languages, markets, age rating questionnaire, pricing choice, rights and restricted capability justification. Select real screenshots from the reviewed build with no personal information.
+Before any Store work starts, resolve the licensing question in [NOTICE.md](../NOTICE.md): app-store terms may impose restrictions that conflict with the AGPL, and only the copyright holders (including SearchNEU's) can grant an exception for their code. Alex should review the [listing](MICROSOFT_STORE_LISTING.md) and [Microsoft checklist](https://learn.microsoft.com/windows/apps/publish/store-readiness-checklist). In Partner Center confirm the exact package name, publisher and publisher display name. Record the approved public privacy and support URLs, languages, markets, age rating questionnaire, pricing choice, rights and restricted capability justification. Select real screenshots from the reviewed build with no personal information.
 
 ```powershell
 [xml]$manifest = Get-Content src/TermOrganize.App/Package.appxmanifest -Raw

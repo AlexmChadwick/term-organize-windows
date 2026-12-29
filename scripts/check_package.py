@@ -31,6 +31,58 @@ LOGOS = {
     "SplashScreen.png": (620, 300),
     "tray.png": (32, 32),
 }
+SOURCE_NOTICES = (
+    "LICENSE",
+    "NOTICE.md",
+    "Licenses/HNotifyIcon-LICENSE.txt",
+    "Licenses/lzfse-LICENSE.txt",
+    "Licenses/PdfPig-LICENSE.txt",
+    "Licenses/PdfPig-NOTICES.txt",
+)
+DOTNET_NOTICES = (
+    "Licenses/dotnet-LICENSE.txt",
+    "Licenses/dotnet-THIRD-PARTY-NOTICES.txt",
+)
+WINDOWS_APP_SDK_NOTICES = (
+    "Licenses/WindowsAppSDK-license.txt",
+    "Licenses/WindowsAppSDK-NOTICE.txt",
+)
+WEBVIEW2_NOTICES = (
+    "Licenses/WebView2-LICENSE.txt",
+    "Licenses/WebView2-NOTICE.txt",
+)
+WINDOWS_APP_SDK_ML_NOTICES = (
+    "Licenses/WindowsAppSDK-ML-license.txt",
+    "Licenses/WindowsAppSDK-ML-ThirdPartyNotices.txt",
+)
+TRANSITIVE_NOTICES = WEBVIEW2_NOTICES + WINDOWS_APP_SDK_ML_NOTICES
+GENERATED_NOTICES = DOTNET_NOTICES + WINDOWS_APP_SDK_NOTICES + TRANSITIVE_NOTICES
+H_NOTIFY_ICON_NOTICES = ("Licenses/HNotifyIcon-LICENSE.txt",)
+PDFPIG_NOTICES = ("Licenses/PdfPig-LICENSE.txt", "Licenses/PdfPig-NOTICES.txt")
+PROJECT_NOTICES = ("LICENSE", "NOTICE.md")
+LIBRARY_NOTICES = {
+    "H.GeneratedIcons.System.Drawing": H_NOTIFY_ICON_NOTICES,
+    "H.NotifyIcon": H_NOTIFY_ICON_NOTICES,
+    "H.NotifyIcon.WinUI": H_NOTIFY_ICON_NOTICES,
+    "Microsoft.Web.WebView2": WEBVIEW2_NOTICES,
+    "Microsoft.Web.WebView2.Core.Projection": WEBVIEW2_NOTICES,
+    "Microsoft.Win32.SystemEvents": DOTNET_NOTICES,
+    "Microsoft.WindowsAppSDK": WINDOWS_APP_SDK_NOTICES,
+    "Microsoft.WindowsAppSDK.AI": WINDOWS_APP_SDK_NOTICES,
+    "Microsoft.WindowsAppSDK.Foundation": WINDOWS_APP_SDK_NOTICES,
+    "Microsoft.WindowsAppSDK.InteractiveExperiences": WINDOWS_APP_SDK_NOTICES,
+    "Microsoft.WindowsAppSDK.ML": WINDOWS_APP_SDK_ML_NOTICES,
+    "Microsoft.WindowsAppSDK.Widgets": WINDOWS_APP_SDK_NOTICES,
+    "Microsoft.WindowsAppSDK.WinUI": WINDOWS_APP_SDK_NOTICES,
+    "PdfPig": PDFPIG_NOTICES,
+    "System.Drawing.Common": DOTNET_NOTICES,
+    "System.Numerics.Tensors": DOTNET_NOTICES,
+    "TermOrganize.App": PROJECT_NOTICES,
+    "TermOrganize.Core": PROJECT_NOTICES,
+    "runtimepack.Microsoft.NETCore.App.Runtime.win-x64": DOTNET_NOTICES,
+    "runtimepack.Microsoft.NETCore.App.Runtime.win-arm64": DOTNET_NOTICES,
+    "runtimepack.Microsoft.Windows.SDK.NET.Ref": WINDOWS_APP_SDK_NOTICES,
+}
 
 
 def expect(label, actual, expected):
@@ -173,6 +225,20 @@ def require_files(package, *names):
             raise ValueError(f"{package.filename}: missing or empty {name}")
 
 
+def check_dependency_notices(package):
+    require_files(package, "TermOrganize.App.deps.json")
+    deps = json.loads(package.read("TermOrganize.App.deps.json"))
+    libraries = deps.get("libraries")
+    if not isinstance(libraries, dict) or not libraries:
+        raise ValueError("TermOrganize.App.deps.json has no libraries to check")
+    names = {library: library.rsplit("/", 1)[0] for library in libraries}
+    unknown = sorted(library for library, name in names.items() if name not in LIBRARY_NOTICES)
+    if unknown:
+        raise ValueError(f"No reviewed notice set for deps.json libraries: {', '.join(unknown)}")
+    for name in names.values():
+        require_files(package, *LIBRARY_NOTICES[name])
+
+
 def check_payload(package, arch):
     for name in package.namelist():
         if name.lower().endswith(
@@ -188,28 +254,19 @@ def check_payload(package, arch):
         "coreclr.dll",
         "hostfxr.dll",
         "System.Private.CoreLib.dll",
-        "Licenses/dotnet-LICENSE.txt",
-        "Licenses/dotnet-THIRD-PARTY-NOTICES.txt",
-        "Licenses/WindowsAppSDK-license.txt",
-        "Licenses/WindowsAppSDK-NOTICE.txt",
+        *GENERATED_NOTICES,
     )
     config = json.loads(package.read("TermOrganize.App.runtimeconfig.json"))
     if not any(
         f["name"] == "Microsoft.NETCore.App" for f in config["runtimeOptions"].get("includedFrameworks", [])
     ):
         raise ValueError("The package must include the .NET runtime")
-    for name in (
-        "LICENSE",
-        "NOTICE.md",
-        "Licenses/H.NotifyIcon-LICENSE.txt",
-        "Licenses/lzfse-LICENSE.txt",
-        "Licenses/PdfPig-LICENSE.txt",
-        "Licenses/PdfPig-NOTICES.txt",
-    ):
+    for name in SOURCE_NOTICES:
         require_files(package, name)
         source = (APP if name.startswith("Licenses/") else ROOT) / name
         if package.read(name).replace(b"\r\n", b"\n") != source.read_bytes().replace(b"\r\n", b"\n"):
             raise ValueError(f"{name} differs from the repository copy")
+    check_dependency_notices(package)
     for name, size in LOGOS.items():
         data = package.read("Assets/" + name)
         expect(name, check_image(data, name), size)

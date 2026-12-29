@@ -51,6 +51,9 @@ jobs:
           WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
           WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
         run: |
+          # The MSIX depends on the Windows App Runtime framework package, so a clean machine needs the copy
+          # for this architecture. The signing script copies the Microsoft-signed runtime next to each app
+          # package and never signs it again.
           ./scripts/sign-windows.ps1 -Tag $env:GITHUB_REF_NAME
           if (Test-Path artifacts/release) {
             'signed=true' >> $env:GITHUB_OUTPUT

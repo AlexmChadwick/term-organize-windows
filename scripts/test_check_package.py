@@ -126,9 +126,8 @@ class ManifestTests(unittest.TestCase):
             "Microsoft.Web.WebView2/1.0.0": {"type": "package"},
             "New.Transitive/2.0.0": {"type": "package"},
         }
-        with self.dependency_archive(libraries) as archive:
-            with self.assertRaisesRegex(ValueError, "New.Transitive"):
-                package.check_dependency_notices(archive)
+        with self.dependency_archive(libraries) as archive, self.assertRaisesRegex(ValueError, "New.Transitive"):
+            package.check_dependency_notices(archive)
 
     def test_dependency_notices_reject_each_missing_transitive_notice(self):
         libraries = {
@@ -136,23 +135,26 @@ class ManifestTests(unittest.TestCase):
             "Microsoft.WindowsAppSDK.ML/1.0.0": {"type": "package"},
         }
         for omitted in package.TRANSITIVE_NOTICES:
-            with self.subTest(omitted=omitted), self.dependency_archive(libraries, {omitted}) as archive:
-                with self.assertRaisesRegex(ValueError, omitted):
-                    package.check_dependency_notices(archive)
+            with (
+                self.subTest(omitted=omitted),
+                self.dependency_archive(libraries, {omitted}) as archive,
+                self.assertRaisesRegex(ValueError, omitted),
+            ):
+                package.check_dependency_notices(archive)
 
     def test_dependency_notices_require_the_deps_file(self):
-        with ZipFile(BytesIO(), "w") as archive:
-            with self.assertRaisesRegex(ValueError, "TermOrganize.App.deps.json"):
-                package.check_dependency_notices(archive)
+        with ZipFile(BytesIO(), "w") as archive, self.assertRaisesRegex(ValueError, "TermOrganize.App.deps.json"):
+            package.check_dependency_notices(archive)
 
     def test_transitive_notices_are_resolved_from_restored_assets(self):
         project = ET.parse(package.APP / "TermOrganize.App.csproj").getroot()
         target = next(node for node in project.findall("Target") if node.get("Name") == "IncludeTransitiveNotices")
         self.assertIn("ResolvePackageAssets", target.get("DependsOnTargets", ""))
         task = target.find("ResolvePackageDependencies")
-        self.assertIsNotNone(task)
+        assert task is not None
         self.assertEqual(task.get("ProjectAssetsFile"), "$(ProjectAssetsFile)")
         output = task.find("Output")
+        assert output is not None
         self.assertEqual(output.get("TaskParameter"), "FileDefinitions")
         names = {node.text for node in target.findall(".//NoticeName")}
         self.assertEqual(names, {name.rsplit("/", 1)[1] for name in package.TRANSITIVE_NOTICES})

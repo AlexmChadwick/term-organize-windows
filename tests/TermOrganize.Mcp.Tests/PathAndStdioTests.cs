@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Term Organize contributors.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text.Json;
 using ModelContextProtocol.Client;
 using TermOrganize.Mcp;
@@ -69,13 +71,31 @@ public sealed class DataPathTests
 public sealed class StdioTests
 {
     [Fact]
+    public async Task InvalidCommandLineDoesNotEchoArguments()
+    {
+        const string marker = "PRIVATE_OPTION_FIXTURE";
+        using var process = Process.Start(new ProcessStartInfo("dotnet")
+        {
+            ArgumentList = { "exec", typeof(CatalogTools).Assembly.Location, marker },
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        })!;
+        var stderr = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        Assert.Equal(2, process.ExitCode);
+        Assert.Contains("--help", stderr);
+        Assert.DoesNotContain(marker, stderr);
+    }
+
+    [Fact]
     public async Task ServerSpeaksThePinnedProtocolAndHidesWritesWhenReadOnly()
     {
         var directory = Path.Combine(Path.GetTempPath(), "term-organize-stdio-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var data = Path.Combine(directory, "UserData.json");
         var dll = typeof(CatalogTools).Assembly.Location;
-        await using (var client = await Connect(dll, data, readOnly: false))
+        var stderr = new ConcurrentQueue<string>();
+        await using (var client = await Connect(dll, data, readOnly: false, stderr.Enqueue))
         {
             Assert.Equal("Term Organize", client.ServerInfo.Name);
             Assert.Contains("not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox", client.ServerInstructions ?? "", StringComparison.OrdinalIgnoreCase);
@@ -104,27 +124,29 @@ public sealed class StdioTests
             Assert.Equal("invalid_argument", ErrorCode(missingName));
             Assert.False(string.IsNullOrWhiteSpace(ErrorMessage(missingName)));
 
-            var unknown = await client.CallToolAsync("not_a_tool", new Dictionary<string, object?>());
+            var unknown = await client.CallToolAsync("private_tool_fixture", new Dictionary<string, object?>());
             Assert.True(unknown.IsError);
             Assert.Equal("unknown_tool", ErrorCode(unknown));
             Assert.False(string.IsNullOrWhiteSpace(ErrorMessage(unknown)));
         }
 
-        await using (var readOnly = await Connect(dll, data, readOnly: true))
+        await using (var readOnly = await Connect(dll, data, readOnly: true, stderr.Enqueue))
         {
             var hidden = await readOnly.ListToolsAsync();
             Assert.Contains(hidden, tool => tool.Name == "get_plan");
             Assert.DoesNotContain(hidden, tool => tool.Name == "create_plan");
             Assert.DoesNotContain(hidden, tool => tool.Name == "delete_plan");
-            var denied = await readOnly.CallToolAsync("create_plan", new Dictionary<string, object?> { ["name"] = "Nope" });
+            var denied = await readOnly.CallToolAsync("create_plan", new Dictionary<string, object?> { ["name"] = "PRIVATE_PLAN_FIXTURE" });
             Assert.True(denied.IsError);
             Assert.Equal("read_only", ErrorCode(denied));
             Assert.False(string.IsNullOrWhiteSpace(ErrorMessage(denied)));
         }
+        Assert.DoesNotContain(stderr, line => line.Contains("private_tool_fixture")
+            || line.Contains("PRIVATE_PLAN_FIXTURE") || line.Contains(directory));
         Directory.Delete(directory, recursive: true);
     }
 
-    private static async Task<McpClient> Connect(string dll, string dataFile, bool readOnly)
+    private static async Task<McpClient> Connect(string dll, string dataFile, bool readOnly, Action<string> onError)
     {
         var arguments = new List<string> { "exec", dll, "--data-file", dataFile };
         if (readOnly) arguments.Add("--read-only");
@@ -133,6 +155,7 @@ public sealed class StdioTests
             Command = "dotnet",
             Arguments = arguments,
             Name = "Term Organize",
+            StandardErrorLines = onError,
         });
         return await McpClient.CreateAsync(transport, new McpClientOptions { ProtocolVersion = "2025-06-18" });
     }

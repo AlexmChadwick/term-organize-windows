@@ -6,6 +6,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
+using TermOrganize.Core;
 
 namespace TermOrganize.Mcp;
 
@@ -38,7 +39,7 @@ public sealed class McpOptions
                     dataFile = args[++i];
                     break;
                 default:
-                    throw new ArgumentException($"Unknown argument '{arg}'.");
+                    throw new ArgumentException("Unknown argument.");
             }
         }
         return new McpOptions
@@ -70,9 +71,9 @@ public static class Program
         {
             options = McpOptions.Parse(args);
         }
-        catch (ArgumentException ex)
+        catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException)
         {
-            Console.Error.WriteLine(ex.Message);
+            Console.Error.WriteLine("Check the command line options and data file path.");
             Console.Error.WriteLine(HelpText);
             return 2;
         }
@@ -82,12 +83,25 @@ public static class Program
             return 0;
         }
 
+        try
+        {
+            await RunServerAsync(options).ConfigureAwait(false);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("Server stopped: " + DiagnosticSummary.Describe(error));
+            return 1;
+        }
+    }
+
+    private static async Task RunServerAsync(McpOptions options)
+    {
         var library = new CatalogLibrary();
         var plans = new PlanService(options.DataFile, library);
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = [] });
+        // SDK logs can include request arguments and local paths, even at warning level.
         builder.Logging.ClearProviders();
-        builder.Logging.AddConsole(logging => logging.LogToStandardErrorThreshold = LogLevel.Trace);
-        builder.Logging.SetMinimumLevel(LogLevel.Warning);
         builder.Services.AddSingleton(library);
         builder.Services.AddSingleton(plans);
         builder.Services
@@ -132,7 +146,6 @@ public static class Program
                 }
             });
         await builder.Build().RunAsync().ConfigureAwait(false);
-        return 0;
     }
 
     public const string HelpText =

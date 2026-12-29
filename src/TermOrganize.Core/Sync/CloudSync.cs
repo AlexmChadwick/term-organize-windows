@@ -57,7 +57,7 @@ public sealed class CloudSyncKey : IEquatable<CloudSyncKey>, IComparable<CloudSy
     public static CloudSyncKey Preferences { get; } = new(CloudSyncRecordType.Preferences, "preferences");
 
     /// <summary>
-    /// Record names are 1–255 printable ASCII characters that don't start with an underscore.
+    /// Record names are 1 to 255 printable ASCII characters that don't start with an underscore.
     /// Anything else gets a stable digest.
     /// </summary>
     public static string RecordNameForId(string id)
@@ -1125,10 +1125,7 @@ public static class CloudSyncFolder
     {
         var file = SyncPaths.Metadata(path ?? DefaultMetadataPath());
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        var temp = file + ".tmp";
-        SyncPaths.CheckEntry(new FileInfo(temp));
-        File.WriteAllText(temp, JsonSerializer.Serialize(metadata, AppJson.UserData));
-        File.Move(temp, file, overwrite: true);
+        SyncPaths.Replace(file, JsonSerializer.SerializeToUtf8Bytes(metadata, AppJson.UserData));
     }
 
     public static UserData Synchronize(string folder, UserData data, CloudSyncMetadata metadata, DateTimeOffset? now = null)
@@ -1259,10 +1256,7 @@ public static class CloudSyncFolder
             payloadDoc.RootElement.WriteTo(writer);
             writer.WriteEndObject();
         }
-        var temp = path + ".tmp";
-        SyncPaths.CheckEntry(new FileInfo(temp));
-        File.WriteAllBytes(temp, stream.ToArray());
-        File.Move(temp, path, overwrite: true);
+        SyncPaths.Replace(path, stream.ToArray());
     }
 }
 

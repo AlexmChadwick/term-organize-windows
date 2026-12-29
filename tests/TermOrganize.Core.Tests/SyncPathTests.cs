@@ -77,6 +77,16 @@ public sealed class SyncPathTests : IDisposable
         Assert.Empty(Directory.EnumerateFileSystemEntries(Outside));
     }
 
+    [Fact]
+    public void StagingNeverReusesAnExistingFile()
+    {
+        var path = Path.Combine(_directory, "metadata.json");
+        File.WriteAllText(path + ".tmp", "existing");
+        Assert.Throws<IOException>(() => CloudSyncFolder.SaveMetadata(new CloudSyncMetadata(), path));
+        Assert.Equal("existing", File.ReadAllText(path + ".tmp"));
+        Assert.False(File.Exists(path));
+    }
+
     [SkippableTheory]
     [InlineData("preferences.json")]
     [InlineData("preferences.json.tmp")]

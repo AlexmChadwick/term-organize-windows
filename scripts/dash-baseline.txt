@@ -1,6 +1,5 @@
 # Prohibited characters (U+2013, U+2014, U+2212) that were in each file when the check was added.
 # Lower a count when you remove one. Do not raise a count or add a file.
-1 src/TermOrganize.App/MainWindow.xaml.cs
 1 src/TermOrganize.App/Shell/CatalogPages.cs
 1 src/TermOrganize.Core/Course/CourseFormat.cs
 1 src/TermOrganize.Core/Course/CourseInfo.cs
@@ -17,4 +16,3 @@
 2 src/TermOrganize.Core/Schedule/NaturalLanguage.cs
 4 src/TermOrganize.Core/Schedule/Preferences.cs
 2 src/TermOrganize.Core/Settings/LegalText.cs
-1 src/TermOrganize.Core/Sync/CloudSync.cs

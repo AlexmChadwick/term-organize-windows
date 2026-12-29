@@ -188,7 +188,7 @@ public sealed partial class MainWindow : Window
     private void RefreshChrome()
     {
         var session = App.Session;
-        Title = session.Term is null ? "Term Organize" : $"Term Organize — {session.Term.Name}";
+        Title = session.Term is null ? "Term Organize" : $"Term Organize - {session.Term.Name}";
         if (session.Index is not null && TermPicker.Items.Count == 0)
         {
             foreach (var term in BundledCatalog.PickerTerms(session.Term, []))

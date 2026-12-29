@@ -57,6 +57,27 @@ internal static class SyncPaths
         return leaf;
     }
 
+    public static void Replace(string path, byte[] contents)
+    {
+        // Never open an existing staging file for writing, even if it looks
+        // like a regular file. It could be another hard link to unrelated data.
+        var temp = path + ".tmp";
+        CheckEntry(new FileInfo(temp));
+        var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (file) file.Write(contents);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            // Only clean up after our own successful CreateNew.
+            try { File.Delete(temp); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+    }
+
     public static void CheckEntry(FileSystemInfo entry)
     {
         // LinkTarget covers junctions and dangling links. Cloud file placeholders

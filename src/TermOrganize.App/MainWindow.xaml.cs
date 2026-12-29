@@ -240,6 +240,7 @@ public sealed partial class MainWindow : Window
             if (generation == _termGeneration) SetStatus(text);
         }));
         if (generation != _termGeneration) return;
+        SetStatus("");
         Show(_area);
     }
 
@@ -255,7 +256,10 @@ public sealed partial class MainWindow : Window
         {
             if (generation == _termGeneration) SetStatus(text);
         }));
-        if (generation == _termGeneration) Show(_area);
+        if (generation != _termGeneration) return;
+        // A failed reload keeps the current page and says why in the status line.
+        SetStatus(App.Session.Warning ?? "");
+        if (App.Session.Warning is null) Show(_area);
     }
 
     private AppPreferences CopyPrefs(Action<AppPreferences> change)

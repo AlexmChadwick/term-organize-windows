@@ -4,6 +4,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using TermOrganize.Core;
 using Windows.Foundation;
 using Windows.UI;
 
@@ -25,6 +26,22 @@ internal static class Chrome
         "#C8102E", "#0D6E6E", "#1F4B99", "#8A5A00", "#5C4B8A",
         "#2E6B3A", "#8C3A4B", "#3D5A80", "#6B4F3A", "#3F6F8F",
     ];
+
+    public static NumberBox CreditBox(CreditSpan span, double? stored)
+    {
+        var editor = span.EditorValues(stored);
+        return new NumberBox
+        {
+            Header = VariableCredits.Caption(editor.Value, span),
+            Minimum = editor.Minimum,
+            Maximum = editor.Maximum,
+            Value = editor.Value,
+            SmallChange = 1,
+            LargeChange = 1,
+            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+            Width = 180,
+        };
+    }
 
     public static TextBlock Heading(string text)
     {

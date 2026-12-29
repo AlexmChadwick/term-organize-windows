@@ -168,17 +168,21 @@ internal static class CourseDetail
                 {
                     // Seat counts still apply when the faculty endpoint is down.
                 }
-                session.RefreshCourse(course.Key, banner);
+                var updated = session.RefreshCourse(course.Key, banner);
                 var current = session.Course(course.Key) ?? course;
                 try
                 {
-                    await FillDetailsAsync(session, current, term, banner.FirstOrDefault()?.CourseReferenceNumber);
+                    await FillDetailsAsync(session, current, term,
+                        banner.FirstOrDefault()?.CourseReferenceNumber ?? session.Sections(course.Key).FirstOrDefault()?.Crn);
                 }
                 catch (BannerException)
                 {
                     // Sections are already refreshed. The description can load on the next open.
                 }
                 Show(host, session, course.Key, inWindow, allowLiveRefresh: false);
+                if (!updated && session.Sections(course.Key).Count > 0
+                    && host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel shown })
+                    shown.Children.Insert(0, Chrome.Body("Banner listed no sections for this course. Showing the last known sections."));
             }
         }
         catch (Exception ex)

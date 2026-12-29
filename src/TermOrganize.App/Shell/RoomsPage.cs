@@ -461,13 +461,6 @@ internal sealed class RoomTrack : UserControl
         var end = RoomAvailability.LastClassMinute;
         var span = end - start;
         var highContrast = Chrome.HighContrast;
-        Color TrackColor(byte alpha, UIElementType scheme, byte r, byte g, byte b)
-        {
-            // High contrast drops the translucent tints for solid scheme colors.
-            if (!highContrast) return Color.FromArgb(alpha, r, g, b);
-            var color = Chrome.SystemColor(scheme, Color.FromArgb(255, r, g, b));
-            return Color.FromArgb(255, color.R, color.G, color.B);
-        }
         double X(int minutes)
         {
             var clamped = Math.Clamp(minutes, start, end);
@@ -479,17 +472,13 @@ internal sealed class RoomTrack : UserControl
             {
                 Width = width,
                 Height = 18,
-                Fill = new SolidColorBrush(TrackColor(33, UIElementType.ButtonFace, 128, 128, 128)),
+                Fill = new SolidColorBrush(Chrome.ToColor(ContrastPolicy.TrackBase)),
                 RadiusX = 4,
                 RadiusY = 4,
             });
-        }
-        // In high contrast a free stretch is simply empty track; the busy blocks and the marker carry the meaning.
-        if (!highContrast)
-        {
             foreach (var stretch in RoomAvailability.FreeStretches(_bookings, start, end))
             {
-                void Bar(int from, int to, byte alpha)
+                void Bar(int from, int to, Rgba fill)
                 {
                     var left = X(from);
                     var right = X(to);
@@ -497,17 +486,17 @@ internal sealed class RoomTrack : UserControl
                     {
                         Width = Math.Max(0, right - left),
                         Height = 18,
-                        Fill = new SolidColorBrush(TrackColor(alpha, UIElementType.Highlight, 46, 160, 70)),
+                        Fill = new SolidColorBrush(Chrome.ToColor(fill)),
                     };
                     Canvas.SetLeft(rect, left);
                     _canvas.Children.Add(rect);
                 }
-                if (_marker <= stretch.Start) Bar(stretch.Start, stretch.End, 190);
-                else if (_marker >= stretch.End) Bar(stretch.Start, stretch.End, 70);
+                if (_marker <= stretch.Start) Bar(stretch.Start, stretch.End, ContrastPolicy.TrackFree);
+                else if (_marker >= stretch.End) Bar(stretch.Start, stretch.End, ContrastPolicy.TrackPast);
                 else
                 {
-                    Bar(stretch.Start, _marker, 70);
-                    Bar(_marker, stretch.End, 190);
+                    Bar(stretch.Start, _marker, ContrastPolicy.TrackPast);
+                    Bar(_marker, stretch.End, ContrastPolicy.TrackFree);
                 }
             }
         }
@@ -519,7 +508,9 @@ internal sealed class RoomTrack : UserControl
             {
                 Width = blockWidth,
                 Height = 18,
-                Background = new SolidColorBrush(TrackColor(90, UIElementType.GrayText, 80, 80, 80)),
+                Background = new SolidColorBrush(highContrast
+                    ? Chrome.SystemColor(UIElementType.GrayText, Color.FromArgb(255, 80, 80, 80))
+                    : Chrome.ToColor(ContrastPolicy.TrackBusy)),
             };
             if (blockWidth >= 46)
             {
@@ -542,7 +533,7 @@ internal sealed class RoomTrack : UserControl
             {
                 Width = 2,
                 Height = 26,
-                Fill = new SolidColorBrush(TrackColor(255, UIElementType.Highlight, 200, 16, 46)),
+                Fill = new SolidColorBrush(Chrome.NowLine(ActualTheme, highContrast)),
             };
             Canvas.SetLeft(line, X(_marker) - 1);
             Canvas.SetTop(line, -4);

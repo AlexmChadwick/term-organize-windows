@@ -41,6 +41,12 @@ public readonly record struct Rgb(byte R, byte G, byte B)
     }
 }
 
+/// <summary>Brush channels shared by the canvas renderers and contrast calculations.</summary>
+public readonly record struct Rgba(Rgb Color, byte Alpha)
+{
+    public Rgb Over(Rgb background) => Color.Over(background, Alpha / 255d);
+}
+
 /// <summary>The jobs a brush does in the shell. The app maps each role to a theme resource key, a Windows system color, and a fallback.</summary>
 public enum ContrastRole
 {
@@ -68,6 +74,17 @@ public enum ContrastRole
 /// </summary>
 public static class ContrastPolicy
 {
+    public static Rgba NowLine(bool dark, bool highContrast) =>
+        new(Fallback(ContrastRole.NowLine, dark, highContrast), 255);
+
+    public static Rgba CalendarFill(CourseColor course) =>
+        new(new Rgb(course.R, course.G, course.B), (byte)(255 * CourseColor.FillOpacity));
+
+    public static readonly Rgba TrackBase = new(new Rgb(128, 128, 128), 33);
+    public static readonly Rgba TrackBusy = new(new Rgb(80, 80, 80), 90);
+    public static readonly Rgba TrackPast = new(new Rgb(46, 160, 70), 70);
+    public static readonly Rgba TrackFree = new(new Rgb(46, 160, 70), 190);
+
     /// <summary>The fallback color for a role. High contrast approximates the HC Black scheme; the app overrides it with the real scheme colors.</summary>
     public static Rgb Fallback(ContrastRole role, bool dark, bool highContrast)
     {
@@ -109,7 +126,7 @@ public static class ContrastPolicy
                 ContrastRole.StatusGood => Rgb.Of(76, 217, 123),
                 ContrastRole.StatusWarn => Rgb.Of(255, 179, 64),
                 ContrastRole.StatusBad => Rgb.Of(255, 107, 122),
-                ContrastRole.NowLine => Rgb.Of(255, 107, 122),
+                ContrastRole.NowLine => Rgb.Of(255, 218, 218),
                 ContrastRole.GridLine => Rgb.Of(128, 128, 128),
                 _ => Rgb.Of(255, 255, 255),
             }
@@ -128,7 +145,7 @@ public static class ContrastPolicy
                 ContrastRole.StatusGood => Rgb.Of(23, 114, 69),
                 ContrastRole.StatusWarn => Rgb.Of(154, 78, 0),
                 ContrastRole.StatusBad => Rgb.Of(200, 16, 46),
-                ContrastRole.NowLine => Rgb.Of(200, 16, 46),
+                ContrastRole.NowLine => Rgb.Of(144, 0, 24),
                 ContrastRole.GridLine => Rgb.Of(128, 128, 128),
                 _ => Rgb.Of(27, 27, 27),
             };

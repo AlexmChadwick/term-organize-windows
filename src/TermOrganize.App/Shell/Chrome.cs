@@ -316,6 +316,14 @@ internal static class Chrome
 
     public static Color ToColor(Rgb rgb) => Color.FromArgb(255, rgb.R, rgb.G, rgb.B);
 
+    public static Color ToColor(Rgba rgba) => Color.FromArgb(rgba.Alpha, rgba.Color.R, rgba.Color.G, rgba.Color.B);
+
+    public static Color NowLine(ElementTheme theme, bool highContrast)
+    {
+        var fallback = ToColor(ContrastPolicy.NowLine(theme == ElementTheme.Dark, highContrast));
+        return highContrast ? SystemColor(UIElementType.Highlight, fallback) : fallback;
+    }
+
     public static Brush ThemedBrush(ElementTheme theme, string key, Color fallback)
     {
         var dark = theme == ElementTheme.Dark;

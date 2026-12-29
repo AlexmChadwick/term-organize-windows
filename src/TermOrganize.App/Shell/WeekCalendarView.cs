@@ -116,7 +116,7 @@ internal sealed class WeekCalendarView : UserControl
             var top = 24 + (calendarEvent.Start / 60d - startHour) * hourHeight;
             var blockHeight = Math.Max(18, (calendarEvent.End - calendarEvent.Start) / 60d * hourHeight);
             var color = Color.FromArgb(255, calendarEvent.Color.R, calendarEvent.Color.G, calendarEvent.Color.B);
-            var fill = Color.FromArgb((byte)(255 * CourseColor.FillOpacity), color.R, color.G, color.B);
+            var fill = Chrome.ToColor(ContrastPolicy.CalendarFill(calendarEvent.Color));
             if (highContrast)
             {
                 // The palette is decorative here; the scheme colors keep the block visible.
@@ -153,10 +153,10 @@ internal sealed class WeekCalendarView : UserControl
             {
                 var y = 24 + (minutes / 60d - startHour) * hourHeight;
                 var dayIndex = days.IndexOf((int)now.DayOfWeek);
-                _canvas.Children.Add(Line(axis + dayIndex * dayWidth, y, axis + (dayIndex + 1) * dayWidth, y,
-                    highContrast
-                        ? Chrome.SystemColor(UIElementType.Highlight, Color.FromArgb(255, 200, 16, 46))
-                        : Color.FromArgb(220, 200, 16, 46)));
+                var marker = Line(axis + dayIndex * dayWidth, y, axis + (dayIndex + 1) * dayWidth, y,
+                    Chrome.NowLine(ActualTheme, highContrast));
+                marker.StrokeThickness = 2;
+                _canvas.Children.Add(marker);
             }
         }
     }

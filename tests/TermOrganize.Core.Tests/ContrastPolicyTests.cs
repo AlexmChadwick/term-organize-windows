@@ -58,13 +58,33 @@ public class ContrastPolicyTests
     }
 
     [Fact]
-    public void TheNowLineStandsOutFromThePage()
+    public void RenderedNowLineClearsThreeToOneOnCalendarAndRoomTrackFills()
     {
         foreach (var (name, dark, highContrast) in Schemes())
         {
+            var line = ContrastPolicy.NowLine(dark, highContrast);
+            void Check(Rgb background)
+            {
+                var ratio = line.Over(background).ContrastWith(background);
+                Assert.True(ratio >= 3.0, $"now line on {background} fails in {name}: {ratio:0.00}");
+            }
+
             var page = ContrastPolicy.Fallback(ContrastRole.PageBackground, dark, highContrast);
-            var line = ContrastPolicy.Fallback(ContrastRole.NowLine, dark, highContrast);
-            Assert.True(line.ContrastWith(page) >= 3.0, $"now line fails in {name}: {line.ContrastWith(page):0.00}");
+            Check(page);
+            if (highContrast) continue; // System schemes replace the translucent fills.
+            for (var index = 0; index < CourseColor.Palette.Length; index++)
+                Check(ContrastPolicy.CalendarFill(CourseColor.At(index)).Over(page));
+
+            foreach (var role in new[] { ContrastRole.PageBackground, ContrastRole.ControlHover, ContrastRole.ControlFill })
+            {
+                var surface = ContrastPolicy.Fallback(role, dark, false);
+                var track = ContrastPolicy.TrackBase.Over(surface);
+                Check(surface);
+                Check(track);
+                Check(ContrastPolicy.TrackBusy.Over(track));
+                Check(ContrastPolicy.TrackPast.Over(track));
+                Check(ContrastPolicy.TrackFree.Over(track));
+            }
         }
     }
 
@@ -85,12 +105,11 @@ public class ContrastPolicyTests
         for (var index = 0; index < CourseColor.Palette.Length; index++)
         {
             var color = CourseColor.At(index);
-            var rgb = Rgb.Of(color.R, color.G, color.B);
             foreach (var (name, dark, highContrast) in Schemes())
             {
                 if (highContrast) continue; // High contrast blocks use system colors, not the palette.
                 var page = ContrastPolicy.Fallback(ContrastRole.PageBackground, dark, highContrast);
-                var fill = rgb.Over(page, CourseColor.FillOpacity);
+                var fill = ContrastPolicy.CalendarFill(color).Over(page);
                 var text = ContrastPolicy.Fallback(ContrastRole.TextPrimary, dark, highContrast);
                 Assert.True(text.ContrastWith(fill) >= 4.5, $"block text on {color.Name} fill fails in {name}: {text.ContrastWith(fill):0.00}");
             }

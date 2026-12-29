@@ -29,13 +29,15 @@ internal static class RequisiteTreeView
         switch (node)
         {
             case RequisiteNode.ItemNode item:
-                return new TextBlock
+                var text = new TextBlock
                 {
                     Text = item.Item.SpokenText,
-                    Opacity = item.Item.IsGreyedOut ? 0.45 : 1,
                     TextWrapping = TextWrapping.Wrap,
                     Margin = new Thickness(depth * 16, 0, 0, 0),
                 };
+                // Greyed-out means not yet satisfied; the disabled brush keeps that readable in high contrast.
+                if (item.Item.IsGreyedOut) Chrome.Disabled(text);
+                return text;
             case RequisiteNode.AllNode all:
                 return Group("All of these", all.Members, depth);
             case RequisiteNode.OneOfNode one:

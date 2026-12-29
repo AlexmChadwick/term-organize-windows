@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Media;
 using TermOrganize.Core;
 using Windows.Foundation;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
 
@@ -39,7 +40,8 @@ internal static class Chrome
             SmallChange = 1,
             LargeChange = 1,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            Width = 180,
+            MinWidth = 180,
+            IsTextScaleFactorEnabled = true,
         };
     }
 
@@ -52,6 +54,7 @@ internal static class Chrome
             TextWrapping = TextWrapping.WrapWholeWords,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 3,
+            IsTextScaleFactorEnabled = true,
         };
         ToolTipService.SetToolTip(block, text);
         return block;
@@ -68,6 +71,7 @@ internal static class Chrome
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 2,
             Margin = new Thickness(0, 16, 0, 4),
+            IsTextScaleFactorEnabled = true,
         };
         ToolTipService.SetToolTip(block, text);
         return block;
@@ -77,17 +81,58 @@ internal static class Chrome
     {
         Text = text,
         TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
-        Opacity = 0.85,
+        IsTextScaleFactorEnabled = true,
     };
 
-    /// <summary>Secondary note. Lighter than body text so it stays readable on light and dark fills.</summary>
-    public static TextBlock Caption(string text) => new()
+    /// <summary>
+    /// Secondary note. It uses the theme's secondary text brush instead of an opacity, because
+    /// high contrast replaces brush colors but cannot repair text dimmed with opacity.
+    /// </summary>
+    public static TextBlock Caption(string text)
     {
-        Text = text,
-        TextWrapping = TextWrapping.Wrap,
-        Opacity = 0.65,
-        FontSize = 12,
-    };
+        var block = new TextBlock
+        {
+            Text = text,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            IsTextScaleFactorEnabled = true,
+        };
+        Muted(block);
+        return block;
+    }
+
+    /// <summary>Secondary text color that follows the theme, including high contrast.</summary>
+    public static void Muted(TextBlock block) => PaintForeground(block, "TextFillColorSecondaryBrush", ContrastRole.TextSecondary);
+
+    /// <summary>Disabled text color that follows the theme, including high contrast.</summary>
+    public static void Disabled(TextBlock block) => PaintForeground(block, "TextFillColorDisabledBrush", ContrastRole.TextDisabled);
+
+    private static void PaintForeground(TextBlock block, string key, ContrastRole role)
+    {
+        void Paint()
+        {
+            var dark = block.ActualTheme == ElementTheme.Dark;
+            var theme = dark ? ElementTheme.Dark : ElementTheme.Light;
+            block.Foreground = ThemedBrush(theme, key, ToColor(ContrastPolicy.Fallback(role, dark, HighContrast)));
+        }
+        block.Loaded += (_, _) => Paint();
+        block.ActualThemeChanged += (_, _) => Paint();
+    }
+
+    /// <summary>A status tint (free, busy, soon) as a text brush. High contrast drops the color; the words carry the meaning.</summary>
+    public static void StatusTint(TextBlock block, string tint)
+    {
+        void Paint()
+        {
+            var dark = block.ActualTheme == ElementTheme.Dark;
+            var role = ContrastPolicy.StatusRole(tint);
+            block.Foreground = HighContrast
+                ? new SolidColorBrush(SystemColor(role, dark))
+                : new SolidColorBrush(ToColor(ContrastPolicy.Fallback(role, dark, highContrast: false)));
+        }
+        block.Loaded += (_, _) => Paint();
+        block.ActualThemeChanged += (_, _) => Paint();
+    }
 
     /// <summary>
     /// A fixed-height scroller. An unconstrained ScrollViewer grows with its content, so a dialog
@@ -227,9 +272,78 @@ internal static class Chrome
         host.Children.Add(panel);
     }
 
+    /// <summary>Whether Windows high contrast is on. Hardcoded colors must not override the scheme.</summary>
+    public static bool HighContrast
+    {
+        get
+        {
+            try { return new AccessibilitySettings().HighContrast; }
+            catch (Exception) { return false; }
+        }
+    }
+
+    /// <summary>A Windows scheme color, with a fallback for when the settings API is unavailable.</summary>
+    public static Color SystemColor(UIElementType type, Color fallback)
+    {
+        try { return new UISettings().UIElementColor(type); }
+        catch (Exception) { return fallback; }
+    }
+
+    /// <summary>The scheme color that plays a role in high contrast, with the policy fallback behind it.</summary>
+    public static Color SystemColor(ContrastRole role, bool dark)
+    {
+        var fallback = ToColor(ContrastPolicy.Fallback(role, dark, highContrast: true));
+        return role switch
+        {
+            ContrastRole.Transparent => Color.FromArgb(0, 0, 0, 0),
+            ContrastRole.PageBackground => SystemColor(UIElementType.Background, fallback),
+            ContrastRole.CardBackground => SystemColor(UIElementType.ButtonFace, fallback),
+            ContrastRole.CardStroke => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.ControlFill => SystemColor(UIElementType.ButtonFace, fallback),
+            ContrastRole.ControlHover => SystemColor(UIElementType.Hotlight, fallback),
+            ContrastRole.TextPrimary => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.TextSecondary => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.TextDisabled => SystemColor(UIElementType.GrayText, fallback),
+            ContrastRole.Stroke => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.StatusGood => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.StatusWarn => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.StatusBad => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.NowLine => SystemColor(UIElementType.Highlight, fallback),
+            ContrastRole.GridLine => SystemColor(UIElementType.GrayText, fallback),
+            _ => fallback,
+        };
+    }
+
+    public static Color ToColor(Rgb rgb) => Color.FromArgb(255, rgb.R, rgb.G, rgb.B);
+
     public static Brush ThemedBrush(ElementTheme theme, string key, Color fallback)
     {
-        var name = theme == ElementTheme.Dark ? "Dark" : "Light";
+        var dark = theme == ElementTheme.Dark;
+        if (HighContrast)
+        {
+            // The Light and Dark dictionaries hold normal colors, so high contrast resolves first.
+            try
+            {
+                if (Application.Current is not null)
+                {
+                    if (TryTheme(Application.Current.Resources, "HighContrast", key, out var brush))
+                        return Clone(brush);
+                    foreach (var dictionary in Application.Current.Resources.MergedDictionaries)
+                    {
+                        if (TryTheme(dictionary, "HighContrast", key, out brush))
+                            return Clone(brush);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // A missing theme dictionary still has the scheme color.
+            }
+            if (ContrastPolicy.RoleForThemeKey(key) is { } role)
+                return new SolidColorBrush(SystemColor(role, dark));
+            return new SolidColorBrush(fallback);
+        }
+        var name = dark ? "Dark" : "Light";
         try
         {
             if (Application.Current is not null)

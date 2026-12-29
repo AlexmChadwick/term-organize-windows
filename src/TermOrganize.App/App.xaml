@@ -8,6 +8,46 @@
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>
+            <!-- Text scaling is opt-in per element in WinUI, so these implicit styles turn it on
+                 for the whole app and the Windows text size setting reaches every page. Canvas-drawn
+                 graphics (calendar blocks, room tracks, hour axes) opt out locally because their
+                 positions and sizes are computed in pixels. -->
+            <Style TargetType="TextBlock">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="RichTextBlock">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="Button">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="CheckBox">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="RadioButton">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="ComboBox">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="TextBox">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="NumberBox">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="ToggleSwitch">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="ListViewItem">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="MenuFlyoutItem">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
+            <Style TargetType="FontIcon">
+                <Setter Property="IsTextScaleFactorEnabled" Value="True" />
+            </Style>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

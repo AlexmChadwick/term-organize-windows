@@ -57,11 +57,10 @@ internal sealed class SortableTable : UserControl
     private readonly TextBlock _empty = new()
     {
         Text = "Nothing to show.",
-        Opacity = 0.7,
         Margin = new Thickness(8),
         Visibility = Visibility.Collapsed,
     };
-    private readonly Grid _header = new() { Height = 36 };
+    private readonly Grid _header = new() { MinHeight = 36 };
     private IReadOnlyList<Column> _columns = [];
     private List<Row> _rows = [];
     private int _sortColumn = -1;
@@ -75,6 +74,7 @@ internal sealed class SortableTable : UserControl
 
     public SortableTable()
     {
+        Chrome.Muted(_empty);
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });

@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Shapes;
 using TermOrganize.Core;
 using Windows.Foundation;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
 
@@ -78,11 +79,15 @@ internal sealed class WeekCalendarView : UserControl
         _canvas.Children.Clear();
         _canvas.Width = axis + days.Count * dayWidth;
         _canvas.Height = height + 28;
+        var highContrast = Chrome.HighContrast;
+        Color GridColor(byte alpha, byte r, byte g, byte b) => highContrast
+            ? Chrome.SystemColor(UIElementType.GrayText, Color.FromArgb(255, r, g, b))
+            : Color.FromArgb(alpha, r, g, b);
 
         for (var hour = startHour; hour <= endHour; hour++)
         {
             var y = 24 + (hour - startHour) * hourHeight;
-            _canvas.Children.Add(Line(axis, y, _canvas.Width, y, Color.FromArgb(40, 128, 128, 128)));
+            _canvas.Children.Add(Line(axis, y, _canvas.Width, y, GridColor(40, 128, 128, 128)));
             var label = HourLabel(TimeOfDay.Label(hour * 60));
             Canvas.SetLeft(label, 0);
             Canvas.SetTop(label, y - 8);
@@ -94,6 +99,7 @@ internal sealed class WeekCalendarView : UserControl
             {
                 Text = days[index] switch { 0 => "Sun", 1 => "Mon", 2 => "Tue", 3 => "Wed", 4 => "Thu", 5 => "Fri", _ => "Sat" },
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                IsTextScaleFactorEnabled = false,
             };
             Canvas.SetLeft(title, axis + index * dayWidth + 8);
             Canvas.SetTop(title, 0);
@@ -111,6 +117,12 @@ internal sealed class WeekCalendarView : UserControl
             var blockHeight = Math.Max(18, (calendarEvent.End - calendarEvent.Start) / 60d * hourHeight);
             var color = Color.FromArgb(255, calendarEvent.Color.R, calendarEvent.Color.G, calendarEvent.Color.B);
             var fill = Color.FromArgb((byte)(255 * CourseColor.FillOpacity), color.R, color.G, color.B);
+            if (highContrast)
+            {
+                // The palette is decorative here; the scheme colors keep the block visible.
+                color = Chrome.SystemColor(UIElementType.WindowText, color);
+                fill = Chrome.SystemColor(UIElementType.ButtonFace, fill);
+            }
             var card = new Border
             {
                 Width = Math.Max(24, laneWidth - 4),
@@ -125,6 +137,7 @@ internal sealed class WeekCalendarView : UserControl
                     Text = calendarEvent.Title + (calendarEvent.Subtitle is null ? "" : "\n" + calendarEvent.Subtitle),
                     FontSize = 11,
                     TextWrapping = TextWrapping.Wrap,
+                    IsTextScaleFactorEnabled = false,
                 },
             };
             Canvas.SetLeft(card, axis + dayIndex * dayWidth + 4 + lane * laneWidth);
@@ -140,7 +153,10 @@ internal sealed class WeekCalendarView : UserControl
             {
                 var y = 24 + (minutes / 60d - startHour) * hourHeight;
                 var dayIndex = days.IndexOf((int)now.DayOfWeek);
-                _canvas.Children.Add(Line(axis + dayIndex * dayWidth, y, axis + (dayIndex + 1) * dayWidth, y, Color.FromArgb(220, 200, 16, 46)));
+                _canvas.Children.Add(Line(axis + dayIndex * dayWidth, y, axis + (dayIndex + 1) * dayWidth, y,
+                    highContrast
+                        ? Chrome.SystemColor(UIElementType.Highlight, Color.FromArgb(255, 200, 16, 46))
+                        : Color.FromArgb(220, 200, 16, 46)));
             }
         }
     }
@@ -154,6 +170,8 @@ internal sealed class WeekCalendarView : UserControl
             Style = Chrome.StyleOf("CaptionTextBlockStyle"),
             Foreground = Chrome.ThemedBrush(theme, "TextFillColorSecondaryBrush",
                 theme == ElementTheme.Dark ? Color.FromArgb(255, 200, 200, 200) : Color.FromArgb(255, 96, 96, 96)),
+            // Hour labels sit at computed pixel positions, so they stay out of text scaling.
+            IsTextScaleFactorEnabled = false,
         };
         if (label.Style is null) label.FontSize = 12;
         return label;

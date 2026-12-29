@@ -13,6 +13,7 @@ using Windows.ApplicationModel.Activation;
 using Windows.Storage.Pickers;
 using Windows.System;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
 
@@ -62,6 +63,13 @@ public sealed partial class MainWindow : Window
         // Only the title text is the drag region. The term box and theme button stay real controls.
         SetTitleBar(DragRegion);
         Root.SizeChanged += (_, _) => SyncChromeMetrics();
+        Root.ActualThemeChanged += (_, _) =>
+        {
+            // High contrast can change while the app runs; repaint the chrome from the scheme then.
+            var theme = Root.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
+            PaintChrome(theme);
+            PaintCaptionButtons(theme == ElementTheme.Dark);
+        };
         Activated += (_, _) => SyncCaptionSpacer();
         AppWindow.Closing += (_, args) =>
         {
@@ -336,8 +344,9 @@ public sealed partial class MainWindow : Window
         var muted = Chrome.ThemedBrush(theme, "TextFillColorSecondaryBrush",
             dark ? Color.FromArgb(255, 200, 200, 200) : Color.FromArgb(255, 96, 96, 96));
         // Mica shows through a transparent root. Screenshots and SKUs without Mica use the solid fill,
-        // because RenderTargetBitmap records a transparent Mica surface as black.
-        var showMica = _mica && !ScreenshotSweep.Enabled;
+        // because RenderTargetBitmap records a transparent Mica surface as black. High contrast also
+        // stays on the solid fill: Mica ignores the scheme colors.
+        var showMica = _mica && !ScreenshotSweep.Enabled && !Chrome.HighContrast;
         Root.Background = showMica ? new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)) : page;
         TitleBar.Background = page;
         Commands.Background = page;
@@ -348,22 +357,41 @@ public sealed partial class MainWindow : Window
         Nav.Resources["NavigationViewContentBackground"] = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
         Nav.Resources["NavigationViewBorderThickness"] = new Thickness(0);
         Nav.Resources["NavigationViewPaneContentGridMargin"] = new Thickness(0);
-        var ink = dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(0xE4, 0, 0, 0);
-        var pill = dark ? Color.FromArgb(0x2A, 255, 255, 255) : Color.FromArgb(0x1A, 0, 0, 0);
-        var hoverFill = dark ? Color.FromArgb(0x14, 255, 255, 255) : Color.FromArgb(0x0F, 0, 0, 0);
-        var pressedFill = dark ? Color.FromArgb(0x1F, 255, 255, 255) : Color.FromArgb(0x18, 0, 0, 0);
-        var selectedHover = dark ? Color.FromArgb(0x33, 255, 255, 255) : Color.FromArgb(0x26, 0, 0, 0);
+        Color ink, selectedInk, pill, hoverFill, pressedFill, selectedHover;
+        if (Chrome.HighContrast)
+        {
+            // The scheme owns these colors now. Selection reads as the scheme's highlight pair.
+            ink = Chrome.SystemColor(UIElementType.WindowText, dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 0, 0, 0));
+            selectedInk = Chrome.SystemColor(UIElementType.HighlightText, ink);
+            pill = Chrome.SystemColor(UIElementType.Highlight, ink);
+            hoverFill = Chrome.SystemColor(UIElementType.Hotlight, pill);
+            pressedFill = hoverFill;
+            selectedHover = pill;
+        }
+        else
+        {
+            ink = dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(0xE4, 0, 0, 0);
+            selectedInk = ink;
+            pill = dark ? Color.FromArgb(0x2A, 255, 255, 255) : Color.FromArgb(0x1A, 0, 0, 0);
+            hoverFill = dark ? Color.FromArgb(0x14, 255, 255, 255) : Color.FromArgb(0x0F, 0, 0, 0);
+            pressedFill = dark ? Color.FromArgb(0x1F, 255, 255, 255) : Color.FromArgb(0x18, 0, 0, 0);
+            selectedHover = dark ? Color.FromArgb(0x33, 255, 255, 255) : Color.FromArgb(0x26, 0, 0, 0);
+        }
         void NavBrush(string key, Color color) => Nav.Resources[key] = new SolidColorBrush(color);
         foreach (var key in new[]
         {
             "NavigationViewItemForeground",
             "NavigationViewItemForegroundPointerOver",
             "NavigationViewItemForegroundPressed",
+        })
+            NavBrush(key, ink);
+        foreach (var key in new[]
+        {
             "NavigationViewItemForegroundSelected",
             "NavigationViewItemForegroundSelectedPointerOver",
             "NavigationViewItemForegroundSelectedPressed",
         })
-            NavBrush(key, ink);
+            NavBrush(key, selectedInk);
         NavBrush("NavigationViewItemBackground", Color.FromArgb(0, 0, 0, 0));
         NavBrush("NavigationViewItemBackgroundPointerOver", hoverFill);
         NavBrush("NavigationViewItemBackgroundPressed", pressedFill);
@@ -400,10 +428,21 @@ public sealed partial class MainWindow : Window
 
     private void PaintCaptionButtons(bool dark)
     {
-        var fg = dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 27, 27, 27);
-        var inactive = dark ? Color.FromArgb(255, 160, 160, 160) : Color.FromArgb(255, 110, 110, 110);
-        var hover = dark ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
-        var pressed = dark ? Color.FromArgb(48, 255, 255, 255) : Color.FromArgb(36, 0, 0, 0);
+        Color fg, inactive, hover, pressed;
+        if (Chrome.HighContrast)
+        {
+            fg = Chrome.SystemColor(UIElementType.WindowText, Color.FromArgb(255, 255, 255, 255));
+            inactive = Chrome.SystemColor(UIElementType.GrayText, fg);
+            hover = Chrome.SystemColor(UIElementType.Highlight, fg);
+            pressed = hover;
+        }
+        else
+        {
+            fg = dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 27, 27, 27);
+            inactive = dark ? Color.FromArgb(255, 160, 160, 160) : Color.FromArgb(255, 110, 110, 110);
+            hover = dark ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
+            pressed = dark ? Color.FromArgb(48, 255, 255, 255) : Color.FromArgb(36, 0, 0, 0);
+        }
         var clear = Color.FromArgb(0, 0, 0, 0);
         var bar = AppWindow.TitleBar;
         bar.BackgroundColor = clear;
@@ -841,12 +880,13 @@ public sealed partial class MainWindow : Window
         if (Content is not FrameworkElement root || root.XamlRoot is null) return;
         _welcomeOpen = true;
         var panel = new StackPanel { Spacing = 14, MaxWidth = 460 };
-        panel.Children.Add(new TextBlock
+        var tagline = new TextBlock
         {
             Text = "Northeastern courses, on your PC.",
             FontSize = 16,
-            Opacity = 0.8,
-        });
+        };
+        Chrome.Muted(tagline);
+        panel.Children.Add(tagline);
         panel.Children.Add(WelcomeFeature("Search every class", "Find courses by code, title, professor, or CRN, with live seats."));
         panel.Children.Add(WelcomeFeature("Build your schedule", "Generate conflict-free schedules and export them to Calendar."));
         panel.Children.Add(WelcomeFeature("Plan your degree", "Import your degree audit plan and check it against the requirements."));
@@ -988,6 +1028,15 @@ public sealed partial class MainWindow : Window
 
     private static Brush ThemeBrush(string key, Windows.UI.Color fallback)
     {
+        // The tray popup is built once. Outside high contrast the application resources answer for
+        // the active theme; in high contrast the scheme colors have to win over them.
+        if (Chrome.HighContrast)
+        {
+            var theme = App.Window is { } window && window.Root.ActualTheme == ElementTheme.Dark
+                ? ElementTheme.Dark
+                : ElementTheme.Light;
+            return Chrome.ThemedBrush(theme, key, fallback);
+        }
         try
         {
             if (Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush)

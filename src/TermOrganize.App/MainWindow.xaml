@@ -7,7 +7,7 @@
     <!-- Solid fill is the Mica fallback. RenderTargetBitmap does not composite Mica, so a transparent root captures as black. -->
     <Grid x:Name="Root" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
         <Grid.RowDefinitions>
-            <RowDefinition Height="48" />
+            <RowDefinition Height="Auto" MinHeight="48" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
@@ -88,6 +88,23 @@
                             <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#26000000" />
                             <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#33000000" />
                         </ResourceDictionary>
+                        <ResourceDictionary x:Key="HighContrast">
+                            <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                            <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="{ThemeResource SystemColorWindowColor}" />
+                            <SolidColorBrush x:Key="NavigationViewContentBackground" Color="Transparent" />
+                            <SolidColorBrush x:Key="NavigationViewItemForeground" Color="{ThemeResource SystemColorWindowTextColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemForegroundPointerOver" Color="{ThemeResource SystemColorWindowTextColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemForegroundPressed" Color="{ThemeResource SystemColorWindowTextColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPointerOver" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemForegroundSelectedPressed" Color="{ThemeResource SystemColorHighlightTextColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemBackground" Color="Transparent" />
+                            <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemBackgroundPressed" Color="{ThemeResource SystemColorButtonFaceColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="{ThemeResource SystemColorHighlightColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="{ThemeResource SystemColorHighlightColor}" />
+                            <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="{ThemeResource SystemColorHighlightColor}" />
+                        </ResourceDictionary>
                         <ResourceDictionary x:Key="Dark">
                             <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#FF202020" />
                             <SolidColorBrush x:Key="NavigationViewDefaultPaneBackground" Color="#FF202020" />
@@ -153,7 +170,7 @@
             <Grid x:Name="Host" />
         </NavigationView>
 
-        <TextBlock x:Name="Disclaimer" Grid.Row="3" Margin="24,12,24,16" TextWrapping="Wrap" Opacity="0.75" FontSize="12" />
+        <TextBlock x:Name="Disclaimer" Grid.Row="3" Margin="24,12,24,16" TextWrapping="Wrap" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
         <Grid x:Name="CaptureLayer" Grid.RowSpan="4" Visibility="Collapsed" />
     </Grid>
 </Window>

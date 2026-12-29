@@ -349,7 +349,7 @@ public sealed class DegreePage : UserControl
         row.Children.Add(buttons);
         if (course.Key is CourseKey key)
         {
-            var counts = new TextBox { PlaceholderText = "Counts as, for example CS 2500", Width = 220 };
+            var counts = new TextBox { PlaceholderText = "Counts as, for example CS 2500", MinWidth = 220 };
             var save = new Button { Content = "Save renumbering" };
             save.Click += (_, _) =>
             {

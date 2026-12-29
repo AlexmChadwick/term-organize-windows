@@ -59,13 +59,7 @@ public sealed class WatchPage : UserControl
 
     public void Print(nint owner)
     {
-        var lines = new List<string> { "Watchlist" };
-        foreach (var item in _session.Store.Watchlist)
-        {
-            var row = Row(item);
-            lines.Add(string.Join(" \u00b7 ", row.Cells.Where(cell => cell.Length > 0)));
-        }
-        if (lines.Count == 1) lines.Add("Nothing is watched.");
+        var lines = WatchlistPrint.Lines(_session.Store.Watchlist, _session.Index, _session.KnownTerms, _session.Term);
         _window.SetStatus(NativePrint.Show(owner, "Watchlist", lines).Status("watchlist"));
     }
 

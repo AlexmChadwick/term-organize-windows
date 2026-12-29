@@ -72,7 +72,7 @@ public abstract class Requisite : IEquatable<Requisite>
     private static string DisplayKey(Requisite requisite) => requisite switch
     {
         CourseNode course => "c:" + course.Key,
-        TestNode test => "t:" + test.Name + ":" + (test.Score?.ToString("0.################", CultureInfo.InvariantCulture) ?? ""),
+        TestNode test => "t:" + test.Name + ":" + (test.Score?.ToString("R", CultureInfo.InvariantCulture) ?? ""),
         AndNode and => "and(" + string.Join(',', and.Items.Select(DisplayKey).OrderBy(k => k, StringComparer.Ordinal)) + ")",
         OrNode or => "or(" + string.Join(',', or.Items.Select(DisplayKey).OrderBy(k => k, StringComparer.Ordinal)) + ")",
         _ => requisite.Summary,
@@ -185,23 +185,34 @@ public sealed class RequisiteConverter : JsonConverter<Requisite>
         return ReadElement(doc.RootElement);
     }
 
-    public static Requisite? ReadElement(JsonElement element)
+    // Reject an invalid branch as a unit. Dropping a child can turn a required
+    // conjunction into a weaker condition or even an empty, always-met group.
+    public static Requisite ReadElement(JsonElement element)
     {
-        if (element.ValueKind != JsonValueKind.Object) return null;
-        if (element.TryGetProperty("and", out var and) && and.ValueKind == JsonValueKind.Array)
-            return Requisite.And(and.EnumerateArray().Select(ReadElement).OfType<Requisite>());
-        if (element.TryGetProperty("or", out var or) && or.ValueKind == JsonValueKind.Array)
-            return Requisite.Or(or.EnumerateArray().Select(ReadElement).OfType<Requisite>());
-        if (element.TryGetProperty("test", out var test) && test.ValueKind == JsonValueKind.String)
+        if (element.ValueKind != JsonValueKind.Object) throw new JsonException("Expected a requisite object.");
+        JsonElement Field(string name, JsonValueKind kind)
         {
-            double? score = element.TryGetProperty("score", out var scoreEl) && scoreEl.ValueKind == JsonValueKind.Number
-                ? scoreEl.GetDouble() : null;
-            return Requisite.Test(test.GetString() ?? "", score);
+            if (!element.TryGetProperty(name, out var field) || field.ValueKind == JsonValueKind.Null)
+                return default;
+            if (field.ValueKind != kind) throw new JsonException($"Invalid requisite field '{name}'.");
+            return field;
         }
-        var subject = element.TryGetProperty("s", out var s) ? s.GetString() : null;
-        var number = element.TryGetProperty("n", out var n) ? n.GetString() : null;
-        if (subject is null || number is null) return null;
-        return Requisite.Course(new CourseKey(subject, number));
+
+        var and = Field("and", JsonValueKind.Array);
+        if (and.ValueKind == JsonValueKind.Array) return Requisite.And(and.EnumerateArray().Select(ReadElement));
+        var or = Field("or", JsonValueKind.Array);
+        if (or.ValueKind == JsonValueKind.Array) return Requisite.Or(or.EnumerateArray().Select(ReadElement));
+        var test = Field("test", JsonValueKind.String);
+        if (test.ValueKind == JsonValueKind.String)
+        {
+            var score = Field("score", JsonValueKind.Number);
+            return Requisite.Test(test.GetString()!, score.ValueKind == JsonValueKind.Number ? score.GetDouble() : null);
+        }
+        var subject = Field("s", JsonValueKind.String);
+        var number = Field("n", JsonValueKind.String);
+        if (subject.ValueKind != JsonValueKind.String || number.ValueKind != JsonValueKind.String)
+            throw new JsonException("A course requisite requires a subject and number.");
+        return Requisite.Course(new CourseKey(subject.GetString()!, number.GetString()!));
     }
 
     public override void Write(Utf8JsonWriter writer, Requisite value, JsonSerializerOptions options) =>

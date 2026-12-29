@@ -88,7 +88,7 @@ public static class CourseTitleMatcher
 
         private static string? Part(string token)
         {
-            if (token.Length > 0 && char.IsDigit(token[0])) return token;
+            if (token.Length > 0 && char.IsNumber(token[0])) return token;
             return RomanNumerals.TryGetValue(token, out var value) ? value.ToString(CultureInfo.InvariantCulture) : null;
         }
 

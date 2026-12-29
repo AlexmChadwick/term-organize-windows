@@ -1,6 +1,6 @@
 # Notice
 
-**Term Organize** — an unofficial iPhone, iPad, Mac, and Windows app for searching Northeastern
+**Term Organize** is an unofficial iPhone, iPad, Mac, and Windows app for searching Northeastern
 University courses, building class schedules, planning degrees, and getting seat alerts.
 
 Copyright (C) 2026 Term Organize contributors. Source code:
@@ -14,7 +14,7 @@ This program is distributed in the hope that it will be useful, but **WITHOUT AN
 WARRANTY**; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the GNU Affero General Public License for more details. The full
 license text is in [`LICENSE`](LICENSE); the same text ships inside the app and can be read
-under **Settings › Acknowledgements & Licenses**.
+under **Settings › Acknowledgements & Licenses** (on Windows, the License section of Settings).
 
 If you distribute this app (for example through TestFlight or the App Store) you must make
 its complete corresponding source code available to recipients under the same license
@@ -26,8 +26,8 @@ copyright holders (including SearchNEU's) can grant an exception for their code.
 
 ## Based on SearchNEU
 
-This app is a modified work based on **SearchNEU** — <https://github.com/sandboxnu/searchneu>
-— Copyright (C) Sandbox at Northeastern University and the SearchNEU contributors, licensed
+This app is a modified work based on **SearchNEU**, <https://github.com/sandboxnu/searchneu>,
+Copyright (C) Sandbox at Northeastern University and the SearchNEU contributors, licensed
 under the GNU Affero General Public License v3. Upstream revision consulted:
 `3ffa0f2402054ffe1115178b92bb3b99da1bdcba` (2026-09-30).
 
@@ -53,8 +53,8 @@ copyright holder, the license, and the date and nature of the modification.
 The rest of the app (SwiftUI interface, widgets, storage, notifications, rooms, calendar
 export) is original work released under the same license. Some of it was designed after
 SearchNEU's features (notably the on-device search in
-`NEUClassSearch/Services/SearchEngine.swift` — cf.
-`apps/searchneu/lib/catalog/use-catalog-search.ts` — the course page and the rooms page),
+`NEUClassSearch/Services/SearchEngine.swift`, cf.
+`apps/searchneu/lib/catalog/use-catalog-search.ts`, the course page and the rooms page),
 but these are independent implementations, not translations of SearchNEU's code.
 
 "SearchNEU" and "Sandbox" are names of their respective owners. This project is **not
@@ -63,18 +63,19 @@ affiliated with, endorsed by, or sponsored by Sandbox or Northeastern University
 ## Course data
 
 Course, section, seat and instructor information is retrieved from Northeastern
-University's public class search (<https://nubanner.neu.edu/StudentRegistrationSsb>) — the
+University's public class search (<https://nubanner.neu.edu/StudentRegistrationSsb>), the
 same source SearchNEU uses. Course titles, descriptions and other catalog content are
-© Northeastern University. The bundled snapshot
+© Northeastern University. The bundled Fall 2026 snapshot
 (`NEUClassSearch/Resources/Catalog/term-202710.catalog`, and on Windows
 `src/TermOrganize.Core/Catalog/term-202710.catalog` plus `term-202710.json.gz`) was generated
-on 2026-10-03 with `Tools/build-catalog-snapshot.sh`. It includes the instructor names and the
-email addresses Northeastern's class search published for that term. Those addresses are not
-only `@northeastern.edu` mail: the snapshot also contains other addresses instructors listed
-there, including personal inboxes. This data belongs to Northeastern University and the people
-named in it, and is **not** covered by this project's AGPL license grant. "Northeastern
-University" and "NUpath" are used only descriptively; no Northeastern logos or other marks
-are included.
+on 2026-10-03 with `Tools/build-catalog-snapshot.sh`. The Windows app also bundles a
+Spring 2027 snapshot (`src/TermOrganize.Core/Catalog/term-202730.json.gz`), generated on
+2026-10-20. The snapshots include the instructor names Northeastern's class search published for
+those terms. In the snapshots in this repository, instructor email addresses are kept only when
+the domain is exactly `northeastern.edu` or `neu.edu`. Other addresses were removed. This data
+belongs to Northeastern University and the people named in it, and is **not** covered by this
+project's AGPL license grant. "Northeastern University" and "NUpath" are used only
+descriptively; no Northeastern logos or other marks are included.
 
 SearchNEU's separate cache repository (`sandboxnu/searchneu-cache`) was **not** used or
 redistributed, because it does not carry a license.
@@ -99,7 +100,8 @@ This tree is a modified work of Term Organize: the same program, reimplemented f
 in C# / .NET 9 (WinUI 3) on 2026-10-13. Under AGPL-3.0 §5, the modification is this Windows
 desktop app. The Mac and iPhone sources it was ported from remain at
 <https://github.com/AlexmChadwick/Northeastern-Term-Organize>. The complete corresponding
-source for a Windows build is this repository.
+source for a Windows build is this repository,
+<https://github.com/AlexmChadwick/term-organize-windows>.
 
 The SearchNEU-derived logic listed above was ported again, from the Swift sources into
 `src/TermOrganize.Core`, on 2026-10-13. The behavior of those ports is covered by the xUnit
@@ -118,7 +120,8 @@ can be exported and imported.
 
 Course data is still © Northeastern University and is **not** covered by the AGPL grant. The
 bundled Fall 2026 snapshot is `src/TermOrganize.Core/Catalog/term-202710.catalog` (LZFSE, the
-Mac format) and `term-202710.json.gz`.
+Mac format) and `term-202710.json.gz`. The bundled Spring 2027 snapshot is
+`term-202730.json.gz`. `term-202730.catalog` is a test fixture and is not copied into the app.
 
 ## Third-party software
 
@@ -130,6 +133,8 @@ anywhere. SF Symbols are used in the Apple interface under Apple's terms; the ap
 original vector drawing and does not use SF Symbols.
 
 The Windows build adds PdfPig (Apache-2.0, PDF text extraction), the Windows App SDK, and
-H.NotifyIcon.WinUI (MIT). The SearchNEU-derived code listed above is the only SearchNEU code.
+H.NotifyIcon.WinUI (MIT). The MCP server (`src/TermOrganize.Mcp`) uses the ModelContextProtocol
+C# SDK (Apache-2.0) and Microsoft.Extensions.Hosting (MIT). The SearchNEU-derived code listed
+above is the only SearchNEU code.
 The managed LZFSE decoder in `src/TermOrganize.Core/Catalog/LzfseDecoder.cs` follows the
 block format of [lzfse](https://github.com/lzfse/lzfse) (BSD-3-Clause, Copyright (c) 2015-2016, Apple Inc.).

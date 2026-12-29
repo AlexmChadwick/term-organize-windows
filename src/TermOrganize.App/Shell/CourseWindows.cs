@@ -163,7 +163,21 @@ internal static class CourseDetail
     private static Task RefreshAsync(Grid host, AppSession session, Course course, CoursePreview.Ticket ticket, bool inWindow)
     {
         var request = Requests.Run(RefreshToken(ticket), () => FetchRefreshAsync(session, course, ticket.Term));
-        return ApplyWhenDone(host, session, ticket, request, inWindow, "Banner didn\u2019t answer: ");
+        return PreviewFor(host).ApplyAsync(ticket, request, () => session.Index?.Term.Code, error =>
+        {
+            if (session.Index is not CatalogIndex index) return;
+            // Drawing again first also clears an earlier failure line.
+            Render(host, session, ticket, index, inWindow, allowLiveRefresh: false);
+            if (error is not null)
+            {
+                if (host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel header })
+                    header.Children.Insert(0, Chrome.Body("Banner didn\u2019t answer: " + error.Message));
+            }
+            else if (request.Result && host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel shown })
+            {
+                shown.Children.Insert(0, Chrome.Body("Banner listed no sections for this course. Showing the last known sections."));
+            }
+        });
     }
 
     private static Task DetailsAsync(Grid host, AppSession session, Course course, CoursePreview.Ticket ticket, string? crn, bool inWindow)
@@ -184,10 +198,10 @@ internal static class CourseDetail
 
     private static bool IsTerm(AppSession session, string term) => session.Index?.Term.Code == term;
 
-    private static async Task FetchRefreshAsync(AppSession session, Course course, string term)
+    private static async Task<bool> FetchRefreshAsync(AppSession session, Course course, string term)
     {
         var live = await BannerClient.Shared.FetchSectionsAsync(term, [course.Key]);
-        if (!live.TryGetValue(course.Key, out var banner)) return;
+        if (!live.TryGetValue(course.Key, out var banner)) return false;
         try
         {
             await BannerClient.Shared.AttachFacultyAsync(term, banner, 12);
@@ -197,17 +211,20 @@ internal static class CourseDetail
             // Seat counts still apply when the faculty endpoint is down.
         }
         // The session writes to its current catalog, which may be another term by now.
-        if (!IsTerm(session, term)) return;
-        session.RefreshCourse(course.Key, banner);
+        if (!IsTerm(session, term)) return false;
+        var updated = session.RefreshCourse(course.Key, banner);
         var current = session.Course(course.Key) ?? course;
         try
         {
-            await FillDetailsAsync(session, current, term, banner.FirstOrDefault()?.CourseReferenceNumber);
+            await FillDetailsAsync(session, current, term,
+                banner.FirstOrDefault()?.CourseReferenceNumber ?? session.Sections(course.Key).FirstOrDefault()?.Crn);
         }
         catch (BannerException)
         {
             // Sections are already refreshed. The description can load on the next open.
         }
+        // True when Banner listed no sections and the last known ones are still shown.
+        return !updated && session.Sections(course.Key).Count > 0;
     }
 
     private static async Task FillDetailsAsync(AppSession session, Course course, string term, string? crn)

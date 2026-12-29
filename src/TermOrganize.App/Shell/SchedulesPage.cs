@@ -327,18 +327,7 @@ public sealed class SchedulesPage : UserControl
     private NumberBox CreditBox(PlanCourse course, Course listed)
     {
         var span = VariableCredits.Of(listed);
-        var chosen = course.Credits is double current && current > 0 ? span.Clamp(current) : span.Starting;
-        var box = new NumberBox
-        {
-            Header = VariableCredits.Caption(chosen, span),
-            Value = chosen,
-            Minimum = span.Low,
-            Maximum = span.High,
-            SmallChange = 1,
-            LargeChange = 1,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            Width = 180,
-        };
+        var box = Chrome.CreditBox(span, course.Credits);
         var planId = _plan!.Id;
         var scheduleRowId = course.RowId;
         var updating = false;

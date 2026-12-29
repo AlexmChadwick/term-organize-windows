@@ -41,6 +41,9 @@ public sealed class BannerException : Exception
     public static BannerException Decoding(string detail) =>
         new($"Couldn't read the response from Northeastern's registration system. {detail}");
 
+    public static BannerException TimedOut(Exception inner) =>
+        new("Northeastern's registration system took too long to respond. Please try again.", inner: inner);
+
     public static BannerException NoSession() =>
         new("Couldn't start a search session with Northeastern's registration system.");
 }
@@ -69,6 +72,7 @@ public sealed class BannerClient : IDisposable
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         PropertyNameCaseInsensitive = true,
+        RespectNullableAnnotations = true,
         NumberHandling = JsonNumberHandling.AllowReadingFromString,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         ReadCommentHandling = JsonCommentHandling.Skip,
@@ -184,24 +188,84 @@ public sealed class BannerClient : IDisposable
         if (courseNumber is not null) query["txt_courseNumber"] = courseNumber;
         using var request = new HttpRequestMessage(HttpMethod.Get, Endpoint("searchResults/searchResults", query));
         request.Headers.TryAddWithoutValidation("Cookie", session.CookieHeader);
-        return await DecodeAsync<BannerSectionPage>(request, cancellationToken).ConfigureAwait(false);
+        var page = await DecodeAsync<BannerSectionPage>(request, cancellationToken).ConfigureAwait(false);
+        // Banner can report a search failure inside an HTTP 200 response.
+        if (page.Success == false || page.TotalCount < 0
+            || (offset < page.TotalCount && page.Data is not { Count: > 0 })
+            || page.Data?.Any(section => !IsUsable(section, session.Term)) == true)
+            throw BannerException.InvalidResponse();
+        return page;
+    }
+
+    /// <summary>
+    /// A row must identify its section, hold no null nested rows, and belong to the searched term.
+    /// Banner may leave the term out, but a row naming another term is never relabeled.
+    /// </summary>
+    private static bool IsUsable(BannerSection? section, string term) =>
+        section is not null
+        && !string.IsNullOrWhiteSpace(section.CourseReferenceNumber)
+        && !string.IsNullOrWhiteSpace(section.Subject)
+        && !string.IsNullOrWhiteSpace(section.CourseNumber)
+        && (string.IsNullOrWhiteSpace(section.Term) || section.Term == term)
+        && HasNoNullRows(section.MeetingsFaculty)
+        && section.SectionAttributes?.Contains(null!) != true;
+
+    private static bool HasNoNullRows(List<BannerMeetingFaculty>? meetings) =>
+        meetings?.Any(meeting => meeting is null || meeting.Faculty?.Contains(null!) == true) != true;
+
+    private const int SearchPageSize = 500;
+
+    /// <summary>Whether a page still reports the same total and holds exactly the rows its offset calls for.</summary>
+    private static bool IsExactPage(BannerSectionPage page, int offset, int total) =>
+        page.TotalCount == total && (page.Data?.Count ?? 0) == Math.Min(SearchPageSize, total - offset);
+
+    private static bool HasUniqueCrns(IReadOnlyCollection<BannerSection> sections) =>
+        sections.Select(section => section.CourseReferenceNumber).Distinct(StringComparer.Ordinal).Count() == sections.Count;
+
+    /// <summary>
+    /// Banner can change between pages while people register, so a set of pages that does not
+    /// add up is read again before it is reported as a failure. Nothing partial is returned.
+    /// </summary>
+    private async Task<List<BannerSection>> ConsistentAsync(Func<int, Task<List<BannerSection>?>> read, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < Math.Min(3, _maxAttempts); attempt++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await read(attempt).ConfigureAwait(false) is { } sections) return sections;
+        }
+        throw BannerException.InvalidResponse();
     }
 
     /// <summary>
     /// Every section in a term. Pages are fetched with independent sessions
     /// (SearchNEU uses a pool of cookies the same way), one request in flight per cookie.
+    /// The result always holds exactly as many distinct sections as Banner reported.
     /// </summary>
-    public async Task<List<BannerSection>> FetchAllSectionsAsync(
+    public Task<List<BannerSection>> FetchAllSectionsAsync(
         string term,
         int parallelism = 4,
         Action<int, int>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        ConsistentAsync(_ => ReadAllSectionsAsync(term, parallelism, progress, cancellationToken), cancellationToken);
+
+    /// <summary>One pass over every page. Null when the pages do not describe a single snapshot.</summary>
+    private async Task<List<BannerSection>?> ReadAllSectionsAsync(
+        string term,
+        int parallelism,
+        Action<int, int>? progress,
+        CancellationToken cancellationToken)
     {
-        const int pageSize = 500;
+        const int pageSize = SearchPageSize;
         var first = await OpenSearchSessionAsync(term, cancellationToken).ConfigureAwait(false);
         var probe = await SearchSectionsAsync(first, offset: 0, pageSize: 1, cancellationToken: cancellationToken).ConfigureAwait(false);
         var total = probe.TotalCount;
-        if (total <= 0) return [];
+        if (total == 0)
+        {
+            // A lost session also answers success with a zero total, but with null data.
+            // Only an explicit empty list may clear a term.
+            if (probe is not { Success: true, Data.Count: 0 }) throw BannerException.InvalidResponse();
+            return [];
+        }
         var pageCount = (int)Math.Ceiling(total / (double)pageSize);
         progress?.Invoke(0, total);
 
@@ -212,6 +276,7 @@ public sealed class BannerClient : IDisposable
 
         var fetched = 0;
         var nextPage = 0;
+        var consistent = true;
         var pages = new BannerSection[pageCount][];
         var workers = sessions.Select(session => Task.Run(async () =>
         {
@@ -219,8 +284,13 @@ public sealed class BannerClient : IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var page = Interlocked.Increment(ref nextPage) - 1;
-                if (page >= pageCount) return;
+                if (page >= pageCount || !Volatile.Read(ref consistent)) return;
                 var result = await SearchSectionsAsync(session, offset: page * pageSize, pageSize: pageSize, cancellationToken: cancellationToken).ConfigureAwait(false);
+                if (!IsExactPage(result, page * pageSize, total))
+                {
+                    Volatile.Write(ref consistent, false);
+                    return;
+                }
                 var data = result.Data ?? [];
                 pages[page] = data.ToArray();
                 var count = Interlocked.Add(ref fetched, data.Count);
@@ -229,19 +299,16 @@ public sealed class BannerClient : IDisposable
         }, cancellationToken)).ToArray();
         await Task.WhenAll(workers).ConfigureAwait(false);
 
-        var all = new List<BannerSection>(total);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        for (var page = 0; page < pageCount; page++)
-        {
-            foreach (var section in pages[page] ?? [])
-                if (seen.Add(section.CourseReferenceNumber)) all.Add(section);
-        }
-        return all;
+        if (!consistent) return null;
+
+        var all = pages.SelectMany(page => page).ToList();
+        return HasUniqueCrns(all) ? all : null;
     }
 
     /// <summary>
     /// Live sections for specific courses, using one session and resetting the search between courses.
-    /// Banner treats the course number as a prefix; only exact matches are kept.
+    /// Banner treats the course number as a prefix. Every page of the prefix result is read and
+    /// checked before the exact matches are kept, so a course is never returned with sections missing.
     /// </summary>
     public async Task<Dictionary<CourseKey, List<BannerSection>>> FetchSectionsAsync(
         string term,
@@ -256,10 +323,31 @@ public sealed class BannerClient : IDisposable
             cancellationToken.ThrowIfCancellationRequested();
             if (i > 0) await ResetSearchAsync(session, cancellationToken).ConfigureAwait(false);
             var key = courses[i];
-            var page = await SearchSectionsAsync(session, key.Subject, key.Number, pageSize: 500, cancellationToken: cancellationToken).ConfigureAwait(false);
-            output[key] = (page.Data ?? []).Where(section => section.Subject == key.Subject && section.CourseNumber == key.Number).ToList();
+            var matches = await ConsistentAsync(async attempt =>
+            {
+                if (attempt > 0) await ResetSearchAsync(session, cancellationToken).ConfigureAwait(false);
+                return await ReadCourseSectionsAsync(session, key, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+            output[key] = matches.Where(section => section.Subject == key.Subject && section.CourseNumber == key.Number).ToList();
         }
         return output;
+    }
+
+    /// <summary>Every page of a course-number prefix search. Null when the pages do not add up.</summary>
+    private async Task<List<BannerSection>?> ReadCourseSectionsAsync(BannerSearchSession session, CourseKey key, CancellationToken cancellationToken)
+    {
+        var all = new List<BannerSection>();
+        int? total = null;
+        do
+        {
+            var offset = all.Count;
+            var page = await SearchSectionsAsync(session, key.Subject, key.Number, offset, SearchPageSize, cancellationToken).ConfigureAwait(false);
+            total ??= page.TotalCount;
+            if (!IsExactPage(page, offset, total.Value)) return null;
+            all.AddRange(page.Data ?? []);
+        }
+        while (all.Count < total);
+        return HasUniqueCrns(all) ? all : null;
     }
 
     public async Task<List<Instructor>> FetchInstructorsAsync(string term, string crn, CancellationToken cancellationToken = default)
@@ -270,6 +358,7 @@ public sealed class BannerClient : IDisposable
             ["courseReferenceNumber"] = crn,
         });
         var result = await DecodeAsync<BannerFacultyMeetingTimes>(url, cancellationToken).ConfigureAwait(false);
+        if (!HasNoNullRows(result.Fmt)) throw BannerException.InvalidResponse();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var instructors = new List<Instructor>();
         foreach (var meeting in result.Fmt ?? [])
@@ -600,11 +689,9 @@ public sealed class BannerClient : IDisposable
         {
             var value = JsonSerializer.Deserialize<T>(bytes, Json);
             if (value is null) throw BannerException.Decoding("Empty JSON.");
+            if (value is System.Collections.IList list && list.Contains(null))
+                throw BannerException.InvalidResponse();
             return value;
-        }
-        catch (BannerException)
-        {
-            throw;
         }
         catch (Exception ex) when (ex is JsonException or NotSupportedException)
         {
@@ -640,13 +727,9 @@ public sealed class BannerClient : IDisposable
             }
             catch (OperationCanceledException ex)
             {
-                last = ex;
+                last = BannerException.TimedOut(ex);
             }
             catch (HttpRequestException ex)
-            {
-                last = ex;
-            }
-            catch (BannerException ex) when (ex.StatusCode is 429 or >= 500)
             {
                 last = ex;
             }
@@ -693,7 +776,7 @@ public sealed class BannerClient : IDisposable
             if (eq <= 0) continue;
             var name = pair[..eq].Trim();
             var value = pair[(eq + 1)..].Trim();
-            if (name.Length == 0) continue;
+            if (name.Length == 0 || value.Length == 0) continue;
             cookies.Add((name, value));
         }
         return cookies;

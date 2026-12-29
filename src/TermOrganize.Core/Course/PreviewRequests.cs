@@ -64,11 +64,31 @@ public sealed class SharedRequests
         return task;
     }
 
+    public Task<T> Run<T>(string token, Func<Task<T>> start)
+    {
+        if (_running.TryGetValue(token, out var running)) return (Task<T>)running;
+        var task = Track(token, start);
+        if (!task.IsCompleted) _running[token] = task;
+        return task;
+    }
+
     private async Task Track(string token, Func<Task> start)
     {
         try
         {
             await start();
+        }
+        finally
+        {
+            _running.Remove(token);
+        }
+    }
+
+    private async Task<T> Track<T>(string token, Func<Task<T>> start)
+    {
+        try
+        {
+            return await start();
         }
         finally
         {

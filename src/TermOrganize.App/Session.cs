@@ -10,9 +10,14 @@ public sealed class AppSession
     private readonly Dictionary<string, CatalogIndex> _indexes = new(StringComparer.Ordinal);
 
     public UserDataStore Store { get; } = new();
-    public CatalogIndex? Index { get; private set; }
-    public Term? Term { get; private set; }
-    public string? Error { get; private set; }
+    private CatalogView _view = new();
+    private int _selection;
+
+    public CatalogIndex? Index => _view.Index;
+    public Term? Term => _view.Term;
+    public string? Error => _view.Error;
+    /// <summary>Why the last reload failed while the loaded catalog stayed on screen.</summary>
+    public string? Warning => _view.Warning;
     public IReadOnlyList<Term> KnownTerms { get; private set; } = [];
     public event Action? Changed;
     /// <summary>Increments when UserData.json is reloaded after another process writes it.</summary>
@@ -36,11 +41,10 @@ public sealed class AppSession
         {
             var catalog = await Task.Run(() => OpenStartupCatalog(Store.Preferences.SelectedTermCode)).ConfigureAwait(false);
             Remember(catalog);
-            Error = null;
         }
         catch (Exception ex)
         {
-            Error = ex.Message;
+            _view = _view with { Error = ex.Message };
         }
         Changed?.Invoke();
     }
@@ -53,9 +57,10 @@ public sealed class AppSession
     /// </summary>
     public async Task SelectAsync(Term term, bool force = false, Action<string>? progress = null, CancellationToken cancellationToken = default)
     {
+        var selection = Interlocked.Increment(ref _selection);
         if (!force && _indexes.TryGetValue(term.Code, out var loaded))
         {
-            Use(loaded, null);
+            Use(loaded);
             return;
         }
         if (!force)
@@ -86,13 +91,14 @@ public sealed class AppSession
                 term,
                 progress: (done, total) => progress?.Invoke(total <= 0 ? $"Downloading {term.Name}\u2026" : $"Downloading {term.Name}\u2026 {done:N0} sections"),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
-            Remember(catalog);
+            // Another term was picked while this one downloaded. Keep it for later without showing it.
+            if (selection != Volatile.Read(ref _selection)) _indexes[term.Code] = CatalogIndex.Build(catalog);
+            else Remember(catalog);
         }
         catch (Exception ex)
         {
-            Index = null;
-            Term = term;
-            Error = $"Couldn\u2019t download {term.Name}. {ex.Message}";
+            if (selection != Volatile.Read(ref _selection)) return;
+            _view = _view.AfterFailedDownload(term, ex, cancellationToken);
             Changed?.Invoke();
         }
     }
@@ -106,16 +112,16 @@ public sealed class AppSession
     /// <summary>
     /// Replaces one course's sections with a live Banner response and rebuilds the lookup tables.
     /// Seat counts, schedules, and rooms then see the same sections.
+    /// False when an empty response left the known sections in place.
     /// </summary>
-    public void RefreshCourse(CourseKey key, IReadOnlyList<BannerSection> sections)
+    public bool RefreshCourse(CourseKey key, IReadOnlyList<BannerSection> sections)
     {
-        if (Index is null) return;
-        CatalogBuilder.ApplyCourseRefresh(Index.Catalog, key, sections);
+        if (Index is null || !CatalogBuilder.ApplyCourseRefresh(Index.Catalog, key, sections)) return false;
         var rebuilt = CatalogIndex.Build(Index.Catalog);
         _indexes[rebuilt.Term.Code] = rebuilt;
-        Index = rebuilt;
-        Term = rebuilt.Term;
+        _view = _view with { Index = rebuilt, Term = rebuilt.Term };
         ClampCredits();
+        return true;
     }
 
     public IReadOnlyList<CourseSection> Sections(CourseKey key) => Index?.Sections(key) ?? [];
@@ -146,7 +152,7 @@ public sealed class AppSession
     {
         var index = CatalogIndex.Build(catalog);
         _indexes[catalog.Term.Code] = index;
-        Use(index, null);
+        Use(index);
         ClampCredits();
     }
 
@@ -161,11 +167,9 @@ public sealed class AppSession
         });
     }
 
-    private void Use(CatalogIndex index, string? error)
+    private void Use(CatalogIndex index)
     {
-        Index = index;
-        Term = index.Term;
-        Error = error;
+        _view = CatalogView.Showing(index);
         Changed?.Invoke();
     }
 }

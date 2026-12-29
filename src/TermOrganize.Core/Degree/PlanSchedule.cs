@@ -60,7 +60,7 @@ public static class DegreePlanSchedule
             used.Add(index);
             var row = schedule.Courses[index];
             row.DegreeRowId = course.Id;
-            if (course.Credits > 0) row.Credits = course.Credits;
+            row.Credits = course.Credits;
             if (CopyPin(schedule, row, pin)) pins++;
         }
         return (added, pins);

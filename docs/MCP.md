@@ -1,6 +1,6 @@
 # Term Organize MCP server
 
-Unofficial local server for the bundled course catalogs and the degree plans stored on this computer. It is not affiliated with, endorsed by, or sponsored by Northeastern University.
+Unofficial local server for the bundled course catalogs and the degree plans stored on this computer. It is not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.
 
 The server speaks MCP over stdin and stdout, protocol `2025-06-18`. It uses the same catalog decoder, conflict check, schedule generator, and `UserData.json` model as the desktop app. It does not open a network connection, does not log in, and does not return student name or student id fields.
 
@@ -101,7 +101,7 @@ Read only:
 }
 ```
 
-SHARED CONTRACT
+## Shared contract
 
 - Transport: stdio, newline-delimited JSON-RPC 2.0, one message per line, per the MCP stdio spec (protocol 2025-06-18). No Content-Length framing.
 - Term objects: {"term":"202730","name":"Spring 2027"}. The key is always "term", never "code".
@@ -111,7 +111,7 @@ SHARED CONTRACT
 - create_plan {name, terms?: ["202710","202730"]}, a list of term strings.
 - reorganize_plan accepts either {plan_id} or {plan:{terms:[{term, courses:[{subject, number}]}]}}. It returns {moves:[{subject, number, from_term, to_term, reason}], unresolved:[{subject, number, reason}], plan:{...}}.
 - Reorganize rule, the same everywhere: a course moves only into a term the plan already has. The target term's bundled catalog must offer the course, prerequisite order within the plan must be kept, and it never adds a semester. A course is offered in a term when the bundled catalog for that term has at least one section of it.
-- Shared fixture: tests/fixtures/mcp-reorganize-fixture.json. It is a plan with CS 4805, CS 2535, CS 2700, CS 4130 and CS 2701 in Fall 2026, plus an empty Spring 2027. Each server must have a test that checks its output against the expected moves. Work out the expected result from the bundled 202730 catalog and the prereqs, and write it into the fixture. Include in your report the per-course reasoning: offered in 202730 yes/no, and prereq status.
+- Shared fixture: tests/fixtures/mcp-reorganize-fixture.json. It is a plan with CS 4805, CS 2535, CS 2700, CS 4130 and CS 2701 in Fall 2026, plus an empty Spring 2027. The fixture also lists the expected moves, worked out from the bundled 202730 catalog and the prerequisites. The tests in `tests/TermOrganize.Mcp.Tests` check this server against them.
 - Storage failures: if the plan file exists but can't be read (permission denied, sandbox, malformed JSON, unknown newer version), every plan tool returns storage_error with the path and reason. NEVER treat a read failure as an empty plan list, and NEVER write over a file you couldn't read. A missing file is the only case that counts as empty.
 
 ## Tools
@@ -198,7 +198,7 @@ No arguments.
 ```json
 {
   "term": { "term": "202710", "name": "Fall 2026" },
-  "clashes": [ { "first": "10001", "second": "10002", "reason": "CS 3000 overlaps CS 3500" } ],
+  "clashes": [ { "first": "10001", "second": "10002", "reason": "CS 3000 overlaps CS 3650 · Tue 12:25 - 1:25 PM" } ],
   "unknown_crns": ["99999"]
 }
 ```
@@ -210,17 +210,17 @@ No arguments.
 `crn` locks that listing to one section. suggest_schedule will not substitute another section of the same course. The same subject and number may appear more than once only when every listing has a `crn` and the CRNs differ. A repeated course without those CRNs, or the same CRN twice, is `invalid_argument`.
 
 * `no_classes_before` and `no_classes_after`: 24-hour `HH:MM` such as `08:00`, 12-hour `8:00 AM` or `8am`, or a JSON number of minutes from midnight. Anything else is `invalid_argument`.
-* `days_off`: array of `U M T W R F S`, full names, or a string such as `MWF`.
+* `days_off`: array of strings. Each one is a letter from `U M T W R F S`, a day name, or several letters such as `MWF`. A bare string that is not in an array is `invalid_argument`.
 
-Up to 8 schedules, best first.
+Up to 8 schedules, best first. `score` starts at 100 and goes up or down with the schedule, so use it only to compare results.
 
 ```json
 {
   "term": "202730",
   "schedules": [
     {
-      "score": 1.0,
-      "sections": [ { "crn": "12345", "subject": "CS", "number": "3000", "days": "MW", "times": "MW 9:50 AM to 11:30 AM" } ]
+      "score": 84,
+      "sections": [ { "crn": "12345", "subject": "CS", "number": "3000", "days": "MW", "times": "MW 9:50 AM to 11:30 AM", "cps_only": null } ]
     }
   ],
   "truncated": false
@@ -229,7 +229,7 @@ Up to 8 schedules, best first.
 
 ### reorganize_plan
 
-Does not save. Pass either `plan_id` or `plan`, not both. `plan` is `{ "terms": [ { "term": "202710", "courses": [ { "subject": "CS", "number": "3000", "crn": "12345" } ] } ] }`. `term` is a Banner code such as `202710` or `202730`. Optional `crn` is kept on the course. A move does not replace it with another section of the same number. The same subject and number may be repeated in `plan` only when every listing has a different `crn`.
+Does not save. Pass either `plan_id` or `plan`, not both. `plan` is `{ "terms": [ { "term": "202710", "courses": [ { "subject": "CS", "number": "3000", "crn": "12345" } ] } ] }`. `term` is a Banner code such as `202710` or `202730`, or a label such as `Fall 2026`. Optional `crn` is kept on the course. A move does not replace it with another section of the same number. The same subject and number may be repeated in `plan` only when every listing has a different `crn`.
 
 A course moves only into a term the plan already has. The target term's bundled catalog must offer the course, prerequisite order within the plan must be kept, and it never adds a semester. A chosen CRN moves with the course and is not replaced or cleared. A course is offered in a term when that term's bundled catalog has at least one section of it. Prerequisites that are not on the plan do not block the move.
 
@@ -240,6 +240,8 @@ A course moves only into a term the plan already has. The target term's bundled 
   "plan": { "terms": [ { "term": "202730", "name": "Spring 2027", "courses": [ { "subject": "CS", "number": "3000", "title": "Algorithms" } ] } ] }
 }
 ```
+
+The example shortens `plan`. With `plan_id` it has every `get_plan` field. With `plan` it has `name`, `terms`, and `validation`. Courses carry the same fields as in `get_plan`.
 
 ### list_plans
 
@@ -259,7 +261,7 @@ A course moves only into a term the plan already has. The target term's bundled 
 
 ### get_plan
 
-`plan_id`. Same fields as one list entry, with full courses and `validation`. A chosen section adds `crn` and `section`.
+`plan_id`. Same fields as one list entry, with full courses and `validation`. A chosen section adds `crn` and `section`. The instructors in `section` are names only.
 
 ```json
 {

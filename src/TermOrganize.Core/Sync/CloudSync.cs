@@ -1109,7 +1109,7 @@ public static class CloudSyncFolder
 
     public static CloudSyncMetadata LoadMetadata(string? path = null)
     {
-        var file = path ?? DefaultMetadataPath();
+        var file = SyncPaths.Metadata(path ?? DefaultMetadataPath());
         if (!File.Exists(file)) return new CloudSyncMetadata();
         try
         {
@@ -1123,9 +1123,10 @@ public static class CloudSyncFolder
 
     public static void SaveMetadata(CloudSyncMetadata metadata, string? path = null)
     {
-        var file = path ?? DefaultMetadataPath();
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file))!);
+        var file = SyncPaths.Metadata(path ?? DefaultMetadataPath());
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         var temp = file + ".tmp";
+        SyncPaths.CheckEntry(new FileInfo(temp));
         File.WriteAllText(temp, JsonSerializer.Serialize(metadata, AppJson.UserData));
         File.Move(temp, file, overwrite: true);
     }
@@ -1133,9 +1134,14 @@ public static class CloudSyncFolder
     public static UserData Synchronize(string folder, UserData data, CloudSyncMetadata metadata, DateTimeOffset? now = null)
     {
         var moment = now ?? DateTimeOffset.UtcNow;
+        folder = SyncPaths.Root(folder);
         var snapshot = new CloudSyncSnapshot(data);
-        metadata.ObserveLocalData(snapshot, moment);
+        // A refused path must stop this round before a missing record can be
+        // interpreted as a deletion or a pending change can be acknowledged.
         var remote = ReadFolder(folder);
+        foreach (var key in snapshot.Items.Keys.Concat(metadata.Records.Keys).Distinct())
+            SyncPaths.RecordFileName(key);
+        metadata.ObserveLocalData(snapshot, moment);
         var deletions = new List<CloudSyncKey>();
         var folderIsEmpty = remote.Count == 0;
         if (!(folderIsEmpty && !metadata.HasDataInICloud))
@@ -1161,7 +1167,7 @@ public static class CloudSyncFolder
         }
         foreach (var key in pending.Deletes)
         {
-            var path = RecordPath(folder, key);
+            var path = SyncPaths.Record(folder, key);
             if (File.Exists(path)) File.Delete(path);
             metadata.RecordDeletedFromRemote(key);
         }
@@ -1182,25 +1188,29 @@ public static class CloudSyncFolder
     {
         var records = new Dictionary<CloudSyncKey, CloudSyncIncomingRecord>();
         if (!Directory.Exists(folder)) return records;
-        foreach (var typeDir in Directory.EnumerateDirectories(folder))
+        foreach (var type in Enum.GetValues<CloudSyncRecordType>())
         {
-            var typeName = Path.GetFileName(typeDir);
-            if (typeName.StartsWith('_') || !Enum.TryParse<CloudSyncRecordType>(typeName, out var type)) continue;
+            var typeDir = SyncPaths.TypeDirectory(folder, type);
+            if (!Directory.Exists(typeDir)) continue;
             foreach (var file in Directory.EnumerateFiles(typeDir, "*.json"))
             {
                 var name = Path.GetFileName(file);
                 if (name.StartsWith('_')) continue;
                 var record = ReadRecord(type, file);
-                if (record is not null) records[record.Key] = record;
+                SyncPaths.RecordFileName(record.Key);
+                records[record.Key] = record;
             }
         }
         return records;
     }
 
-    private static CloudSyncIncomingRecord? ReadRecord(CloudSyncRecordType type, string file)
+    private static CloudSyncIncomingRecord ReadRecord(CloudSyncRecordType type, string file)
     {
         var recordName = Uri.UnescapeDataString(Path.GetFileNameWithoutExtension(file));
         var key = new CloudSyncKey(type, recordName);
+        if (!string.Equals(Path.GetFileName(file), SyncPaths.RecordFileName(key), StringComparison.Ordinal))
+            throw new InvalidDataException("Noncanonical sync filename.");
+        SyncPaths.CheckEntry(new FileInfo(file));
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
@@ -1233,7 +1243,7 @@ public static class CloudSyncFolder
         IReadOnlyDictionary<string, DateTimeOffset> preferenceChangedAt)
     {
         var payload = CloudSyncCoding.Payload(entity, preferenceChangedAt);
-        var path = RecordPath(folder, key);
+        var path = SyncPaths.Record(folder, key);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
@@ -1250,12 +1260,10 @@ public static class CloudSyncFolder
             writer.WriteEndObject();
         }
         var temp = path + ".tmp";
+        SyncPaths.CheckEntry(new FileInfo(temp));
         File.WriteAllBytes(temp, stream.ToArray());
         File.Move(temp, path, overwrite: true);
     }
-
-    private static string RecordPath(string folder, CloudSyncKey key) =>
-        Path.Combine(folder, key.Type.ToString(), Uri.EscapeDataString(key.RecordName) + ".json");
 }
 
 internal static class CloudSyncClone

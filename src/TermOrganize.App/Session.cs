@@ -55,7 +55,7 @@ public sealed class AppSession
     /// Switches to a Banner term. A term already in memory, in the download cache, or
     /// bundled with the app opens immediately. Anything else is downloaded and kept.
     /// </summary>
-    public async Task SelectAsync(Term term, bool force = false, Action<string>? progress = null, CancellationToken cancellationToken = default)
+    public async Task SelectAsync(Term term, bool force = false, Action<ShellStatus>? status = null, CancellationToken cancellationToken = default)
     {
         var selection = Interlocked.Increment(ref _selection);
         if (!force && _indexes.TryGetValue(term.Code, out var loaded))
@@ -84,16 +84,25 @@ public sealed class AppSession
             }
             catch (Exception) { /* a damaged snapshot falls through to Banner */ }
         }
-        progress?.Invoke($"Downloading {term.Name}\u2026");
+        status?.Invoke(ShellStatus.DownloadStarted(term));
         try
         {
             var catalog = await TermCatalogCache.DownloadAsync(
                 term,
-                progress: (done, total) => progress?.Invoke(total <= 0 ? $"Downloading {term.Name}\u2026" : $"Downloading {term.Name}\u2026 {done:N0} sections"),
+                progress: (done, total) => status?.Invoke(ShellStatus.DownloadProgress(term, done, total)),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             // Another term was picked while this one downloaded. Keep it for later without showing it.
-            if (selection != Volatile.Read(ref _selection)) _indexes[term.Code] = CatalogIndex.Build(catalog);
-            else Remember(catalog);
+            if (selection != Volatile.Read(ref _selection))
+            {
+                _indexes[term.Code] = CatalogIndex.Build(catalog);
+                return;
+            }
+            Remember(catalog);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (selection == Volatile.Read(ref _selection)) status?.Invoke(new ShellStatus(""));
+            return;
         }
         catch (Exception ex)
         {
@@ -101,6 +110,7 @@ public sealed class AppSession
             _view = _view.AfterFailedDownload(term, ex, cancellationToken);
             Changed?.Invoke();
         }
+        status?.Invoke(ShellStatus.DownloadResult(term, force, _view));
     }
 
     public Course? Course(CourseKey key) => Index?.Course(key);

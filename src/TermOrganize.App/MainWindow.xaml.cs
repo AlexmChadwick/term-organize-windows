@@ -71,7 +71,7 @@ public sealed partial class MainWindow : Window
             args.Cancel = true;
             AppWindow.Hide();
         };
-        Disclaimer.Text = LegalText.UnofficialNotice + "  Course information is © Northeastern University.";
+        SetStatus("");
         App.Session.Changed += () => DispatcherQueue.TryEnqueue(RefreshChrome);
         ApplySavedTheme();
         WireKeys();
@@ -151,13 +151,15 @@ public sealed partial class MainWindow : Window
 
     public void SetUpNext(string text) => _upNext.Text = text;
 
-    public void SetStatus(string text)
+    public void SetStatus(string text) => SetStatus(new ShellStatus(text));
+
+    private void SetStatus(ShellStatus status)
     {
-        Disclaimer.Text = string.IsNullOrWhiteSpace(text)
+        Disclaimer.Text = string.IsNullOrWhiteSpace(status.Text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
-            : text + "  " + LegalText.UnofficialNotice;
-        // Copy, export, and print report only here, so a screen reader has to be told the line changed.
-        FrameworkElementAutomationPeer.CreatePeerForElement(Disclaimer)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            : status.Text + "  " + LegalText.UnofficialNotice;
+        if (status.ShouldAnnounce)
+            FrameworkElementAutomationPeer.CreatePeerForElement(Disclaimer)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     private void Show(string tag)
@@ -233,15 +235,9 @@ public sealed partial class MainWindow : Window
     private async void TermChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_fillingTerms || TermPicker.SelectedItem is not TermChoice choice) return;
-        var generation = ++_termGeneration;
         App.Session.Store.ReplacePreferences(CopyPrefs(prefs => prefs.SelectedTermCode = choice.Term.Code));
-        await App.Session.SelectAsync(choice.Term, progress: text => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (generation == _termGeneration) SetStatus(text);
-        }));
-        if (generation != _termGeneration) return;
         SetStatus("");
-        Show(_area);
+        await SelectTermAsync(choice.Term, force: false);
     }
 
     private async Task ReloadTermAsync()
@@ -251,14 +247,19 @@ public sealed partial class MainWindow : Window
             Show(_area);
             return;
         }
+        await SelectTermAsync(term, force: true);
+    }
+
+    private async Task SelectTermAsync(Term term, bool force)
+    {
         var generation = ++_termGeneration;
-        await App.Session.SelectAsync(term, force: true, progress: text => DispatcherQueue.TryEnqueue(() =>
+        // Queue the result with the progress updates so a late page cannot overwrite it.
+        await App.Session.SelectAsync(term, force, status: status => DispatcherQueue.TryEnqueue(() =>
         {
-            if (generation == _termGeneration) SetStatus(text);
+            if (generation == _termGeneration) SetStatus(status);
         }));
         if (generation != _termGeneration) return;
         // A failed reload keeps the current page and says why in the status line.
-        SetStatus(App.Session.Warning ?? "");
         if (App.Session.Warning is null) Show(_area);
     }
 

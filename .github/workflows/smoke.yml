@@ -1,0 +1,109 @@
+name: Windows Release Smoke
+
+# Run the offline suite against a copy of the unpackaged x64 publish.
+# windows.yml also runs the suite through the Core tests.
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Publish the unpackaged release build
+        run: >
+          dotnet publish src/TermOrganize.App/TermOrganize.App.csproj
+          -c Release
+          -p:Platform=x64
+          -p:RuntimeIdentifier=win-x64
+          -p:SelfContained=true
+          -p:WindowsAppSDKSelfContained=true
+          -p:WindowsAppSdkBootstrapInitialize=false
+          -p:WindowsPackageType=None
+          -p:GenerateAppxPackageOnBuild=false
+          -p:AppxPackageSigningEnabled=false
+          -p:EnableMsixTooling=true
+          -p:PublishSingleFile=false
+          -p:PublishTrimmed=false
+          -p:PublishReadyToRun=false
+          -p:DisableEmbeddedXbf=false
+          -o artifacts/unpackaged
+
+      - name: Check the published catalog and run the smoke suite outside the checkout
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $publish = Join-Path $env:GITHUB_WORKSPACE "artifacts/unpackaged"
+          $catalog = Join-Path $publish "Catalog/term-202730.json.gz"
+          if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) { throw "Missing $catalog" }
+
+          # BundledCatalog also searches ancestors of the executable for source snapshots.
+          $run = Join-Path $env:RUNNER_TEMP "release-smoke-$([guid]::NewGuid())"
+          Copy-Item -LiteralPath $publish -Destination $run -Recurse -Force
+          $exe = Join-Path $run "TermOrganize.App.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing $exe" }
+          $out = Join-Path $env:GITHUB_WORKSPACE "artifacts/smoke"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $stdout = Join-Path $out "stdout.txt"
+          $stderr = Join-Path $out "stderr.txt"
+          # A GUI-subsystem WinExe returns from `& $exe` before the process exits, and -Wait has no timeout.
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke', ('"{0}"' -f $out) -PassThru -WorkingDirectory $run -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $timedOut = -not $p.WaitForExit(300000)
+          if ($timedOut) {
+            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+            $p.WaitForExit(10000) | Out-Null
+          }
+          $p.Refresh()
+          $exit = $null
+          if ($p.HasExited) { $exit = $p.ExitCode }
+          $log = Join-Path $out "smoke.log"
+          Write-Host "--- smoke.log ---"
+          if (Test-Path $log) { Get-Content $log -Raw | Write-Host } else { Write-Host "(missing)" }
+          Write-Host "--- stdout ---"
+          if (Test-Path $stdout) { Get-Content $stdout -Raw -ErrorAction SilentlyContinue | Write-Host }
+          Write-Host "--- stderr ---"
+          if (Test-Path $stderr) { Get-Content $stderr -Raw -ErrorAction SilentlyContinue | Write-Host }
+          if ($timedOut) { throw "Smoke suite timed out after 300 seconds (exit $exit)." }
+          if ($null -eq $exit -or $exit -ne 0) { throw "Smoke suite failed with exit $exit." }
+          if (-not (Test-Path $log) -or (Get-Content $log -Tail 1) -cne 'SMOKE OK') {
+            throw "Smoke log must end with SMOKE OK."
+          }
+
+          # Each spelling must reuse the default root and create fresh data beneath it.
+          $default = Join-Path ([IO.Path]::GetTempPath()) "term-organize-smoke"
+          New-Item -ItemType Directory -Force -Path $default | Out-Null
+          $expected = @(Get-ChildItem -LiteralPath $default -Directory).Count
+          foreach ($arguments in @('--smoke', '--smoke ""', '--smoke=')) {
+            $p = Start-Process -FilePath $exe -WorkingDirectory $run -ArgumentList $arguments -PassThru
+            if (-not $p.WaitForExit(60000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              throw "$arguments timed out."
+            }
+            $expected++
+            if ($p.ExitCode -ne 0 -or @(Get-ChildItem -LiteralPath $default -Directory).Count -ne $expected) {
+              throw "$arguments failed to create a fresh run under the default root."
+            }
+          }
+          Write-Host "Smoke suite passed with explicit, omitted and empty directories."
+
+      - name: Upload the smoke log and process output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-smoke
+          path: |
+            artifacts/smoke/smoke.log
+            artifacts/smoke/stdout.txt
+            artifacts/smoke/stderr.txt
+          if-no-files-found: warn

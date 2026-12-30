@@ -19,36 +19,53 @@ public static class SmokeSuite
 {
     public const string OkMarker = "SMOKE OK";
 
-    /// <summary>Every step name, in run order. The log lists each one before it runs.</summary>
+    /// <summary>Step names in run order. The log marks the start of each step reached.</summary>
     public static IReadOnlyList<string> StepNames { get; } =
         ["first-launch", "catalog-cache", "search", "add-course", "generate-schedule", "export", "folder-sync"];
 
-    /// <summary>Runs every step and returns a process exit code. Never throws.</summary>
+    /// <summary>
+    /// Run in a fresh subdirectory and replace smoke.log in the supplied root.
+    /// Return zero only if all steps pass and the final log is written.
+    /// </summary>
     public static int Run(string directory)
     {
+        DirectoryInfo root;
+        try
+        {
+            root = Directory.CreateDirectory(directory);
+        }
+        catch (Exception)
+        {
+            // No usable log destination.
+            return 1;
+        }
+
+        var runDirectory = Path.Combine(root.FullName, Guid.NewGuid().ToString("N"));
+        var logPath = Path.Combine(root.FullName, "smoke.log");
         var log = new StringBuilder();
-        var logPath = Path.Combine(directory, "smoke.log");
-        void Step(string line)
+        bool Step(string line)
         {
             log.Append(line).Append('\n');
             try
             {
-                Directory.CreateDirectory(directory);
                 File.WriteAllText(logPath, log.ToString());
+                return true;
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (Exception)
+            {
+                // A logging failure must not escape the error handler.
+                return false;
+            }
         }
 
         var previousRoot = TermCatalogCache.Root;
-        var runner = new Runner(directory, Step);
+        var runner = new Runner(runDirectory, line => Step(line));
         try
         {
-            Directory.CreateDirectory(directory);
-            TermCatalogCache.Root = Path.Combine(directory, "catalog-cache");
+            Directory.CreateDirectory(runDirectory);
+            TermCatalogCache.Root = Path.Combine(runDirectory, "catalog-cache");
             runner.RunAll();
-            Step(OkMarker);
-            return 0;
+            return Step(OkMarker) ? 0 : 1;
         }
         catch (SmokeFailureException ex)
         {
@@ -246,7 +263,7 @@ public static class SmokeSuite
             _step($"export ics {ics.Length} chars");
         }
 
-        /// <summary>Folder sync uploads the records and a second device pulls them back.</summary>
+        /// <summary>A second local sync client reads the plan and saved course from the shared folder.</summary>
         private void FolderSync()
         {
             Begin("folder-sync");

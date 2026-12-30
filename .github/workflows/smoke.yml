@@ -79,7 +79,23 @@ jobs:
           if (-not (Test-Path $log) -or (Get-Content $log -Tail 1) -cne 'SMOKE OK') {
             throw "Smoke log must end with SMOKE OK."
           }
-          Write-Host "Smoke suite passed."
+
+          # Each spelling must reuse the default root and create fresh data beneath it.
+          $default = Join-Path ([IO.Path]::GetTempPath()) "term-organize-smoke"
+          New-Item -ItemType Directory -Force -Path $default | Out-Null
+          $expected = @(Get-ChildItem -LiteralPath $default -Directory).Count
+          foreach ($arguments in @('--smoke', '--smoke ""', '--smoke=')) {
+            $p = Start-Process -FilePath $exe -WorkingDirectory $run -ArgumentList $arguments -PassThru
+            if (-not $p.WaitForExit(60000)) {
+              Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+              throw "$arguments timed out."
+            }
+            $expected++
+            if ($p.ExitCode -ne 0 -or @(Get-ChildItem -LiteralPath $default -Directory).Count -ne $expected) {
+              throw "$arguments failed to create a fresh run under the default root."
+            }
+          }
+          Write-Host "Smoke suite passed with explicit, omitted and empty directories."
 
       - name: Upload the smoke log and process output
         if: always()

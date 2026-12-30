@@ -20,15 +20,17 @@ public class SmokeSuiteTests
             var log = File.ReadAllText(Path.Combine(directory, "smoke.log"));
             Assert.Equal(0, exit);
             Assert.EndsWith(SmokeSuite.OkMarker, log.TrimEnd());
-            var store = new UserDataStore(Path.Combine(directory, "user-data.json"));
+            var run = Assert.Single(Directory.GetDirectories(directory));
+            Assert.True(Guid.TryParseExact(Path.GetFileName(run), "N", out _));
+            var store = new UserDataStore(Path.Combine(run, "user-data.json"));
             var plan = Assert.Single(store.Plans);
             Assert.DoesNotContain(plan.TermCode, BundledCatalog.TermCodes());
-            var cacheFile = Path.Combine(directory, "catalog-cache", CatalogArchive.FileName(plan.TermCode));
+            var cacheFile = Path.Combine(run, "catalog-cache", CatalogArchive.FileName(plan.TermCode));
             Assert.Equal(plan.TermCode, CatalogArchive.Read(cacheFile).Term.Code);
-            var ics = File.ReadAllText(Path.Combine(directory, "schedule.ics"));
+            var ics = File.ReadAllText(Path.Combine(run, "schedule.ics"));
             Assert.Contains(plan.SelectedCRNs, crn => ics.Contains($"UID:{plan.Id:D}-{crn}-", StringComparison.Ordinal));
             Assert.True(
-                Directory.EnumerateFiles(Path.Combine(directory, "sync"), "*.json", SearchOption.AllDirectories).Any(),
+                Directory.EnumerateFiles(Path.Combine(run, "sync"), "*.json", SearchOption.AllDirectories).Any(),
                 "folder sync wrote no records");
         }
         finally
@@ -57,15 +59,54 @@ public class SmokeSuiteTests
     }
 
     [Fact]
-    public void SmokeSuiteLogCoversEveryReleaseStep()
+    public void ReusingTheRootPreservesExistingDataAndReplacesTheLog()
     {
         var directory = NewDirectory();
         try
         {
+            Directory.CreateDirectory(directory);
+            var existing = Path.Combine(directory, "user-data.json");
+            File.WriteAllText(existing, "untouched");
             Assert.Equal(0, SmokeSuite.Run(directory));
-            var log = File.ReadAllText(Path.Combine(directory, "smoke.log"));
+            var first = Assert.Single(Directory.GetDirectories(directory));
+            var logPath = Path.Combine(directory, "smoke.log");
+            File.WriteAllText(logPath, "previous run");
+
+            Assert.Equal(0, SmokeSuite.Run(directory));
+            var second = Assert.Single(Directory.GetDirectories(directory), path => path != first);
+            Assert.True(File.Exists(Path.Combine(first, "user-data.json")));
+            Assert.True(File.Exists(Path.Combine(second, "user-data.json")));
+            Assert.Equal("untouched", File.ReadAllText(existing));
+            var log = File.ReadAllText(logPath);
+            Assert.DoesNotContain("previous run", log);
             foreach (var step in SmokeSuite.StepNames)
                 Assert.Contains("step " + step, log);
+            Assert.EndsWith(SmokeSuite.OkMarker, log.TrimEnd());
+        }
+        finally
+        {
+            DeleteDirectory(directory);
+        }
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("invalid\0root")]
+    public void InvalidRootReturnsFailure(string directory)
+    {
+        Assert.Equal(1, SmokeSuite.Run(directory));
+    }
+
+    [Fact]
+    public void UnwritableLogReturnsFailureAndRestoresTheCacheRoot()
+    {
+        var previous = TermCatalogCache.Root;
+        var directory = NewDirectory();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory, "smoke.log"));
+            Assert.Equal(1, SmokeSuite.Run(directory));
+            Assert.Equal(previous, TermCatalogCache.Root);
         }
         finally
         {
@@ -80,7 +121,7 @@ public class SmokeSuiteTests
         var directory = NewDirectory();
         try
         {
-            SmokeSuite.Run(directory);
+            Assert.Equal(0, SmokeSuite.Run(directory));
             Assert.Equal(previous, TermCatalogCache.Root);
         }
         finally

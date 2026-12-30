@@ -9,8 +9,8 @@ using TermOrganize.Core;
 namespace TermOrganize;
 
 /// <summary>
-/// The Windows entry point. A seat check and the background-task COM server
-/// run without opening the window. Everything else starts the WinUI app.
+/// The Windows entry point. The offline smoke suite, live self-test, seat check,
+/// background task server and widget provider run without opening the main window.
 /// </summary>
 public static class Program
 {
@@ -87,25 +87,22 @@ public static class Program
 
     private static bool TrySmokeDirectory(string[] args, out string directory)
     {
+        const string prefix = "--smoke=";
         directory = "";
         for (var i = 0; i < args.Length; i++)
         {
             var arg = args[i];
             if (arg.Equals("--smoke", StringComparison.OrdinalIgnoreCase))
-            {
-                directory = i + 1 < args.Length && !args[i + 1].StartsWith('-')
-                    ? args[i + 1].Trim().Trim('"')
-                    : Path.Combine(Path.GetTempPath(), "term-organize-smoke");
-                return true;
-            }
-            const string prefix = "--smoke=";
-            if (arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-            {
-                directory = arg[prefix.Length..].Trim().Trim('"');
-                if (directory.Length == 0)
-                    directory = Path.Combine(Path.GetTempPath(), "term-organize-smoke");
-                return true;
-            }
+                directory = i + 1 < args.Length && !args[i + 1].StartsWith('-') ? args[i + 1] : "";
+            else if (arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                directory = arg[prefix.Length..];
+            else
+                continue;
+
+            directory = directory.Trim().Trim('"').Trim();
+            if (directory.Length == 0)
+                directory = Path.Combine(Path.GetTempPath(), "term-organize-smoke");
+            return true;
         }
         return false;
     }

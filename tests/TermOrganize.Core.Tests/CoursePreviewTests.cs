@@ -13,14 +13,23 @@ public class CoursePreviewTests
 
     private readonly CoursePreview _preview = new();
     private readonly TaskCompletionSource _banner = new();
-    private string _currentTerm = Term;
+    private readonly LoadedCatalogs _catalogs = new();
     private string _pane = "";
+
+    public CoursePreviewTests() => _catalogs.Remember(Index(Term, "01234"));
+
+    private static CatalogIndex Index(string term, string crn) => CatalogIndex.Build(new TermCatalog
+    {
+        Term = new Term(term, term == Term ? "Fall 2026" : "Spring 2027"),
+        Courses = [new Course { Subject = "CS", Number = "1000", Title = "Machine Learning" }],
+        Sections = [new CourseSection { Subject = "CS", Number = "1000", Crn = crn }],
+    });
 
     private Task Open(CourseKey key, Task? request = null)
     {
         _pane = key.ToString();
-        return _preview.ApplyAsync(_preview.Begin(Term, key), request ?? _banner.Task, () => _currentTerm,
-            error => _pane = error is null ? $"{key} updated" : $"{key} failed: {error.Message}");
+        return _preview.ApplyAsync(_preview.Begin(Term, key, inWindow: false), request ?? _banner.Task, _catalogs,
+            (_, error) => _pane = error is null ? $"{key} updated" : $"{key} failed: {error.Message}");
     }
 
     private void Finish(bool fails)
@@ -76,24 +85,112 @@ public class CoursePreviewTests
         Assert.Equal("CS 2000", _pane);
     }
 
-    [Fact]
-    public async Task LateCourseRequestIsDroppedAfterATermChange()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SearchDropsLateCourseRequestsAfterATermChange(bool fails)
     {
         var pending = Open(First);
-        _currentTerm = "202730";
-        Finish(fails: false);
+        _catalogs.Remember(Index("202730", "56789"));
+        Finish(fails);
         await pending;
         Assert.Equal("CS 1000", _pane);
+    }
+
+    [Theory]
+    [InlineData(false, "Fall 2026 updated")]
+    [InlineData(true, "Fall 2026 failed: offline")]
+    public async Task WindowFinishesMissingCourseLookupAfterATermChange(bool fails, string expected)
+    {
+        var index = _catalogs.View.Index!;
+        Assert.Null(index.Course(Second));
+        var ticket = _preview.Begin(index.Term.Code, Second, inWindow: true);
+        _pane = "Checking";
+        var pending = _preview.ApplyAsync(ticket, _banner.Task, error =>
+            _pane = error is null ? $"{index.Term.Name} updated" : $"{index.Term.Name} failed: {error.Message}");
+
+        _catalogs.Remember(Index("202730", "56789"));
+        Finish(fails);
+        await pending;
+        Assert.Equal(expected, _pane);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task WindowRefreshUsesItsOwnTermWhenSelectionChanges(bool switchBeforeClick, bool fails)
+    {
+        var ticket = _preview.Begin(Term, First, inWindow: true);
+        var spring = Index("202730", "56789");
+        if (switchBeforeClick) _catalogs.Remember(spring);
+
+        async Task Refresh()
+        {
+            await _banner.Task;
+            _catalogs.RefreshCourse(ticket.Term, ticket.Key, [new BannerSection
+            {
+                Term = ticket.Term, Subject = "CS", CourseNumber = "1000", CourseReferenceNumber = "02345",
+                SeatsAvailable = 7, MaximumEnrollment = 20,
+            }]);
+        }
+
+        CatalogIndex? shown = null;
+        var pending = _preview.ApplyAsync(ticket, Refresh(), _catalogs, (index, error) =>
+        {
+            shown = index;
+            _pane = error?.Message ?? "updated";
+        });
+        if (!switchBeforeClick) _catalogs.Remember(spring);
+        Finish(fails);
+        await pending;
+
+        Assert.Equal(fails ? "offline" : "updated", _pane);
+        Assert.Same(_catalogs.Find(Term), shown);
+        Assert.Equal(fails ? "01234" : "02345", Assert.Single(shown!.Sections(First)).Crn);
+        Assert.Equal(fails ? 0 : 7, shown.Stats(First).SeatsRemaining);
+        Assert.Same(spring, _catalogs.View.Index);
+        Assert.Equal("56789", Assert.Single(spring.Catalog.Sections).Crn);
+        Assert.Equal("56789", Assert.Single(spring.Sections(First)).Crn);
+    }
+
+    [Fact]
+    public void RefreshRejectsSectionsMarkedWithAnotherTermBeforeChangingTheCatalog()
+    {
+        var selected = _catalogs.View.Index!;
+        Assert.Throws<BannerException>(() => _catalogs.RefreshCourse(Term, First, [new BannerSection
+        {
+            Term = "202730", Subject = "CS", CourseNumber = "1000", CourseReferenceNumber = "56789",
+        }]));
+        Assert.Same(selected, _catalogs.View.Index);
+        Assert.Equal("01234", Assert.Single(selected.Catalog.Sections).Crn);
+    }
+
+    [Fact]
+    public void RefreshRebuildsTheSelectedIndexAndKeepsSectionsOnAnEmptyAnswer()
+    {
+        var (rebuilt, updated) = _catalogs.RefreshCourse(Term, First, [new BannerSection
+        {
+            Term = Term, Subject = "CS", CourseNumber = "1000", CourseReferenceNumber = "02345",
+        }]);
+        Assert.True(updated);
+        Assert.Same(rebuilt, _catalogs.View.Index);
+        Assert.Same(rebuilt, _catalogs.Find(Term));
+        var (kept, replaced) = _catalogs.RefreshCourse(Term, First, []);
+        Assert.False(replaced);
+        Assert.Same(rebuilt, kept);
+        Assert.Equal("02345", Assert.Single(kept.Sections(First)).Crn);
     }
 
     [Fact]
     public void ReopeningTheSameCourseRetiresItsEarlierTicket()
     {
-        var old = _preview.Begin(Term, First);
+        var old = _preview.Begin(Term, First, inWindow: false);
         _preview.Leave();
-        var current = _preview.Begin(Term, First);
-        Assert.False(_preview.IsCurrent(old, Term));
-        Assert.True(_preview.IsCurrent(current, Term));
+        var current = _preview.Begin(Term, First, inWindow: false);
+        Assert.False(_preview.IsCurrent(old));
+        Assert.True(_preview.IsCurrent(current));
     }
 
     [Fact]

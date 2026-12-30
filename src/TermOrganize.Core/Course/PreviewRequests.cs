@@ -9,15 +9,15 @@ namespace TermOrganize.Core;
 /// </summary>
 public sealed class CoursePreview
 {
-    public readonly record struct Ticket(long Generation, string Term, CourseKey Key);
+    public readonly record struct Ticket(long Generation, string Term, CourseKey Key, bool InWindow);
 
     private Ticket? _current;
     private long _generation;
 
     /// <summary>Starts showing a course. Every earlier ticket stops being current.</summary>
-    public Ticket Begin(string term, CourseKey key)
+    public Ticket Begin(string term, CourseKey key, bool inWindow)
     {
-        var ticket = new Ticket(++_generation, term, key);
+        var ticket = new Ticket(++_generation, term, key, inWindow);
         _current = ticket;
         return ticket;
     }
@@ -25,13 +25,21 @@ public sealed class CoursePreview
     /// <summary>The pane shows something other than a course now.</summary>
     public void Leave() => _current = null;
 
-    public bool IsCurrent(Ticket ticket, string? currentTerm) => _current == ticket && ticket.Term == currentTerm;
+    public bool IsCurrent(Ticket ticket) => _current == ticket;
+
+    /// <summary>Windows keep their own term. Search follows the main window's selection.</summary>
+    public Task ApplyAsync(Ticket ticket, Task request, LoadedCatalogs catalogs, Action<CatalogIndex, Exception?> apply) =>
+        ApplyAsync(ticket, request, error =>
+        {
+            var index = ticket.InWindow ? catalogs.Find(ticket.Term) : catalogs.View.Index;
+            if (index?.Term.Code == ticket.Term) apply(index, error);
+        });
 
     /// <summary>
     /// Waits for a request, then applies its result only if the pane still shows the same request.
     /// A failure is passed to <paramref name="apply"/>, and dropped when the pane has moved on.
     /// </summary>
-    public async Task ApplyAsync(Ticket ticket, Task request, Func<string?> currentTerm, Action<Exception?> apply)
+    public async Task ApplyAsync(Ticket ticket, Task request, Action<Exception?> apply)
     {
         Exception? error = null;
         try
@@ -42,7 +50,7 @@ public sealed class CoursePreview
         {
             error = ex;
         }
-        if (IsCurrent(ticket, currentTerm())) apply(error);
+        if (IsCurrent(ticket)) apply(error);
     }
 }
 

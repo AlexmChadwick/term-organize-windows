@@ -31,10 +31,10 @@ internal static class CourseDetail
             Chrome.Fill(host, key.ToString(), "The catalog is still loading.");
             return;
         }
-        Render(host, session, PreviewFor(host).Begin(index.Term.Code, key), index, inWindow, allowLiveRefresh: true);
+        Render(host, session, PreviewFor(host).Begin(index.Term.Code, key, inWindow), index, allowLiveRefresh: true);
     }
 
-    private static void Render(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index, bool inWindow, bool allowLiveRefresh)
+    private static void Render(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index, bool allowLiveRefresh)
     {
         var key = ticket.Key;
         var course = index.Course(key);
@@ -53,12 +53,12 @@ internal static class CourseDetail
                     sourceTerm: fallbackTermCode ?? index.Term.Code,
                     isRetired: fallbackTermCode != index.Term.Code,
                     description: fallback.Description);
-                ShowMissingCourse(host, session, key, info, index, inWindow);
+                ShowMissingCourse(host, session, key, info, index, ticket.InWindow);
                 return;
             }
 
             Chrome.Fill(host, key.ToString(), "Checking Banner\u2019s catalog\u2026");
-            _ = LoadMissingCourseAsync(host, session, ticket, index, inWindow);
+            _ = LoadMissingCourseAsync(host, session, ticket, index);
             return;
         }
         session.Store.RecordView(key, index.Term.Code);
@@ -92,11 +92,11 @@ internal static class CourseDetail
             session.Store.AddCourse(key, plan.Id, credits: course.IsVariableCredit ? course.StartingCredits : null);
         };
         var refresh = new Button { Content = "Refresh seats" };
-        refresh.Click += async (_, _) => await RefreshAsync(host, session, course, ticket, inWindow);
+        refresh.Click += async (_, _) => await RefreshAsync(host, session, ticket);
         actions.Children.Add(save);
         actions.Children.Add(add);
         actions.Children.Add(refresh);
-        if (!inWindow)
+        if (!ticket.InWindow)
         {
             var open = new Button { Content = "Open in a window" };
             open.Click += (_, _) => CourseWindow.Open(session, key);
@@ -127,9 +127,9 @@ internal static class CourseDetail
             || index.Sections(key).Any(section => section.Restrictions is null)
             || (course.SpecialTopics && index.Sections(key).Any(section => string.IsNullOrWhiteSpace(section.Description)));
         if (session.Store.Preferences.AutoRefreshSeats || Requests.IsRunning(RefreshToken(ticket)))
-            _ = RefreshAsync(host, session, course, ticket, inWindow);
+            _ = RefreshAsync(host, session, ticket);
         else if (needsDetails)
-            _ = DetailsAsync(host, session, course, ticket, index.Sections(key).FirstOrDefault()?.Crn, inWindow);
+            _ = DetailsAsync(host, session, ticket, index, course);
     }
 
     private static ListView SectionsList(AppSession session, IReadOnlyList<CourseSection> sections, string title, string term)
@@ -160,14 +160,13 @@ internal static class CourseDetail
 
     private static string RefreshToken(CoursePreview.Ticket ticket) => ticket.Term + "|" + ticket.Key;
 
-    private static Task RefreshAsync(Grid host, AppSession session, Course course, CoursePreview.Ticket ticket, bool inWindow)
+    private static Task RefreshAsync(Grid host, AppSession session, CoursePreview.Ticket ticket)
     {
-        var request = Requests.Run(RefreshToken(ticket), () => FetchRefreshAsync(session, course, ticket.Term));
-        return PreviewFor(host).ApplyAsync(ticket, request, () => session.Index?.Term.Code, error =>
+        var request = Requests.Run(RefreshToken(ticket), () => FetchRefreshAsync(session, ticket.Key, ticket.Term));
+        return PreviewFor(host).ApplyAsync(ticket, request, session.Catalogs, (index, error) =>
         {
-            if (session.Index is not CatalogIndex index) return;
             // Drawing again first also clears an earlier failure line.
-            Render(host, session, ticket, index, inWindow, allowLiveRefresh: false);
+            Render(host, session, ticket, index, allowLiveRefresh: false);
             if (error is not null)
             {
                 if (host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel header })
@@ -180,28 +179,22 @@ internal static class CourseDetail
         });
     }
 
-    private static Task DetailsAsync(Grid host, AppSession session, Course course, CoursePreview.Ticket ticket, string? crn, bool inWindow)
+    private static Task DetailsAsync(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index, Course course)
     {
-        var request = Requests.Run("details|" + RefreshToken(ticket), () => FillDetailsAsync(session, course, ticket.Term, crn));
-        return ApplyWhenDone(host, session, ticket, request, inWindow, "Banner didn\u2019t return the description: ");
+        var request = Requests.Run("details|" + RefreshToken(ticket), () =>
+            FillDetailsAsync(session.Catalogs, index, course, index.Sections(ticket.Key).FirstOrDefault()?.Crn));
+        return PreviewFor(host).ApplyAsync(ticket, request, session.Catalogs, (latest, error) =>
+        {
+            Render(host, session, ticket, latest, allowLiveRefresh: false);
+            if (error is not null && host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel header })
+                header.Children.Insert(0, Chrome.Body("Banner didn\u2019t return the description: " + error.Message));
+        });
     }
 
-    private static Task ApplyWhenDone(Grid host, AppSession session, CoursePreview.Ticket ticket, Task request, bool inWindow, string failure) =>
-        PreviewFor(host).ApplyAsync(ticket, request, () => session.Index?.Term.Code, error =>
-        {
-            if (session.Index is not CatalogIndex index) return;
-            // Drawing again first also clears an earlier failure line.
-            Render(host, session, ticket, index, inWindow, allowLiveRefresh: false);
-            if (error is not null && host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel header })
-                header.Children.Insert(0, Chrome.Body(failure + error.Message));
-        });
-
-    private static bool IsTerm(AppSession session, string term) => session.Index?.Term.Code == term;
-
-    private static async Task<bool> FetchRefreshAsync(AppSession session, Course course, string term)
+    private static async Task<bool> FetchRefreshAsync(AppSession session, CourseKey key, string term)
     {
-        var live = await BannerClient.Shared.FetchSectionsAsync(term, [course.Key]);
-        if (!live.TryGetValue(course.Key, out var banner)) return false;
+        var live = await BannerClient.Shared.FetchSectionsAsync(term, [key]);
+        if (!live.TryGetValue(key, out var banner)) return false;
         try
         {
             await BannerClient.Shared.AttachFacultyAsync(term, banner, 12);
@@ -210,26 +203,26 @@ internal static class CourseDetail
         {
             // Seat counts still apply when the faculty endpoint is down.
         }
-        // The session writes to its current catalog, which may be another term by now.
-        if (!IsTerm(session, term)) return false;
-        var updated = session.RefreshCourse(course.Key, banner);
-        var current = session.Course(course.Key) ?? course;
-        try
+        var (index, updated) = session.RefreshCourse(term, key, banner);
+        if (index.Course(key) is Course course)
         {
-            await FillDetailsAsync(session, current, term,
-                banner.FirstOrDefault()?.CourseReferenceNumber ?? session.Sections(course.Key).FirstOrDefault()?.Crn);
+            try
+            {
+                var crn = banner.FirstOrDefault()?.CourseReferenceNumber ?? index.Sections(key).FirstOrDefault()?.Crn;
+                await FillDetailsAsync(session.Catalogs, index, course, crn);
+            }
+            catch (BannerException)
+            {
+                // Sections are already refreshed. The description can load on the next open.
+            }
         }
-        catch (BannerException)
-        {
-            // Sections are already refreshed. The description can load on the next open.
-        }
-        // True when Banner listed no sections and the last known ones are still shown.
-        return !updated && session.Sections(course.Key).Count > 0;
+        // An empty answer left the last known sections in place.
+        return !updated;
     }
 
-    private static async Task FillDetailsAsync(AppSession session, Course course, string term, string? crn)
+    private static async Task FillDetailsAsync(LoadedCatalogs catalogs, CatalogIndex index, Course course, string? crn)
     {
-        if (session.Index is null || !IsTerm(session, term)) return;
+        var term = index.Term.Code;
         var changed = false;
         if ((!course.DetailsLoaded || !course.DescriptionLoaded || string.IsNullOrWhiteSpace(course.Description)) && crn is not null)
         {
@@ -237,12 +230,11 @@ internal static class CourseDetail
                 term,
                 crn,
                 course,
-                new BannerParsers.SubjectLookup(session.Index.Catalog.Subjects));
+                new BannerParsers.SubjectLookup(index.Catalog.Subjects));
             CatalogBuilder.ApplyCourseDetails(course, detailed);
             changed = true;
-            if (!IsTerm(session, term)) return;
         }
-        var sections = session.Index.Sections(course.Key);
+        var sections = index.Sections(course.Key);
         if (course.SpecialTopics)
         {
             var first = true;
@@ -277,11 +269,11 @@ internal static class CourseDetail
                 catch (Exception) { }
             }
         }
-        if (!IsTerm(session, term)) return;
-        if (await FillRestrictionsAsync(session, course.Key, term)) changed = true;
-        if (!changed || !IsTerm(session, term)) return;
-        session.Index.Catalog.RecomputePostreqs();
-        try { TermCatalogCache.Save(session.Index.Catalog); } catch (Exception) { }
+        if (await FillRestrictionsAsync(sections, term)) changed = true;
+        // A full reload may have replaced this catalog while Banner was answering.
+        if (!changed || !ReferenceEquals(index.Catalog, catalogs.Find(term)?.Catalog)) return;
+        index.Catalog.RecomputePostreqs();
+        try { TermCatalogCache.Save(index.Catalog); } catch (Exception) { }
     }
 
     private static (Course? Course, string? TermCode) FindLocalCourse(AppSession session, CourseKey key)
@@ -318,39 +310,30 @@ internal static class CourseDetail
         return (null, null);
     }
 
-    private static async Task LoadMissingCourseAsync(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index, bool inWindow)
+    private static Task LoadMissingCourseAsync(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index)
     {
         var key = ticket.Key;
-        var termCode = ticket.Term;
-        bool IsCurrent() => PreviewFor(host).IsCurrent(ticket, session.Index?.Term.Code);
-        const string NotListed = "Banner\u2019s recent course catalogs don\u2019t list it either, so the course code may have changed.";
-        try
+        // FetchCourseInfoAsync checks the catalog listing and returns null for an absent course.
+        var request = BannerClient.Shared.FetchCourseInfoAsync(
+            key,
+            ticket.Term,
+            _ => Task.FromResult(new BannerParsers.SubjectLookup(index.Catalog.Subjects)));
+        return PreviewFor(host).ApplyAsync(ticket, request, error =>
         {
-            var exists = await BannerClient.Shared.CatalogListsAsync(key, termCode);
-            if (!IsCurrent()) return;
-            if (!exists)
+            if (error is not null)
             {
-                Chrome.Fill(host, $"{key} Isn\u2019t Offered in {index.Term.Name}", NotListed);
-                return;
+                // A failed request says nothing about whether the course is offered.
+                Chrome.Fill(host, $"{key} \u00b7 Couldn\u2019t check {index.Term.Name}", "Banner\u2019s course catalog didn\u2019t answer, so the course\u2019s details couldn\u2019t be checked. Check your connection and open the course again. (" + error.Message + ")");
             }
-            var info = await BannerClient.Shared.FetchCourseInfoAsync(
-                key,
-                termCode,
-                _ => Task.FromResult(new BannerParsers.SubjectLookup(index.Catalog.Subjects)));
-            if (!IsCurrent()) return;
-            if (info is null)
+            else if (request.Result is CourseInfo info)
             {
-                Chrome.Fill(host, $"{key} Isn\u2019t Offered in {index.Term.Name}", NotListed);
-                return;
+                ShowMissingCourse(host, session, key, info, index, ticket.InWindow);
             }
-            ShowMissingCourse(host, session, key, info, index, inWindow);
-        }
-        catch (Exception ex)
-        {
-            if (!IsCurrent()) return;
-            // A failed request says nothing about whether the course is offered.
-            Chrome.Fill(host, $"{key} \u00b7 Couldn\u2019t check {index.Term.Name}", "Banner\u2019s course catalog didn\u2019t answer, so the course\u2019s details couldn\u2019t be checked. Check your connection and open the course again. (" + ex.Message + ")");
-        }
+            else
+            {
+                Chrome.Fill(host, $"{key} Isn\u2019t Offered in {index.Term.Name}", "Banner\u2019s catalog for this term doesn\u2019t list it either, so the course code may have changed.");
+            }
+        });
     }
 
     private static void ShowMissingCourse(Grid host, AppSession session, CourseKey key, CourseInfo info, CatalogIndex index, bool inWindow)
@@ -430,10 +413,10 @@ internal static class CourseDetail
     }
 
     /// <summary>One restrictions request at a time, with a short pause, so a course with many sections does not hammer Banner.</summary>
-    private static async Task<bool> FillRestrictionsAsync(AppSession session, CourseKey key, string term)
+    private static async Task<bool> FillRestrictionsAsync(IReadOnlyList<CourseSection> courseSections, string term)
     {
-        var sections = session.Index?.Sections(key).Where(section => section.Restrictions is null).ToList();
-        if (sections is null || sections.Count == 0) return false;
+        var sections = courseSections.Where(section => section.Restrictions is null).ToList();
+        if (sections.Count == 0) return false;
         var filled = false;
         for (var i = 0; i < sections.Count; i++)
         {

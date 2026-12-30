@@ -139,7 +139,7 @@ public sealed class SearchPage : UserControl
         _hits.Children.Clear();
         if (response.CrnMatch is CourseSection section)
         {
-            var button = new Button { Content = $"CRN {section.Crn} · {section.CourseKey} · {section.SectionNumber}" };
+            var button = new Button { Content = $"CRN {section.Crn} · {section.CourseKey} Section {section.SectionNumber}" };
             button.Click += (_, _) => CourseWindow.Open(_session, section.CourseKey);
             _hits.Children.Add(button);
         }

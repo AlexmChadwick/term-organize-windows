@@ -763,7 +763,13 @@ public static partial class ScheduleGenerator
         var intervalStart = new List<int>();
         var intervals = new List<ScheduleInterval>();
         var sectionPoints = new List<double>();
-        var rules = new ScheduleSearchRules();
+        var dayClasses = new List<int>();
+        var dayMinutes = new List<int>();
+        var rules = new ScheduleSearchRules
+        {
+            MaxClassesPerDay = preferences.MaxClassesPerDay ?? int.MaxValue,
+            MaxMinutesPerDay = preferences.MaxMinutesPerDay ?? int.MaxValue,
+        };
         var buildings = new ScheduleBuildingTable();
         var slots = new List<ScheduleSearch.Slot>();
         foreach (var courseIndex in searchOrder)
@@ -794,15 +800,15 @@ public static partial class ScheduleGenerator
                 intervalStart.Add(intervals.Count);
                 intervals.AddRange(candidate.Intervals);
                 sectionPoints.Add(candidate.Points);
-                rules.Append(candidate.Intervals);
+                if (rules.LimitsDays) AppendDayLoads(candidate.Intervals, dayClasses, dayMinutes);
             }
             slots.Add(new ScheduleSearch.Slot(courseIndex, courses[courseIndex].IsRequired, first, sections.Count - first));
             rules.SlotMinCredits.Add(courses[courseIndex].WholeMinCredits);
             rules.SlotMaxCredits.Add(courses[courseIndex].WholeMaxCredits);
         }
         intervalStart.Add(intervals.Count);
-        rules.MaxClassesPerDay = preferences.MaxClassesPerDay ?? int.MaxValue;
-        rules.MaxMinutesPerDay = preferences.MaxMinutesPerDay ?? int.MaxValue;
+        rules.DayClasses = dayClasses.ToArray();
+        rules.DayMinutes = dayMinutes.ToArray();
         if (preferences.Breaks == BreakPreference.AtLeast && preferences.MinimumBreakStrength == PreferenceStrength.Required)
             rules.TravelMinutes = preferences.MinimumBreakMinutes;
         rules.CreditWindow = creditWindow;
@@ -1151,36 +1157,34 @@ public static partial class ScheduleGenerator
         }
     }
 
+    private static void AppendDayLoads(List<ScheduleInterval> own, List<int> dayClasses, List<int> dayMinutes)
+    {
+        Span<int> classes = stackalloc int[8];
+        Span<int> minutes = stackalloc int[8];
+        foreach (var interval in own)
+        {
+            classes[interval.Day] = 1;
+            minutes[interval.Day] += interval.End - interval.Start;
+        }
+        for (var day = 0; day < 8; day++)
+        {
+            dayClasses.Add(classes[day]);
+            dayMinutes.Add(minutes[day]);
+        }
+    }
+
     private sealed class ScheduleSearchRules
     {
         public int MaxClassesPerDay = int.MaxValue;
         public int MaxMinutesPerDay = int.MaxValue;
-        public IReadOnlyList<int> DayClasses => _dayClasses;
-        public IReadOnlyList<int> DayMinutes => _dayMinutes;
+        public int[] DayClasses = [];
+        public int[] DayMinutes = [];
         public int TravelMinutes;
         public (int Lower, int Upper)? CreditWindow;
         public List<int> SlotMinCredits = [];
         public List<int> SlotMaxCredits = [];
-        private readonly List<int> _dayClasses = [];
-        private readonly List<int> _dayMinutes = [];
 
         public bool LimitsDays => MaxClassesPerDay != int.MaxValue || MaxMinutesPerDay != int.MaxValue;
-
-        public void Append(List<ScheduleInterval> own)
-        {
-            Span<int> classes = stackalloc int[8];
-            Span<int> minutes = stackalloc int[8];
-            foreach (var interval in own)
-            {
-                classes[interval.Day] = 1;
-                minutes[interval.Day] += interval.End - interval.Start;
-            }
-            for (var day = 0; day < 8; day++)
-            {
-                _dayClasses.Add(classes[day]);
-                _dayMinutes.Add(minutes[day]);
-            }
-        }
     }
 
     private sealed class ScheduleSearch

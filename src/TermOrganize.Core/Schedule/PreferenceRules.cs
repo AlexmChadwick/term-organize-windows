@@ -34,6 +34,8 @@ public sealed class ScheduleReason : IEquatable<ScheduleReason>
 /// </summary>
 public static class SchedulePreferenceRules
 {
+    private static readonly TimeBand[] AllBands = Enum.GetValues<TimeBand>();
+
     public static uint RejectionReasons(CourseSection section, SchedulePreferences preferences)
     {
         uint reasons = 0;
@@ -125,7 +127,7 @@ public static class SchedulePreferenceRules
         {
             foreach (var interval in intervals)
             {
-                foreach (var band in Enum.GetValues<TimeBand>())
+                foreach (var band in AllBands)
                 {
                     var preference = preferences[band];
                     if (preference == TimePreference.Okay) continue;

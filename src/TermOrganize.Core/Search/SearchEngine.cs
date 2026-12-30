@@ -134,11 +134,7 @@ public sealed class SearchFilters
     public bool Matches(Course course)
     {
         if (Subjects.Count > 0 && !Subjects.Contains(course.Subject)) return false;
-        if (Nupaths.Count > 0)
-        {
-            var attrs = course.Attributes.ToHashSet(StringComparer.Ordinal);
-            if (!Nupaths.All(path => attrs.Contains(path.AttributeCode()))) return false;
-        }
+        if (Nupaths.Count > 0 && !Nupaths.All(path => course.Attributes.Contains(path.AttributeCode()))) return false;
         if (Levels.Count > 0)
         {
             if (course.Key.Level is not int level || !Levels.Contains(level)) return false;
@@ -165,20 +161,15 @@ public sealed class SearchFilters
                 return false;
         }
         var weekly = section.WeeklyMeetings;
-        if (AllowedDays is DaySet allowed)
+        if (AllowedDays is not null || StartsAfter is not null || EndsBefore is not null)
         {
+            // One pass over the meetings instead of one enumeration per active filter.
             foreach (var meeting in weekly)
-                if (!meeting.Days.IsSubsetOf(allowed)) return false;
-        }
-        if (StartsAfter is int after)
-        {
-            foreach (var meeting in weekly)
-                if ((meeting.Start ?? 0) < after) return false;
-        }
-        if (EndsBefore is int before)
-        {
-            foreach (var meeting in weekly)
-                if ((meeting.End ?? 0) > before) return false;
+            {
+                if (AllowedDays is DaySet allowed && !meeting.Days.IsSubsetOf(allowed)) return false;
+                if (StartsAfter is int after && (meeting.Start ?? 0) < after) return false;
+                if (EndsBefore is int before && (meeting.End ?? 0) > before) return false;
+            }
         }
         return true;
     }
@@ -346,17 +337,14 @@ public static class SearchEngine
         var text = query.Text.Trim();
         var filters = query.Filters;
 
-        bool Passes(Course course)
+        // One evaluation per course: the section filters used to run twice (once for the
+        // pass check, once for the stats) and each run re-enumerated the weekly meetings.
+        (bool Passes, CourseStats Stats) Evaluate(Course course)
         {
-            if (!filters.Matches(course)) return false;
-            if (!filters.HasSectionFilters) return true;
-            return index.Sections(course.Key).Any(filters.Matches);
-        }
-
-        CourseStats StatsFor(Course course)
-        {
-            if (!filters.HasSectionFilters) return index.Stats(course.Key);
-            return CatalogIndex.MakeStats(index.Sections(course.Key).Where(filters.Matches).ToList());
+            if (!filters.Matches(course)) return (false, null!);
+            if (!filters.HasSectionFilters) return (true, index.Stats(course.Key));
+            var matching = index.Sections(course.Key).Where(filters.Matches).ToList();
+            return matching.Count == 0 ? (false, null!) : (true, CatalogIndex.MakeStats(matching));
         }
 
         if (text.Length == 5 && text.All(char.IsDigit) && index.Section(text) is CourseSection section)
@@ -367,22 +355,24 @@ public static class SearchEngine
             var all = new List<SearchResult>();
             foreach (var course in index.Courses)
             {
-                if (!Passes(course)) continue;
-                all.Add(new SearchResult { Course = course, Stats = StatsFor(course), Score = 0 });
+                var (passes, stats) = Evaluate(course);
+                if (!passes) continue;
+                all.Add(new SearchResult { Course = course, Stats = stats, Score = 0 });
             }
             response.Results = Sort(all, query.Sort == SearchSort.Relevance ? SearchSort.CourseNumber : query.Sort);
             return response;
         }
 
         var rawNormalized = SearchText.Normalize(text);
-        var subjectCodes = index.SubjectsByCode.Keys.ToHashSet(StringComparer.Ordinal);
+        var subjectCodes = index.SubjectCodes;
         var normalized = SearchText.ExpandAliases(rawNormalized, subjectCodes);
         var tokens = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (tokens.Length == 0) return response;
 
+        var subjectNames = index.NormalizedSubjectNames;
         response.Subjects = index.ActiveSubjects.Where(subject =>
         {
-            var name = SearchText.Normalize(subject.Name);
+            var name = subjectNames.TryGetValue(subject.Code, out var cached) ? cached : SearchText.Normalize(subject.Name);
             return subject.Code.ToLowerInvariant() == rawNormalized || name == rawNormalized || name == normalized
                 || (rawNormalized.Length >= 4 && name.StartsWith(rawNormalized, StringComparison.Ordinal));
         }).ToList();
@@ -390,9 +380,10 @@ public static class SearchEngine
         var rawTokens = rawNormalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (rawTokens.Length > 0 && rawTokens.All(t => t.Length >= 2) && !rawTokens.All(t => t.All(char.IsDigit)))
         {
+            var instructorWords = index.InstructorWordsByName;
             response.Instructors = index.Instructors.Where(instructor =>
             {
-                var words = SearchText.Words(instructor.DisplayName);
+                var words = instructorWords.TryGetValue(instructor.Name, out var cached) ? cached : SearchText.Words(instructor.DisplayName);
                 return rawTokens.All(token => words.Any(word => word.StartsWith(token, StringComparison.Ordinal)));
             }).Take(8).ToList();
         }
@@ -420,8 +411,9 @@ public static class SearchEngine
                 score = match.Value.Score;
                 note = match.Value.Note;
             }
-            if (!Passes(course)) continue;
-            scored.Add(new SearchResult { Course = course, Stats = StatsFor(course), Score = score, MatchNote = note });
+            var (passes, stats) = Evaluate(course);
+            if (!passes) continue;
+            scored.Add(new SearchResult { Course = course, Stats = stats, Score = score, MatchNote = note });
         }
         response.Results = Sort(scored, query.Sort);
         return response;

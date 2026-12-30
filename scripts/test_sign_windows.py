@@ -10,14 +10,20 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def signing_lines(script: str) -> list[tuple[int, str]]:
     """Return active lines in Sign-AppFile with their block depth."""
+    # Match strings first so comment markers and braces inside them stay literal.
+    quoted = r"""('[^']*'|"(?:`.|[^"`])*")"""
+    script = re.sub(
+        rf"{quoted}|#.*|(?s:<#.*?#>)",
+        lambda match: match.group(1) or " ",
+        script,
+    )
     function = re.search(
         r"(?im)^\s*function\s+Sign-AppFile\s*(?:\([^)]*\))?\s*\{", script
     )
     if not function:
         raise AssertionError("Missing Sign-AppFile")
 
-    # Keep quoted text together so braces and # in strings stay literal.
-    parts = re.compile(r"""#.*|[{}]|(?:[^{}#'"\n]|'[^'\n]*'|"[^"\n]*")+""")
+    parts = re.compile(rf"""[{{}}]|(?:[^{{}}'"\n]|{quoted})+""")
     depth = 1
     lines: list[tuple[int, str]] = []
     for match in parts.finditer(script, function.end()):
@@ -28,7 +34,7 @@ def signing_lines(script: str) -> list[tuple[int, str]]:
             depth -= 1
             if depth == 0:
                 return lines
-        elif part and not part.startswith("#"):
+        elif part:
             lines.append((depth, part))
     raise AssertionError("Unclosed Sign-AppFile")
 
@@ -67,17 +73,35 @@ class SignScriptTests(unittest.TestCase):
             self.assertNotIn("http://timestamp.sectigo.com", line)
 
     def test_commented_or_misplaced_commands_do_not_count(self):
-        for marker in ("'/tr'", "verify /pa /tw"):
+        for marker in ("/tr", "verify /pa /tw"):
             command = self.command_containing(marker)
             for location, script in (
-                ("comment", self.script.replace(command, f"# {command}")),
+                ("line comment", self.script.replace(command, f"# {command}")),
+                ("block comment", self.script.replace(command, f"<#\n{command}\n#>")),
                 ("outside", self.script.replace(command, "") + "\n" + command),
             ):
                 with (
                     self.subTest(marker=marker, location=location),
-                    self.assertRaisesRegex(AssertionError, "Missing active"),
+                    self.assertRaisesRegex(
+                        AssertionError, f"Missing active {marker} in Sign-AppFile$"
+                    ),
                 ):
                     self.assert_signing_commands(script)
+
+    def test_quoted_block_comment_markers_are_literal(self):
+        option = self.command_containing("'/tr'")
+        for quote in ("'", '"'):
+            with self.subTest(quote=quote):
+                active = (
+                    f"Write-Verbose {quote}<#{quote}\n"
+                    f"{option}\n"
+                    f"Write-Verbose {quote}#>{quote}"
+                )
+                self.assert_signing_commands(self.script.replace(option, active))
+
+    def test_block_commented_function_does_not_count(self):
+        with self.assertRaisesRegex(AssertionError, "Missing Sign-AppFile"):
+            signing_lines(f"<#\n{self.script}\n#>")
 
     def test_timestamp_cannot_depend_on_test_build(self):
         option = self.command_containing("'/tr'")

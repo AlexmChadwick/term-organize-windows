@@ -9,11 +9,11 @@ namespace TermOrganize.Core;
 /// <summary>
 /// Offline end-to-end smoke suite for the release build. The Windows app runs this for
 /// <c>--smoke</c> before it opens a window, and <c>dotnet test</c> runs the same steps
-/// through SmokeSuiteTests. Every step works from the bundled catalogs and a temporary
-/// data directory: first launch, catalog load from the download cache, search, adding a
-/// course, schedule generation, export, and folder sync. There is no network access and
-/// no real user data. The log records progress and failure categories only, never
-/// exception messages, stack traces, or file paths.
+/// through SmokeSuiteTests. A bundled snapshot supplies the courses for a synthetic
+/// term in the download cache. Search, planning, export and folder sync use that
+/// cached term and synthetic user data. The suite makes no network requests.
+/// The log includes step names, term and course codes, counts and failure categories.
+/// Unexpected exceptions are logged by type only.
 /// </summary>
 public static class SmokeSuite
 {
@@ -81,6 +81,20 @@ public static class SmokeSuite
         section.WeeklyMeetings.Any(meeting =>
             meeting.Start is int && meeting.End is int && meeting.StartDate is not null && meeting.EndDate is not null);
 
+    // Check one complete event. The calendar's time zone also contains DTSTART lines.
+    internal static bool HasPlanEvent(string ics, SchedulePlan plan)
+    {
+        foreach (Match block in Regex.Matches(ics, @"(?ms)^BEGIN:VEVENT\r?\n.*?^END:VEVENT\r?$"))
+        {
+            var uid = Regex.Match(block.Value, $@"(?m)^UID:{plan.Id:D}-(\d+)-\d+@neuclasssearch\r?$");
+            if (uid.Success && plan.SelectedCRNs.Contains(uid.Groups[1].Value)
+                && Regex.IsMatch(block.Value, @"(?m)^DTSTART[;:]")
+                && Regex.IsMatch(block.Value, @"(?m)^RRULE:FREQ=WEEKLY;[^\r\n]*;UNTIL=\d{8}T\d{6}Z\r?$"))
+                return true;
+        }
+        return false;
+    }
+
     private sealed class Runner
     {
         private readonly string _directory;
@@ -90,7 +104,6 @@ public static class SmokeSuite
         private string _storePath = "";
         private UserDataStore _store = null!;
         private Term _term = null!;
-        private TermCatalog _catalog = null!;
         private CatalogIndex _index = null!;
         private CourseKey _key;
         private SchedulePlan _plan = null!;
@@ -106,8 +119,8 @@ public static class SmokeSuite
 
         public void RunAll()
         {
-            FirstLaunch();
-            CatalogCache();
+            var bundled = FirstLaunch();
+            CatalogCache(bundled);
             Search();
             AddCourse();
             GenerateSchedule();
@@ -121,8 +134,14 @@ public static class SmokeSuite
             _step("step " + name);
         }
 
-        /// <summary>A cold start with no saved data and an empty download cache opens the bundled snapshot.</summary>
-        private void FirstLaunch()
+        private static string StartupTerm(string? savedCode) =>
+            BundledCatalog.StartupTerm(savedCode, code => File.Exists(TermCatalogCache.PathFor(code)));
+
+        private static TermCatalog OpenCatalog(string code) =>
+            BundledCatalog.TryLoad(code) ?? TermCatalogCache.TryLoad(code) ?? BundledCatalog.Load();
+
+        /// <summary>With empty user data and cache, the default bundled snapshot opens.</summary>
+        private TermCatalog FirstLaunch()
         {
             Begin("first-launch");
             _storePath = Path.Combine(_directory, "user-data.json");
@@ -130,35 +149,40 @@ public static class SmokeSuite
             _store = new UserDataStore(_storePath);
             Require(_store.Plans.Count == 0 && _store.Saved.Count == 0 && _store.Watchlist.Count == 0, "first launch data was not empty");
             Require(!string.IsNullOrWhiteSpace(LegalText.UnofficialNotice), "unofficial notice was empty");
-            var code = BundledCatalog.StartupTerm(
-                _store.Preferences.SelectedTermCode,
-                cached => File.Exists(TermCatalogCache.PathFor(cached)));
-            _catalog = BundledCatalog.TryLoad(code)
-                ?? TermCatalogCache.TryLoad(code)
-                ?? BundledCatalog.Load();
-            Require(_catalog.Courses.Count > 0, "catalog had no courses");
-            Require(_catalog.Sections.Count > 0, "catalog had no sections");
-            _term = _catalog.Term;
-            _index = CatalogIndex.Build(_catalog);
-            _step($"first-launch term {_term.Code} courses {_catalog.Courses.Count} sections {_catalog.Sections.Count}");
+            var code = StartupTerm(_store.Preferences.SelectedTermCode);
+            var bundled = OpenCatalog(code);
+            Require(bundled.Term.Code == BundledCatalog.DefaultTerm, "default snapshot did not open");
+            Require(bundled.Courses.Count > 0, "catalog had no courses");
+            Require(bundled.Sections.Count > 0, "catalog had no sections");
+            _step($"first-launch term {bundled.Term.Code} courses {bundled.Courses.Count} sections {bundled.Sections.Count}");
+            return bundled;
         }
 
-        /// <summary>The download cache round-trips a catalog and wins the term pick on the next launch.</summary>
-        private void CatalogCache()
+        /// <summary>A saved code absent from the bundle is selected only after its catalog is cached.</summary>
+        private void CatalogCache(TermCatalog bundled)
         {
             Begin("catalog-cache");
-            TermCatalogCache.Save(_catalog);
-            Require(File.Exists(TermCatalogCache.PathFor(_term.Code)), "cache file was not written");
-            var cached = TermCatalogCache.TryLoad(_term.Code);
-            Require(cached is not null, "cache did not read back");
-            Require(cached!.Courses.Count == _catalog.Courses.Count, "cached course count changed");
-            Require(cached.Sections.Count == _catalog.Sections.Count, "cached section count changed");
-            var relaunch = BundledCatalog.StartupTerm(
-                _term.Code,
-                code => File.Exists(TermCatalogCache.PathFor(code)));
-            Require(relaunch == _term.Code, "relaunch ignored the cached term");
-            _catalog = cached;
-            _index = CatalogIndex.Build(_catalog);
+            const string code = "999930";
+            Require(!BundledCatalog.TermCodes().Contains(code), "synthetic term was bundled");
+            Require(StartupTerm(code) == BundledCatalog.DefaultTerm, "startup selected an uncached term");
+            TermCatalogCache.Save(new TermCatalog
+            {
+                Term = new Term(code, "Smoke test"),
+                Courses = bundled.Courses,
+                Sections = bundled.Sections,
+                Subjects = bundled.Subjects,
+                Attributes = bundled.Attributes,
+                Campuses = bundled.Campuses,
+            });
+            Require(File.Exists(TermCatalogCache.PathFor(code)), "cache file was not written");
+            var relaunch = StartupTerm(code);
+            Require(relaunch == code, "startup ignored the cached term");
+            var cached = OpenCatalog(relaunch);
+            Require(cached.Term.Code == code, "cached term did not load");
+            Require(cached.Courses.Count == bundled.Courses.Count, "cached course count changed");
+            Require(cached.Sections.Count == bundled.Sections.Count, "cached section count changed");
+            _term = cached.Term;
+            _index = CatalogIndex.Build(cached);
             _step($"catalog-cache {_term.Code} courses {cached.Courses.Count} sections {cached.Sections.Count}");
         }
 
@@ -189,12 +213,12 @@ public static class SmokeSuite
             _step($"add-course {_key} plan rows {reloadedPlan!.Courses.Count}");
         }
 
-        /// <summary>The generator returns at least one schedule for the added course.</summary>
+        /// <summary>Generate a schedule from sections with dated, timed weekly meetings.</summary>
         private void GenerateSchedule()
         {
             Begin("generate-schedule");
-            var sections = _index.Sections(_key).ToList();
-            Require(sections.Count > 0, "course had no sections");
+            var sections = _index.Sections(_key).Where(HasExportableMeeting).ToList();
+            Require(sections.Count > 0, "course had no exportable sections");
             var generated = ScheduleGenerator.Generate(
                 [new ScheduleCourseInput(_key, true, sections)],
                 new ScheduleFilters());
@@ -204,25 +228,15 @@ public static class SmokeSuite
             _step($"generate-schedule crns {_best.Crns.Count} found {generated.TotalFound}");
         }
 
-        /// <summary>The plan exports to ICS and the user data round-trips through a JSON export.</summary>
+        /// <summary>Check a weekly event for a selected CRN in the plan's ICS and round-trip the user data through JSON.</summary>
         private void Export()
         {
             Begin("export");
-            var sections = _index.Sections(_key).ToList();
             _store.UpdatePlan(_plan.Id, plan => plan.SelectedCRNs = _best.Crns.ToList());
-            var ics = IcsWriter.Write(_store.Plan(_plan.Id)!, _index);
-            if (!ics.Contains("BEGIN:VEVENT", StringComparison.Ordinal))
-            {
-                // The generated sections had no timed weekly meetings. Export one that does,
-                // the same fallback the schedules page uses.
-                var fallback = sections.Where(HasExportableMeeting).Take(1).ToList();
-                Require(fallback.Count > 0, "no weekly meeting to export");
-                ics = IcsWriter.Write(_plan.Name, _term, fallback, planId: _plan.Id);
-            }
+            var plan = _store.Plan(_plan.Id) ?? throw new SmokeFailureException("plan was missing");
+            var ics = IcsWriter.Write(plan, _index);
             File.WriteAllText(Path.Combine(_directory, "schedule.ics"), ics);
-            Require(ics.Contains("BEGIN:VEVENT", StringComparison.Ordinal), "ics had no event");
-            Require(ics.Contains("DTSTART", StringComparison.Ordinal), "ics had no start");
-            Require(Regex.IsMatch(ics, @"UNTIL=\d{8}T\d{6}Z"), "ics UNTIL was not UTC");
+            Require(HasPlanEvent(ics, plan), "ics missing a selected plan event with start and UTC UNTIL");
             var exportPath = Path.Combine(_directory, "user-data-export.json");
             _store.ExportTo(exportPath);
             var imported = new UserDataStore(Path.Combine(_directory, "imported-user-data.json"));

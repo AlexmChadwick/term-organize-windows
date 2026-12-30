@@ -19,9 +19,14 @@ public class SmokeSuiteTests
             var exit = SmokeSuite.Run(directory);
             var log = File.ReadAllText(Path.Combine(directory, "smoke.log"));
             Assert.Equal(0, exit);
-            Assert.Contains(SmokeSuite.OkMarker, log);
-            Assert.True(File.Exists(Path.Combine(directory, "user-data.json")), "user data was not written");
-            Assert.True(File.Exists(Path.Combine(directory, "schedule.ics")), "ics export was not written");
+            Assert.EndsWith(SmokeSuite.OkMarker, log.TrimEnd());
+            var store = new UserDataStore(Path.Combine(directory, "user-data.json"));
+            var plan = Assert.Single(store.Plans);
+            Assert.DoesNotContain(plan.TermCode, BundledCatalog.TermCodes());
+            var cacheFile = Path.Combine(directory, "catalog-cache", CatalogArchive.FileName(plan.TermCode));
+            Assert.Equal(plan.TermCode, CatalogArchive.Read(cacheFile).Term.Code);
+            var ics = File.ReadAllText(Path.Combine(directory, "schedule.ics"));
+            Assert.Contains(plan.SelectedCRNs, crn => ics.Contains($"UID:{plan.Id:D}-{crn}-", StringComparison.Ordinal));
             Assert.True(
                 Directory.EnumerateFiles(Path.Combine(directory, "sync"), "*.json", SearchOption.AllDirectories).Any(),
                 "folder sync wrote no records");
@@ -30,6 +35,25 @@ public class SmokeSuiteTests
         {
             DeleteDirectory(directory);
         }
+    }
+
+    [Fact]
+    public void PlanExportRequiresOneMatchingWeeklyEvent()
+    {
+        var plan = new SchedulePlan { SelectedCRNs = ["12345"] };
+        var uid = $"UID:{plan.Id:D}-12345-0@neuclasssearch\r\n";
+        const string start = "DTSTART;TZID=America/New_York:20260902T100000\r\n";
+        const string rule = "RRULE:FREQ=WEEKLY;BYDAY=WE;UNTIL=20261224T045959Z\r\n";
+        static string Event(string body) => $"BEGIN:VEVENT\r\n{body}END:VEVENT\r\n";
+
+        var valid = Event(uid + start + rule);
+        Assert.True(SmokeSuite.HasPlanEvent(valid, plan));
+        Assert.False(SmokeSuite.HasPlanEvent(uid + start + rule, plan));
+        Assert.False(SmokeSuite.HasPlanEvent(valid.Replace(plan.Id.ToString("D"), Guid.Empty.ToString("D")), plan));
+        Assert.False(SmokeSuite.HasPlanEvent(valid.Replace("-12345-", "-123456-"), plan));
+        Assert.False(SmokeSuite.HasPlanEvent(Event(uid) + Event(start + rule), plan));
+        Assert.False(SmokeSuite.HasPlanEvent(start + Event(uid + rule), plan));
+        Assert.False(SmokeSuite.HasPlanEvent(valid.Replace("045959Z", "045959"), plan));
     }
 
     [Fact]

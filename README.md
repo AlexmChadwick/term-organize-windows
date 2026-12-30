@@ -22,7 +22,7 @@ A watch row's detail says "N of M open" or "N open" for Open status, "Full" for 
 
 **Watchlist.** Each section has "Watch seats". The watchlist can notify this PC when a seat opens, and, if you turn it on, when a waitlist spot opens. A scheduled check can keep running after you quit. No account is involved.
 
-**Lists.** Search, professor, and watchlist results are single-selection tables. Arrow keys stay in the list and move the selection. Double-click opens the row. On Search and the watchlist, selecting a row also fills the detail pane.
+**Lists.** Search, professor, and watchlist results are single-selection tables. Arrow keys stay in the list and move the selection. Press Enter to open the selected row, or double-click a row to open it. On Search and the watchlist, selecting a row also fills the detail pane.
 
 **MCP server.** `src/TermOrganize.Mcp` is a local stdio server (protocol `2025-06-18`) for the bundled catalogs and the degree plans in `UserData.json`. It does not open a network connection. `search_courses` takes the same All / Undergrad / Grad split (`all`, `undergrad`, `grad`). Tool names, JSON shapes, and editor snippets are in [docs/MCP.md](docs/MCP.md).
 
@@ -44,7 +44,7 @@ Bundled catalogs are Fall 2026 (`term-202710`, gzip and the Mac LZFSE `.catalog`
 
 The menus show these shortcuts. In a course, professor, or watchlist table, Enter opens the selected row. Shortcuts work in the main window and pause while a dialog is open.
 
-Ctrl+1 through Ctrl+8 switch the sidebar, in the order listed above. Ctrl+N new schedule, Ctrl+Shift+N new degree plan, Ctrl+O import a degree-audit PDF, Ctrl+E export, Ctrl+P print, Ctrl+R reload the term, Ctrl+, settings, Alt+Ctrl+0 show or hide the sidebar.
+Ctrl+1 through Ctrl+8 switch the sidebar, in the order listed above. Ctrl+N new schedule, Ctrl+Shift+N new degree plan, Ctrl+O import a degree-audit PDF, Ctrl+E export, Ctrl+P print, Ctrl+R reload the term, Ctrl+, settings, Ctrl+Alt+0 show or hide the sidebar.
 
 ## Build, test, and run
 

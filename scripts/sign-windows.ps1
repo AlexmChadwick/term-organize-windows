@@ -31,9 +31,9 @@ if (!$signtool) { throw 'SignTool was not found in the Windows SDK.' }
 
 function Sign-AppFile([string]$Path) {
     $options = @('sign', '/fd', 'SHA256', '/sha1', $cert.Thumbprint)
-    # DigiCert documents only the http RFC 3161 endpoint and SignTool rejects https /tr
-    # values. The disposable test signature is timestamped too, so CI exercises this URL
-    # before any tag is pushed. A timestamp failure fails the signing call above.
+    # DigiCert documents only the http RFC 3161 endpoint;
+    # its https endpoint failed the TLS handshake;
+    # a timestamp failure fails the signing call below.
     $options += @('/tr', 'http://timestamp.digicert.com', '/td', 'SHA256')
     & $signtool.FullName @options $Path
     if ($LASTEXITCODE -ne 0) { throw "Signing failed for $Path." }

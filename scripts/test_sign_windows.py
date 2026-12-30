@@ -1,28 +1,94 @@
 # Copyright (C) 2026 Term Organize contributors.
 # SPDX-License-Identifier: AGPL-3.0-only
 
+import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def signing_lines(script: str) -> list[tuple[int, str]]:
+    """Return active lines in Sign-AppFile with their block depth."""
+    function = re.search(
+        r"(?im)^\s*function\s+Sign-AppFile\s*(?:\([^)]*\))?\s*\{", script
+    )
+    if not function:
+        raise AssertionError("Missing Sign-AppFile")
+
+    # Keep quoted text together so braces and # in strings stay literal.
+    parts = re.compile(r"""#.*|[{}]|(?:[^{}#'"\n]|'[^'\n]*'|"[^"\n]*")+""")
+    depth = 1
+    lines: list[tuple[int, str]] = []
+    for match in parts.finditer(script, function.end()):
+        part = match.group().strip()
+        if part == "{":
+            depth += 1
+        elif part == "}":
+            depth -= 1
+            if depth == 0:
+                return lines
+        elif part and not part.startswith("#"):
+            lines.append((depth, part))
+    raise AssertionError("Unclosed Sign-AppFile")
+
+
 class SignScriptTests(unittest.TestCase):
     def setUp(self):
-        self.script = (ROOT / "scripts" / "sign-windows.ps1").read_text(encoding="utf-8")
+        self.script = (ROOT / "scripts" / "sign-windows.ps1").read_text(
+            encoding="utf-8"
+        )
+
+    def command_containing(self, marker: str) -> str:
+        return next(line for _, line in signing_lines(self.script) if marker in line)
+
+    def assert_signing_commands(self, script: str) -> None:
+        lines = signing_lines(script)
+        timestamps = [(depth, line) for depth, line in lines if "'/tr'" in line]
+        self.assertTrue(timestamps, "Missing active /tr in Sign-AppFile")
+        for depth, line in timestamps:
+            # Both CI and release builds must use the same unconditional option.
+            self.assertEqual(depth, 1, "/tr must be outside conditional blocks")
+            self.assertNotIn("$testbuild", line.lower())
+            self.assertRegex(line, r"^\$options\s*\+=\s*@\(")
+            self.assertIn("'/tr', 'http://timestamp.digicert.com'", line)
+        self.assertIn(
+            "& $signtool.FullName verify /pa /tw $Path",
+            [line for _, line in lines],
+            "Missing active verify /pa /tw in Sign-AppFile",
+        )
+
+    def test_every_signing_path_timestamps_and_release_signing_verifies(self):
+        self.assert_signing_commands(self.script)
 
     def test_timestamp_url_is_the_documented_http_endpoint(self):
-        self.assertIn("'/tr', 'http://timestamp.digicert.com'", self.script)
-        self.assertNotIn("https://timestamp.digicert.com", self.script)
-        self.assertNotIn("http://timestamp.sectigo.com", self.script)
+        for _, line in signing_lines(self.script):
+            self.assertNotIn("https://timestamp.digicert.com", line)
+            self.assertNotIn("http://timestamp.sectigo.com", line)
 
-    def test_every_signing_path_timestamps_so_ci_exercises_the_url_before_a_tag(self):
-        lines = [line for line in self.script.splitlines() if "'/tr'" in line]
-        self.assertTrue(lines, "sign-windows.ps1 must pass a timestamp URL to SignTool")
-        for line in lines:
-            with self.subTest(line=line.strip()):
-                self.assertIn("http://timestamp.digicert.com", line)
-                self.assertNotIn("$testBuild", line)
+    def test_commented_or_misplaced_commands_do_not_count(self):
+        for marker in ("'/tr'", "verify /pa /tw"):
+            command = self.command_containing(marker)
+            for location, script in (
+                ("comment", self.script.replace(command, f"# {command}")),
+                ("outside", self.script.replace(command, "") + "\n" + command),
+            ):
+                with (
+                    self.subTest(marker=marker, location=location),
+                    self.assertRaisesRegex(AssertionError, "Missing active"),
+                ):
+                    self.assert_signing_commands(script)
 
-    def test_release_signing_still_verifies_the_signature_and_timestamp(self):
-        self.assertIn("verify /pa /tw", self.script)
+    def test_timestamp_cannot_depend_on_test_build(self):
+        option = self.command_containing("'/tr'")
+        for guarded in (
+            f"if (!$testBuild) {{ {option} }}",
+            f"if (!$testBuild) {{\n{option}\n}}",
+            f"if ($testBuild) {{\n{option}\n}}",
+            f"if ($testBuild) {{ }} else {{\n{option}\n}}",
+        ):
+            with (
+                self.subTest(guarded=guarded),
+                self.assertRaisesRegex(AssertionError, "outside"),
+            ):
+                self.assert_signing_commands(self.script.replace(option, guarded))

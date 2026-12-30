@@ -1,9 +1,7 @@
 name: Windows Release Smoke
 
-# End-to-end smoke suite against the unpackaged release build. The suite lives in
-# src/TermOrganize.Core/Release/SmokeSuite.cs and also runs under dotnet test in
-# windows.yml; this workflow proves the published exe passes it offline. It is a
-# separate workflow so the release packaging lanes keep owning windows.yml.
+# Run the offline suite against a copy of the unpackaged x64 publish.
+# windows.yml also runs the suite through the Core tests.
 on:
   push:
     branches:
@@ -41,28 +39,28 @@ jobs:
           -p:DisableEmbeddedXbf=false
           -o artifacts/unpackaged
 
-      - name: Run the release smoke suite
+      - name: Check the published catalog and run the smoke suite outside the checkout
         timeout-minutes: 10
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $root = "${{ github.workspace }}"
-          $out = Join-Path $root "artifacts/smoke"
-          $exe = Join-Path $root "artifacts/unpackaged/TermOrganize.App.exe"
+          $publish = Join-Path $env:GITHUB_WORKSPACE "artifacts/unpackaged"
+          $catalog = Join-Path $publish "Catalog/term-202730.json.gz"
+          if (-not (Test-Path -LiteralPath $catalog -PathType Leaf)) { throw "Missing $catalog" }
+
+          # BundledCatalog also searches ancestors of the executable for source snapshots.
+          $run = Join-Path $env:RUNNER_TEMP "release-smoke-$([guid]::NewGuid())"
+          Copy-Item -LiteralPath $publish -Destination $run -Recurse -Force
+          $exe = Join-Path $run "TermOrganize.App.exe"
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw "Missing $exe" }
+          $out = Join-Path $env:GITHUB_WORKSPACE "artifacts/smoke"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          if (-not (Test-Path $exe)) { throw "Missing $exe" }
           $stdout = Join-Path $out "stdout.txt"
           $stderr = Join-Path $out "stderr.txt"
           # A GUI-subsystem WinExe returns from `& $exe` before the process exits, and -Wait has no timeout.
-          $p = Start-Process -FilePath $exe -ArgumentList '--smoke', $out -PassThru -WorkingDirectory (Split-Path $exe) -RedirectStandardOutput $stdout -RedirectStandardError $stderr
-          $timedOut = $false
-          try {
-            Wait-Process -Id $p.Id -Timeout 300 -ErrorAction Stop
-          } catch {
-            $timedOut = $true
-          }
-          if (-not $p.HasExited) {
-            $timedOut = $true
+          $p = Start-Process -FilePath $exe -ArgumentList '--smoke', ('"{0}"' -f $out) -PassThru -WorkingDirectory $run -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+          $timedOut = -not $p.WaitForExit(300000)
+          if ($timedOut) {
             Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
             $p.WaitForExit(10000) | Out-Null
           }
@@ -78,15 +76,18 @@ jobs:
           if (Test-Path $stderr) { Get-Content $stderr -Raw -ErrorAction SilentlyContinue | Write-Host }
           if ($timedOut) { throw "Smoke suite timed out after 300 seconds (exit $exit)." }
           if ($null -eq $exit -or $exit -ne 0) { throw "Smoke suite failed with exit $exit." }
-          if (-not (Test-Path $log) -or -not (Select-String -Path $log -Pattern 'SMOKE OK' -Quiet)) {
-            throw "Smoke log is missing SMOKE OK."
+          if (-not (Test-Path $log) -or (Get-Content $log -Tail 1) -cne 'SMOKE OK') {
+            throw "Smoke log must end with SMOKE OK."
           }
           Write-Host "Smoke suite passed."
 
-      - name: Upload the smoke log
+      - name: Upload the smoke log and process output
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: release-smoke
-          path: artifacts/smoke/
+          path: |
+            artifacts/smoke/smoke.log
+            artifacts/smoke/stdout.txt
+            artifacts/smoke/stderr.txt
           if-no-files-found: warn

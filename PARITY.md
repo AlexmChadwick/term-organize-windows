@@ -2,7 +2,7 @@
 
 This is the unofficial Windows port of [Term Organize](https://github.com/AlexmChadwick/Northeastern-Term-Organize) (SwiftUI). It is not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox. Logic is in `src/TermOrganize.Core`. The shell is `src/TermOrganize.App` (WinUI 3, Mica, light and dark).
 
-On Linux, the default `dotnet build TermOrganize.sln` builds the WinUI project as an empty stub. Building `src/TermOrganize.App/TermOrganize.App.csproj` with `-p:EnableWindowsTargeting=true -p:Platform=x64` compiles the shell C# against Windows App SDK references. This mode skips XAML and PRI generation and uses `NonWindowsXamlStubs.cs` for `InitializeComponent` and the named fields. The Windows CI workflow checks tracked text for prohibited dash characters, runs the Core tests, and builds the MSIX and unpackaged zip. It captures screenshots of the unpackaged app and runs `TermOrganize.App.exe --selftest` against live class search.
+On Linux, the default `dotnet build TermOrganize.sln` builds the WinUI project as an empty stub. Building `src/TermOrganize.App/TermOrganize.App.csproj` with `-p:EnableWindowsTargeting=true -p:Platform=x64` compiles the shell C# against Windows App SDK references. This mode skips XAML and PRI generation and uses `NonWindowsXamlStubs.cs` for `InitializeComponent` and the named fields. The Windows CI workflow runs this compile check, the MCP tests and the dash check on Linux. On Windows it runs the Core tests and builds the MSIX and unpackaged zip. It captures screenshots of the unpackaged app and runs `TermOrganize.App.exe --selftest` against live class search.
 
 | Swift area | Windows | Status |
 | --- | --- | --- |

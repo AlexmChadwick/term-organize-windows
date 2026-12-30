@@ -34,6 +34,22 @@ jobs:
       - name: Test the core library
         run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --nologo --filter "Category!=LiveBanner"
 
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Test the MCP server
+        run: dotnet test tests/TermOrganize.Mcp.Tests/TermOrganize.Mcp.Tests.csproj -c Release --nologo
+
+      - name: Compile the x64 shell against Windows App SDK references
+        run: dotnet build src/TermOrganize.App/TermOrganize.App.csproj -c Release --nologo -p:EnableWindowsTargeting=true -p:Platform=x64
+
   package:
     runs-on: windows-latest
     steps:

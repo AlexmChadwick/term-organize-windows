@@ -7,20 +7,17 @@ using TermOrganize.Core;
 namespace TermOrganize.Core.Tests;
 
 /// <summary>
-/// Timing guards for catalog search and schedule generation on the largest bundled catalog.
-/// The bounds sit orders of magnitude above the measured times so they catch algorithmic
-/// regressions (quadratic blowups, per-query recomputation) without flaking on a loaded
-/// CI runner. Each test also asserts functional results so a fast but wrong path fails.
+/// Search and schedule generation checks on the bundled Fall 2026 catalog.
+/// The time limits are coarse regression guards. Cache reuse is checked by reference.
 /// </summary>
 public class PerfBenchmarkTests
 {
-    private static readonly Lazy<CatalogIndex> Index = new(() => CatalogIndex.Build(BundledCatalog.Load()));
+    private static readonly Lazy<CatalogIndex> Index = new(() => CatalogIndex.Build(BundledCatalog.Load("202710")));
 
     private static readonly TimeSpan SearchBound = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan GenerateBound = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan StressBound = TimeSpan.FromSeconds(30);
 
-    /// <summary>Courses with the most sections that actually meet at a time, largest first.</summary>
+    /// <summary>Rank courses with at least one timed section by total section count.</summary>
     private static List<ScheduleCourseInput> BiggestCourses(int count)
     {
         var index = Index.Value;
@@ -35,7 +32,30 @@ public class PerfBenchmarkTests
     }
 
     [Fact]
-    public void TextSearchStaysInteractive()
+    public void SearchesReuseCachesMatchingTheCatalog()
+    {
+        var index = Index.Value;
+        SearchEngine.Search("computer science", index);
+        var instructorWords = index.InstructorWordsByName;
+        var subjectNames = index.NormalizedSubjectNames;
+        var subjectCodes = index.SubjectCodes;
+
+        SearchEngine.Search("cs", index);
+        Assert.Same(instructorWords, index.InstructorWordsByName);
+        Assert.Same(subjectNames, index.NormalizedSubjectNames);
+        Assert.Same(subjectCodes, index.SubjectCodes);
+
+        Assert.Equal(index.Instructors.Count, instructorWords.Count);
+        foreach (var instructor in index.Instructors)
+            Assert.Equal(SearchText.Words(instructor.DisplayName), instructorWords[instructor.Name]);
+        Assert.Equal(index.ActiveSubjects.Count, subjectNames.Count);
+        foreach (var subject in index.ActiveSubjects)
+            Assert.Equal(SearchText.Normalize(subject.Name), subjectNames[subject.Code]);
+        Assert.True(subjectCodes.SetEquals(index.SubjectsByCode.Keys));
+    }
+
+    [Fact]
+    public void TextSearchReturnsCoursesAndSubjectsWithinBound()
     {
         var index = Index.Value;
         SearchEngine.Search("computer science", index);
@@ -51,7 +71,7 @@ public class PerfBenchmarkTests
     }
 
     [Fact]
-    public void FilteredBrowseStaysInteractive()
+    public void FilteredBrowseReturnsMatchingCoursesWithinBound()
     {
         var index = Index.Value;
         var filters = new SearchFilters
@@ -76,7 +96,7 @@ public class PerfBenchmarkTests
     }
 
     [Fact]
-    public void NupathBrowseStaysInteractive()
+    public void NupathBrowseReturnsMatchingCoursesWithinBound()
     {
         var index = Index.Value;
         var filters = new SearchFilters { Nupaths = [NUPath.Wi] };
@@ -91,7 +111,7 @@ public class PerfBenchmarkTests
     }
 
     [Fact]
-    public void SingleCourseGenerationIsExhaustiveAndFast()
+    public void SingleCourseGenerationIsExhaustiveWithinBound()
     {
         var inputs = BiggestCourses(1);
         var expected = Assert.Single(inputs).Sections.Count;
@@ -107,21 +127,28 @@ public class PerfBenchmarkTests
     }
 
     [Fact]
-    public void TwoCourseGenerationFindsCompatiblePairsFast()
+    public void TwoCourseGenerationRespectsOneClassPerDay()
     {
         var inputs = BiggestCourses(2);
         Assert.Equal(2, inputs.Count);
-        ScheduleGenerator.Generate(inputs, new ScheduleFilters());
+        var preferences = new SchedulePreferences { MaxClassesPerDay = 1 };
+        ScheduleGenerator.Generate(inputs, new ScheduleFilters(), preferences);
         var watch = Stopwatch.StartNew();
-        var result = ScheduleGenerator.Generate(inputs, new ScheduleFilters());
+        var result = ScheduleGenerator.Generate(inputs, new ScheduleFilters(), preferences);
         watch.Stop();
         Assert.True(result.TotalFound > 0);
         Assert.Equal(2, result.Diagnostics.Courses.Count);
+        Assert.NotEmpty(result.Schedules);
+        foreach (var schedule in result.Schedules)
+        {
+            Assert.Equal(2, schedule.Sections.Count);
+            Assert.True(schedule.Sections[0].MeetingDays.IsDisjoint(schedule.Sections[1].MeetingDays));
+        }
         Assert.True(watch.Elapsed < GenerateBound, $"generation took {watch.Elapsed.TotalMilliseconds:F0} ms");
     }
 
     [Fact]
-    public void GenerationWithPreferencesStaysFast()
+    public void SoftPreferencesKeepAllSectionsWithinBound()
     {
         var inputs = BiggestCourses(1);
         var expected = Assert.Single(inputs).Sections.Count;
@@ -151,14 +178,31 @@ public class PerfBenchmarkTests
     }
 
     [Fact]
-    public void LargePlanGenerationRespectsItsBudget()
+    public void FiveCourseGenerationSamplesAndReturnsConflictFreeSchedules()
     {
         var inputs = BiggestCourses(5);
         Assert.Equal(5, inputs.Count);
+        var limits = ScheduleLimits.Standard;
+        // The search budgets cover only traversal (0.9 s exhaustive and 0.35 s sampled).
+        // Allow four times their sum for setup, ranking, result construction and CI scheduling.
+        var bound = TimeSpan.FromSeconds(4 * (limits.TimeBudget + limits.SampleTimeBudget));
         var watch = Stopwatch.StartNew();
-        var result = ScheduleGenerator.Generate(inputs, new ScheduleFilters());
+        var result = ScheduleGenerator.Generate(inputs, new ScheduleFilters(), limits: limits);
         watch.Stop();
         Assert.Equal(5, result.Diagnostics.Courses.Count);
-        Assert.True(watch.Elapsed < StressBound, $"large generation took {watch.Elapsed.TotalMilliseconds:F0} ms");
+        Assert.True(result.WasSampled);
+        Assert.False(result.IsExhaustive);
+        Assert.True(result.TotalFound > 0);
+        Assert.NotEmpty(result.Schedules);
+        var expectedCourses = inputs.Select(input => input.Key).ToArray();
+        foreach (var schedule in result.Schedules)
+        {
+            var sections = schedule.Sections;
+            Assert.Equal(expectedCourses, sections.Select(section => section.CourseKey));
+            for (var i = 0; i < sections.Count; i++)
+                for (var j = i + 1; j < sections.Count; j++)
+                    Assert.False(sections[i].ConflictsWith(sections[j]));
+        }
+        Assert.True(watch.Elapsed < bound, $"large generation took {watch.Elapsed.TotalMilliseconds:F0} ms");
     }
 }

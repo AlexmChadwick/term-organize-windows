@@ -50,11 +50,17 @@ public sealed class WatchPage : UserControl
                 PaintDetail();
             }
         };
-        _table.RowOpened += tag =>
+        _table.RowOpened += async tag =>
         {
-            if (tag is WatchItem item) CourseWindow.Open(session, item.CourseKey);
+            if (tag is WatchItem item) await OpenCourseAsync(item);
         };
         Show();
+    }
+
+    internal Task OpenCourseAsync(WatchItem item)
+    {
+        CourseWindow.Open(_session, item.CourseKey);
+        return Task.CompletedTask;
     }
 
     public void Print(nint owner)
@@ -171,7 +177,7 @@ public sealed class WatchPage : UserControl
         _detail.Children.Add(alerts);
         var actions = new WrapLayout { Spacing = 8 };
         var open = new Button { Content = "Open course" };
-        open.Click += (_, _) => CourseWindow.Open(_session, item.CourseKey);
+        open.Click += async (_, _) => await OpenCourseAsync(item);
         var copy = new Button { Content = "Copy CRN" };
         copy.Click += (_, _) =>
         {

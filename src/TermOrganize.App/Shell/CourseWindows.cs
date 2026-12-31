@@ -515,6 +515,7 @@ internal static class CourseTable
 internal sealed class CourseWindow : Window
 {
     private static readonly List<Window> OpenWindows = [];
+    internal static Window? Latest => OpenWindows.LastOrDefault();
 
     private CourseWindow(AppSession session, CourseKey key, CatalogIndex? index)
     {
@@ -605,11 +606,12 @@ internal sealed class ProfessorWindow : Window
         Content = root;
     }
 
-    public static void Open(AppSession session, ProfessorDirectoryEntry entry)
+    public static ProfessorWindow Open(AppSession session, ProfessorDirectoryEntry entry)
     {
         var window = new ProfessorWindow(session, entry);
         OpenWindows.Add(window);
         window.Closed += (_, _) => OpenWindows.Remove(window);
         window.Activate();
+        return window;
     }
 }

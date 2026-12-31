@@ -6,7 +6,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
+using TermOrganize.Core;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
@@ -237,7 +239,42 @@ internal static class ScreenshotSweep
             }
         }
         window.HideCaptureOverlay();
+        await CheckCourseWindowsAsync(window, App.Session);
         Log("capture finished");
+    }
+
+    private static async Task CheckCourseWindowsAsync(MainWindow window, AppSession session)
+    {
+        var selected = session.Index ?? throw new InvalidOperationException("No catalog for the window check.");
+        var code = BundledCatalog.TermCodes().First(code => code != selected.Term.Code);
+        var source = await Task.Run(() => CatalogIndex.Build(BundledCatalog.Load(code)));
+        var instructor = source.Instructors.First(item => item.Crns.Count == 1);
+        var key = instructor.CourseKeys.Single();
+        var expected = $"{key} \u00b7 {source.Term.Name}";
+        var failures = new List<string>();
+
+        // This term has not been selected yet. Opening a watch must load it without switching terms.
+        var watch = new WatchPage(session, window);
+        await watch.OpenCourseAsync(new WatchItem { TermCode = code, Crn = instructor.Crns.Single(), CourseKey = key });
+        if (CourseWindow.Latest?.Title != expected || session.Term?.Code != selected.Term.Code)
+            failures.Add("Watchlist did not open the watched term independently.");
+        CourseWindow.Latest?.Close();
+
+        session.Catalogs.Remember(source);
+        var entry = ProfessorDirectoryEntry.FromSummary(instructor);
+        var professor = ProfessorWindow.Open(session, entry);
+        session.Catalogs.Remember(selected);
+        var table = ((Grid)professor.Content).Children.OfType<SortableTable>().Single();
+        table.OpenRow(0);
+        if (CourseWindow.Latest?.Title != expected)
+            failures.Add("The professor's section opened in the wrong term.");
+        if (professor.Title != $"{entry.DisplayName} \u00b7 {source.Term.Name}")
+            failures.Add("The professor window lost its original term.");
+        CourseWindow.Latest?.Close();
+        professor.Close();
+
+        if (failures.Count > 0) throw new InvalidOperationException(string.Join(" ", failures));
+        Log("watchlist and professor course windows kept their terms");
     }
 
     private static async Task Shot(MainWindow window, FrameworkElement root, string theme, string size, string page)

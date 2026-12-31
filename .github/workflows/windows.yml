@@ -1,13 +1,18 @@
 name: Windows
 
-# Branch pushes and pull requests only. A v* tag is release.yml, so the
-# package job does not run a second time for the same commit.
+# Only release.yml handles tag pushes. It calls these same tests and builds
+# without passing signing secrets to the build runners.
 on:
   push:
     branches:
       - "**"
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      release-build:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,9 +21,9 @@ jobs:
   dashes:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
@@ -89,21 +94,12 @@ jobs:
             platform: ARM64
             arch: arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up .NET 9
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 9.0.x
-
-      - name: Create a CI signing certificate
-        shell: pwsh
-        run: |
-          $cert = New-SelfSignedCertificate -Type Custom -Subject "CN=Term Organize" -KeyUsage DigitalSignature -FriendlyName "Term Organize CI" -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
-          $password = ConvertTo-SecureString -String "termorganize" -Force -AsPlainText
-          New-Item -ItemType Directory -Force -Path artifacts/msix, artifacts/installer | Out-Null
-          Export-Certificate -Cert $cert -FilePath artifacts/installer/TermOrganize-Test.cer | Out-Null
-          Export-PfxCertificate -Cert $cert -FilePath src/TermOrganize.App/TermOrganize.pfx -Password $password
 
       - name: Package MSIX
         run: >
@@ -113,9 +109,7 @@ jobs:
           -p:RuntimeIdentifier=win-${{ matrix.arch }}
           -p:WindowsPackageType=MSIX
           -p:GenerateAppxPackageOnBuild=true
-          -p:AppxPackageSigningEnabled=true
-          -p:PackageCertificateKeyFile=TermOrganize.pfx
-          -p:PackageCertificatePassword=termorganize
+          -p:AppxPackageSigningEnabled=false
           -p:AppxBundle=Never
           -p:AppxPackageDir=${{ github.workspace }}/artifacts/msix/
 
@@ -144,25 +138,51 @@ jobs:
           -p:DisableEmbeddedXbf=false
           -o artifacts/unpackaged
 
-      - name: Stage the test installer and portable ZIP
+      - name: Stage unsigned packages and checksums
         shell: pwsh
         run: |
           $arch = '${{ matrix.arch }}'
           $app = @(Get-ChildItem artifacts/msix -Recurse -File -Filter 'TermOrganize.App_*.msix')
           if ($app.Count -ne 1) { throw "Expected one app MSIX, found $($app.Count)." }
           $runtime = Join-Path $app[0].DirectoryName "Dependencies/$arch/Microsoft.WindowsAppRuntime.1.8.msix"
-          Copy-Item $app[0].FullName "artifacts/installer/TermOrganize-ci-win-$arch.msix"
-          Copy-Item $runtime "artifacts/installer/Microsoft.WindowsAppRuntime.1.8-win-$arch.msix"
-          Copy-Item scripts/install-test-cert.ps1 artifacts/installer/
-          Compress-Archive -Path artifacts/unpackaged/* -DestinationPath "artifacts/installer/TermOrganize-win-$arch.zip"
+          $out = "artifacts/unsigned-$arch"
+          New-Item -ItemType Directory -Path $out -Force | Out-Null
+          Copy-Item $app[0].FullName "$out/TermOrganize-unsigned-win-$arch.msix"
+          Copy-Item $runtime "$out/Microsoft.WindowsAppRuntime.1.8-win-$arch.msix"
+          [IO.Compression.ZipFile]::CreateFromDirectory((Resolve-Path artifacts/unpackaged).Path, (Join-Path $PWD "$out/TermOrganize-unsigned-win-$arch.zip"))
+          $lines = Get-ChildItem $out -File | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash -Algorithm SHA256 $_.FullName).Hash.ToLowerInvariant(), $_.Name
+          }
+          Set-Content "$out/SHA256SUMS" $lines -Encoding ascii
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
-      - name: Verify the MSIX, runtime dependency and portable ZIP
+      - name: Verify the unsigned fallback
         run: |
           python -m pip install --only-binary=:all: -r scripts/packaging-requirements.txt
+          python -B scripts/check_package.py ${{ matrix.arch }} artifacts/unsigned-${{ matrix.arch }} --unsigned
+
+      - name: Save unsigned tag build for signing
+        if: inputs.release-build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-${{ matrix.arch }}
+          path: artifacts/unsigned-${{ matrix.arch }}/
+          if-no-files-found: error
+
+      - name: Check the no-secret path
+        shell: pwsh
+        run: |
+          $version = ([xml](Get-Content src/TermOrganize.App/TermOrganize.App.csproj -Raw)).SelectSingleNode('//Version').InnerText
+          ./scripts/sign-windows.ps1 -Tag "v$version"
+          if (Test-Path artifacts/release) { throw 'Unsigned builds cannot create a release folder.' }
+
+      - name: Test signing with a disposable certificate and verify both packages
+        shell: pwsh
+        run: |
+          ./scripts/sign-windows.ps1 -TestArchitecture ${{ matrix.arch }}
           python -B scripts/check_package.py ${{ matrix.arch }} artifacts/installer
 
       - name: Install the signed test package and verify registration
@@ -177,7 +197,8 @@ jobs:
           Write-Host "Installed $($app.PackageFullName)"
 
       - name: Upload packages
-        uses: actions/upload-artifact@v4
+        if: ${{ !inputs.release-build }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.arch == 'x64' && 'term-organize-windows' || 'term-organize-windows-arm64' }}
           path: |
@@ -352,7 +373,7 @@ jobs:
 
       - name: Upload self-test log
         if: always() && matrix.arch == 'x64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: selftest
           path: artifacts/selftest/
@@ -360,7 +381,7 @@ jobs:
 
       - name: Upload UI sweep
         if: always() && matrix.arch == 'x64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ui-sweep
           path: artifacts/ui-sweep/

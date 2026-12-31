@@ -36,7 +36,6 @@
     <WindowsAppSDKBackgroundTask>true</WindowsAppSDKBackgroundTask>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <StartupObject>TermOrganize.Program</StartupObject>
-    <PackageCertificateKeyFile Condition="'$(PackageCertificateKeyFile)' == '' and Exists('TermOrganize.pfx')">TermOrganize.pfx</PackageCertificateKeyFile>
     <DefaultItemExcludes>$(DefaultItemExcludes);NonWindowsXamlStubs.cs;obj/**;bin/**</DefaultItemExcludes>
   </PropertyGroup>
 

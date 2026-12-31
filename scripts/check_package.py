@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Term Organize contributors.
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Inspect the signed app, its Windows App Runtime dependency and the portable ZIP."""
+"""Inspect the app, its signed Windows App Runtime dependency and the portable ZIP."""
 
 import argparse
 import json
@@ -16,7 +16,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "src/TermOrganize.App"
 PROJECT = ET.parse(APP / "TermOrganize.App.csproj")
-VERSION = PROJECT.findtext(".//Version", "") + ".0"
+APP_VERSION = PROJECT.findtext(".//Version", "")
+VERSION = APP_VERSION + ".0"
 MACHINE = {"x64": 0x8664, "arm64": 0xAA64}
 NS = {
     "": "http://schemas.microsoft.com/appx/manifest/foundation/windows10",
@@ -252,7 +253,9 @@ def check_dependency_notices(package):
 
 def check_payload(package, arch):
     for name in package.namelist():
-        if name.lower().endswith((".pfx", ".p12", ".snk", ".key")):
+        if name.lower().endswith(
+            (".pfx", ".p12", ".snk", ".key", ".cer", ".crt", ".pem", ".jks", ".keystore")
+        ):
             raise ValueError(f"Unexpected key file in {package.filename}: {name}")
     require_files(
         package,
@@ -284,10 +287,19 @@ def check_payload(package, arch):
     check_exe(package.read("TermOrganize.App.exe"), arch)
 
 
-def check_packages(msix, runtime, portable, arch):
+def check_msix_files(package, *, unsigned=False):
+    require_files(package, "AppxManifest.xml", "AppxBlockMap.xml")
+    if unsigned:
+        if "AppxSignature.p7x" in package.namelist():
+            raise ValueError("Expected an unsigned app MSIX")
+    else:
+        require_files(package, "AppxSignature.p7x")
+
+
+def check_packages(msix, runtime, portable, arch, *, unsigned=False):
     with ZipFile(msix) as app, ZipFile(runtime) as framework, ZipFile(portable) as folder:
-        for package in (app, framework):
-            require_files(package, "AppxManifest.xml", "AppxBlockMap.xml", "AppxSignature.p7x")
+        check_msix_files(app, unsigned=unsigned)
+        check_msix_files(framework)
         manifest = ET.fromstring(app.read("AppxManifest.xml"))
         check_manifest(manifest, ET.fromstring(framework.read("AppxManifest.xml")), arch)
         for path in manifest.findall("Extensions/Extension/InProcessServer/Path", NS):
@@ -302,6 +314,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arch", choices=MACHINE)
     parser.add_argument("directory", type=Path, help="Installer folder for one architecture")
+    parser.add_argument("--unsigned", action="store_true", help="Require an unsigned app MSIX")
     args = parser.parse_args()
 
     def single(pattern):
@@ -314,4 +327,5 @@ if __name__ == "__main__":
         single(f"Microsoft.WindowsAppRuntime*-win-{args.arch}.msix"),
         single(f"TermOrganize*-win-{args.arch}.zip"),
         args.arch,
+        unsigned=args.unsigned,
     )

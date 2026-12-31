@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.12.0.schema.json
+PackageIdentifier: AlexmChadwick.TermOrganize
+PackageVersion: 1.1.0
+Platform:
+- Windows.Desktop
+MinimumOSVersion: 10.0.19041.0
+InstallerType: msix
+PackageFamilyName: TermOrganize_wmazyzrpc95f0
+Dependencies:
+  PackageDependencies:
+  - PackageIdentifier: Microsoft.WindowsAppRuntime.1.8
+    MinimumVersion: 1.8.12
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/AlexmChadwick/term-organize-windows/releases/download/v1.1.0/TermOrganize-v1.1.0-win-x64.msix
+  InstallerSha256: "__X64_INSTALLER_SHA256__"
+  SignatureSha256: "__X64_SIGNATURE_SHA256__"
+- Architecture: arm64
+  InstallerUrl: https://github.com/AlexmChadwick/term-organize-windows/releases/download/v1.1.0/TermOrganize-v1.1.0-win-arm64.msix
+  InstallerSha256: "__ARM64_INSTALLER_SHA256__"
+  SignatureSha256: "__ARM64_SIGNATURE_SHA256__"
+ManifestType: installer
+ManifestVersion: 1.12.0

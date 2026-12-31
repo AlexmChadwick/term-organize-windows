@@ -30,7 +30,7 @@ public sealed class SettingsPage : UserControl
         Content = scroll;
         Chrome.ClipToBounds(this);
         panel.Children.Add(Chrome.Heading("Settings"));
-        panel.Children.Add(Chrome.Body(LegalText.UnofficialNotice));
+        panel.Children.Add(Chrome.Body($"{LegalText.AppName} {LegalText.AppVersion}. {LegalText.UnofficialNotice}"));
         panel.Children.Add(Chrome.Body(LegalText.PrivacyNotice));
         panel.Children.Add(Chrome.Body(LegalText.DataNotice));
         panel.Children.Add(Chrome.Body(LegalText.SourceOffer));

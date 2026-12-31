@@ -6,6 +6,23 @@ A Windows desktop app for searching Northeastern University courses, building a 
 
 The window has one sidebar: Search, Subjects, Saved, Professors, Free Rooms, Schedules, Degree Plans, and Watchlist. The term picker is in the title bar. The unofficial-status line stays along the bottom. Closing the window leaves the app in the tray. Exit on the tray menu quits. The tray flyout is Up Next. Light and dark themes use Fluent styling, and a Mica backdrop when Windows provides one.
 
+## Install on Windows
+
+Use Windows 10 version 2004 (build 19041) or later, including Windows 11. Check **Settings > System > About > System type** to choose x64 or ARM64. Both downloads include .NET. No SDK is needed to run them.
+
+**While 1.1.0 is in review**, use the portable build from a successful [Windows Actions run](https://github.com/AlexmChadwick/term-organize-windows/actions/workflows/windows.yml) if you want to test it. Sign in to GitHub, download `term-organize-windows` (x64) or `term-organize-windows-arm64`, extract the artifact and then extract the inner `TermOrganize-ci-win-<arch>.zip` in full. Run `TermOrganize.App.exe` from that folder. These builds use a temporary test signer. Windows can warn about an unknown publisher. CI omits the test certificate, so the test MSIX is unsuitable for normal installation.
+
+**For a published build**, use [Releases](https://github.com/AlexmChadwick/term-organize-windows/releases). The following names are for 1.1.0 once published. Download `SHA256SUMS` and check each file with `Get-FileHash -Algorithm SHA256 .\filename` before installing. Stop on a mismatch. Replace `x64` with `arm64` throughout for ARM64.
+
+- **Portable**. Extract all of `TermOrganize-v1.1.0-win-x64.zip` to a new folder and run `TermOrganize.App.exe`. The ZIP includes the Windows App Runtime.
+- **MSIX**. If Windows allows sideloading, put `TermOrganize-v1.1.0-win-x64.msix` and `Microsoft.WindowsAppRuntime.1.8-win-x64.msix` from the same release together. In Windows PowerShell in that folder, run the command below. No test certificate or administrator script is required.
+
+```powershell
+Add-AppxPackage -Path .\TermOrganize-v1.1.0-win-x64.msix -DependencyPath .\Microsoft.WindowsAppRuntime.1.8-win-x64.msix
+```
+
+Back up data privately in Settings before changing installation types or removing a test build. Portable and MSIX data folders can differ. For signing, unsigned fallback builds and distribution drafts, see the [release checklist](docs/RELEASE_CHECKLIST.md) and [changelog](CHANGELOG.md).
+
 ## What it does
 
 **Search.** The box takes a course, a professor, or a 5-digit CRN. The filter is All, Undergrad, or Grad, and the choice is saved with your settings. Undergrad is a course number below 5000. Grad is 5000 and up. The filter row also has open seats, honors, no prerequisites, no corequisites, subject, NUpath, level, and campus. All filters adds credits, instruction, class type, meeting days, and start and end times.
@@ -93,17 +110,13 @@ dotnet publish src/TermOrganize.App/TermOrganize.App.csproj -c Release -p:Platfo
 
 Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers `termorganize://`, `neuclasssearch://`, and PDF Open With for the current user.
 
-No release has been published yet.
-
-On branch pushes and pull requests, [.github/workflows/windows.yml](.github/workflows/windows.yml) runs the dash check, package checks, the MCP tests, and an x64 compile check on Linux. On Windows it runs the MCP tests and the Core tests with the live Banner test enabled. Download `term-organize-windows` for x64 or `term-organize-windows-arm64` for ARM64. Each artifact includes an app MSIX, a matching Windows App Runtime MSIX and a portable ZIP. Extract the ZIP and run `TermOrganize.App.exe`. Both formats include .NET. The portable build also includes the Windows App Runtime.
+[Windows CI](.github/workflows/windows.yml) runs the Python checks, dash guard, both .NET test projects, and an x64 compile check on Linux. Both architectures go through unsigned and test-signed package checks. The x64 runner also installs the test MSIX, checks package registration and runs a screenshot sweep and live Banner self-test on the unpackaged app. ARM64 is compiled and inspected without running it.
 
 The separate `.github/workflows/smoke.yml` checks that the unpackaged x64 publish contains `Catalog/term-202730.json.gz`. It copies the publish to the runner's temporary directory and runs the offline smoke suite there, outside the checkout. The `release-smoke` artifact includes only `smoke.log`, `stdout.txt` and `stderr.txt` from the explicit-directory run.
 
-CI uses a temporary self-signed test certificate and leaves it out of the downloads. On x64 the runner tests the installer and checks the registered package family. The screenshot sweep and live class search self-test run on the portable x64 build. The ARM64 job checks the files without running the app.
+Download `term-organize-windows` for x64 or `term-organize-windows-arm64` for ARM64. Each artifact includes an app MSIX, a matching Windows App Runtime MSIX and a portable ZIP. Extract the ZIP and run `TermOrganize.App.exe`. Both formats include .NET. The portable build also includes the Windows App Runtime.
 
-On `v*` tag pushes, `.github/workflows/release.yml` creates a draft release. Verify the files you receive against the SHA-256 hashes in `SHA256SUMS`. The draft zip is unsigned. The `TermOrganize.App.exe` inside it is signed with the test certificate. Extract the zip and run the executable. Windows SmartScreen may warn when you run it.
-
-To sideload a draft MSIX, Windows must allow sideloading. Put `TermOrganize-Test.cer`, the matching Windows App Runtime and app MSIX packages, and `install-test-cert.ps1` from one build in an empty folder. Run the script in PowerShell as Administrator. It checks the package signers before adding the test certificate to `LocalMachine\TrustedPeople` and installing both packages.
+The [tag workflow](.github/workflows/release.yml) reuses those jobs. It prepares a GitHub draft only after production signing and verification succeed. An unsigned tag build stays in Actions. It does not produce an installable signed app MSIX.
 
 To run app checks locally on Windows, pass one of these options to `TermOrganize.App.exe`.
 

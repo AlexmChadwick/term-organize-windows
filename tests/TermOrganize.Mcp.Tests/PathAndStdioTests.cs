@@ -78,6 +78,7 @@ public sealed class StdioTests
         await using (var client = await Connect(dll, data, readOnly: false))
         {
             Assert.Equal("Term Organize", client.ServerInfo.Name);
+            Assert.Equal(typeof(CatalogTools).Assembly.GetName().Version!.ToString(3), client.ServerInfo.Version);
             Assert.Contains("not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox", client.ServerInstructions ?? "", StringComparison.OrdinalIgnoreCase);
             var version = client.GetType().GetProperty("NegotiatedProtocolVersion")?.GetValue(client) as string;
             Assert.Equal("2025-06-18", version);

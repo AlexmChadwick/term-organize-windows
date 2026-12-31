@@ -52,12 +52,30 @@ public class UserDataStoreTests
         var text = LegalText.LoadLicenseText();
         Assert.NotNull(text);
         Assert.Contains("GNU AFFERO GENERAL PUBLIC LICENSE", text);
-        Assert.Equal("Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.", LegalText.UnofficialNotice);
+        Assert.Equal("Unofficial. Not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.", LegalText.UnofficialNotice);
     }
 }
 
 public class BannerSmokeTests
 {
+    [Fact]
+    public async Task PublicClientsIdentifyTheCurrentRelease()
+    {
+        using var banner = BannerTermList.Create();
+        using var catalog = ProgramCatalogClient.Create();
+        string? agent = null;
+        using var client = new BannerClient(new BannerHandler(request =>
+        {
+            agent = request.Headers.UserAgent.ToString();
+            return BannerHandler.Reply("[]");
+        }));
+        await client.FetchTermsAsync();
+        var version = typeof(LegalText).Assembly.GetName().Version!.ToString(3);
+        Assert.Equal($"TermOrganize/{version}", banner.DefaultRequestHeaders.UserAgent.ToString());
+        Assert.Equal($"TermOrganize/{version}", catalog.DefaultRequestHeaders.UserAgent.ToString());
+        Assert.Equal($"TermOrganize/{version}", agent);
+    }
+
     [SkippableFact]
     [Trait("Category", "LiveBanner")]
     public async Task LiveBannerListsFall2026()

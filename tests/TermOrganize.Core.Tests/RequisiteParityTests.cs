@@ -458,4 +458,112 @@ public class RequisiteParityTests
             if (File.Exists(barePath)) File.Delete(barePath);
         }
     }
+
+    private static readonly CourseKey History = new("HIST", "1225");
+    private static readonly CourseKey Afcs = new("AFCS", "1225");
+
+    private static DegreePlan WithHistoryCredit() => new()
+    {
+        Completed = [new DegreePlanCourse(History, "Gender, Race, and Medicine", 4)],
+    };
+
+    private static UserDataStore StoreWithHistoryCredit()
+    {
+        var store = new UserDataStore(Path.Combine(Path.GetTempPath(), $"UserData-{Guid.NewGuid():N}.json"));
+        store.DegreePlans.Add(WithHistoryCredit());
+        return store;
+    }
+
+    [Fact]
+    public void CoursePageTreeShowsCompletionViaCrossListingFromAnotherTerm()
+    {
+        var current = CatalogIndex.Build(new TermCatalog());
+        var checks = new CoursePlanChecks(StoreWithHistoryCredit(), [current, CrossListedIndex()]);
+
+        var tree = checks.Tree(Requisite.Course(Afcs), current);
+        var item = Assert.IsType<RequisiteNode.ItemNode>(tree).Item;
+        Assert.True(item.IsComplete);
+        Assert.Equal(History, item.Via);
+        Assert.False(item.IsOffered);
+        Assert.False(item.IsGreyedOut);
+        Assert.Equal("AFCS 1225 (completed via HIST 1225)", item.SpokenText);
+    }
+
+    [Fact]
+    public void CoursePageStandingShowsWhichCrossListedCourseWasCompleted()
+    {
+        var store = StoreWithHistoryCredit();
+        var checks = new CoursePlanChecks(store, [CrossListedIndex()]);
+
+        var standing = checks.Standing(Afcs);
+        Assert.NotNull(standing);
+        Assert.Equal(store.PrimaryDegreePlan!.Id, standing.PlanId);
+        Assert.Equal("Completed via HIST 1225", standing.Text);
+    }
+
+    [Fact]
+    public void DegreePageCountsCrossListedCreditTowardPrerequisites()
+    {
+        var current = CatalogIndex.Build(new TermCatalog
+        {
+            Courses =
+            [
+                new Course
+                {
+                    Subject = "CS", Number = "2100", DetailsLoaded = true, Prereqs = Requisite.Course(Afcs),
+                },
+            ],
+        });
+        var plan = WithHistoryCredit();
+        var checks = new DegreePlanChecks(plan, [current, CrossListedIndex()]);
+
+        Assert.Equal(DegreePlanAnalysis.PrerequisiteStatus.Met, checks.PrerequisitesFor(Cs2100, 0, current));
+        var withoutCrossListing = new DegreePlanChecks(plan, [current]);
+        Assert.Equal("AFCS 1225", withoutCrossListing.PrerequisitesFor(Cs2100, 0, current).MissingText);
+    }
+
+    [Fact]
+    public void DegreePageCanMoveACourseWhenCrossListedCreditMeetsItsPrerequisite()
+    {
+        var plan = WithHistoryCredit();
+        var origin = new DegreePlanTerm
+        {
+            Season = PlanSeason.Fall, Year = 2026, Courses = [new DegreePlanCourse(Cs2100, "Fundamentals", 4)],
+        };
+        var target = new DegreePlanTerm { Season = PlanSeason.Spring, Year = 2027 };
+        plan.Terms = [origin, target];
+        var checks = new DegreePlanChecks(plan, [CrossListedIndex()]);
+
+        var suggestions = checks.Suggestions(origin.Id, [Cs2100], OfferingHistory.Empty,
+            _ => RequisiteAnswer.Known(Requisite.Course(Afcs)));
+        var move = Assert.Single(Assert.Single(suggestions).Moves);
+        Assert.Equal(target.Id, move.To);
+    }
+
+    [Fact]
+    public void DegreePageLooksUpAttributesForBothCrossListedCourses()
+    {
+        var checks = new DegreePlanChecks(WithHistoryCredit(), [CrossListedIndex()]);
+
+        Assert.Equal([History, Afcs], checks.AttributeKeys());
+    }
+
+    [Fact]
+    public void DegreePageAuditAndRequirementRowCountCrossListedCredit()
+    {
+        var rule = new RequirementRule { Id = "required", Kind = new RequirementKind.Required(new CourseOption([[Afcs]])) };
+        var requirements = new ProgramRequirements
+        {
+            Sections = [new RequirementSection { Groups = [new RequirementGroup { Rules = [rule] }] }],
+        };
+        var index = CrossListedIndex();
+        var checks = new DegreePlanChecks(WithHistoryCredit(), [index]);
+
+        var lookup = checks.Requirements(requirements, DegreeCourseAttributes.None, [], code => code, index.Course);
+        var result = Assert.Single(lookup.Audit.RuleResults);
+        Assert.Equal(DegreeAudit.Status.Complete, result.Status);
+        Assert.Equal(History, result.Use(Afcs)?.Key);
+        Assert.Equal(History, lookup.EquivalentInPlan(Afcs));
+        Assert.IsType<DegreeCourseStatus.Completed>(lookup.RowInfo(Afcs, result).Status);
+    }
 }

@@ -153,9 +153,24 @@
         Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.WindowsAppSDK.ML' and '%(_RestoredPackageFile.Path)' == 'ThirdPartyNotices.txt'">
         <NoticeName>WindowsAppSDK-ML-ThirdPartyNotices.txt</NoticeName>
       </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.WindowsAppSDK.Widgets' and '%(_RestoredPackageFile.Path)' == 'license.txt'">
+        <NoticeName>WindowsAppSDK-Widgets-license.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'System.Drawing.Common' and '%(_RestoredPackageFile.Path)' == 'LICENSE.TXT'">
+        <NoticeName>SystemDrawingCommon-LICENSE.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'System.Drawing.Common' and '%(_RestoredPackageFile.Path)' == 'THIRD-PARTY-NOTICES.TXT'">
+        <NoticeName>SystemDrawingCommon-THIRD-PARTY-NOTICES.txt</NoticeName>
+      </_TransitiveNotice>
     </ItemGroup>
     <ItemGroup>
-      <_MissingTransitiveNotice Include="WebView2-LICENSE.txt;WebView2-NOTICE.txt;WindowsAppSDK-ML-license.txt;WindowsAppSDK-ML-ThirdPartyNotices.txt" />
+      <_MissingTransitiveNotice Include="WebView2-LICENSE.txt;WebView2-NOTICE.txt" />
+      <_MissingTransitiveNotice Include="WindowsAppSDK-ML-license.txt;WindowsAppSDK-ML-ThirdPartyNotices.txt" />
+      <_MissingTransitiveNotice Include="WindowsAppSDK-Widgets-license.txt" />
+      <_MissingTransitiveNotice Include="SystemDrawingCommon-LICENSE.txt;SystemDrawingCommon-THIRD-PARTY-NOTICES.txt" />
       <_MissingTransitiveNotice Remove="@(_TransitiveNotice->'%(NoticeName)')" />
     </ItemGroup>
     <Error Condition="'@(_MissingTransitiveNotice)' != ''"

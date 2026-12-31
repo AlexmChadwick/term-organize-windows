@@ -31,6 +31,10 @@ LOGOS = {
     "SplashScreen.png": (620, 300),
     "tray.png": (32, 32),
 }
+WINDOWS_SDK_NOTICES = (
+    "Licenses/WindowsSDK-LICENSE.txt",
+    "Licenses/CsWinRT-LICENSE.txt",
+)
 SOURCE_NOTICES = (
     "LICENSE",
     "NOTICE.md",
@@ -38,6 +42,7 @@ SOURCE_NOTICES = (
     "Licenses/lzfse-LICENSE.txt",
     "Licenses/PdfPig-LICENSE.txt",
     "Licenses/PdfPig-NOTICES.txt",
+    *WINDOWS_SDK_NOTICES,
 )
 DOTNET_NOTICES = (
     "Licenses/dotnet-LICENSE.txt",
@@ -55,7 +60,14 @@ WINDOWS_APP_SDK_ML_NOTICES = (
     "Licenses/WindowsAppSDK-ML-license.txt",
     "Licenses/WindowsAppSDK-ML-ThirdPartyNotices.txt",
 )
-TRANSITIVE_NOTICES = WEBVIEW2_NOTICES + WINDOWS_APP_SDK_ML_NOTICES
+WINDOWS_APP_SDK_WIDGETS_NOTICES = ("Licenses/WindowsAppSDK-Widgets-license.txt",)
+SYSTEM_DRAWING_COMMON_NOTICES = (
+    "Licenses/SystemDrawingCommon-LICENSE.txt",
+    "Licenses/SystemDrawingCommon-THIRD-PARTY-NOTICES.txt",
+)
+TRANSITIVE_NOTICES = (
+    WEBVIEW2_NOTICES + WINDOWS_APP_SDK_ML_NOTICES + WINDOWS_APP_SDK_WIDGETS_NOTICES + SYSTEM_DRAWING_COMMON_NOTICES
+)
 GENERATED_NOTICES = DOTNET_NOTICES + WINDOWS_APP_SDK_NOTICES + TRANSITIVE_NOTICES
 H_NOTIFY_ICON_NOTICES = ("Licenses/HNotifyIcon-LICENSE.txt",)
 PDFPIG_NOTICES = ("Licenses/PdfPig-LICENSE.txt", "Licenses/PdfPig-NOTICES.txt")
@@ -72,16 +84,16 @@ LIBRARY_NOTICES = {
     "Microsoft.WindowsAppSDK.Foundation": WINDOWS_APP_SDK_NOTICES,
     "Microsoft.WindowsAppSDK.InteractiveExperiences": WINDOWS_APP_SDK_NOTICES,
     "Microsoft.WindowsAppSDK.ML": WINDOWS_APP_SDK_ML_NOTICES,
-    "Microsoft.WindowsAppSDK.Widgets": WINDOWS_APP_SDK_NOTICES,
+    "Microsoft.WindowsAppSDK.Widgets": WINDOWS_APP_SDK_NOTICES + WINDOWS_APP_SDK_WIDGETS_NOTICES,
     "Microsoft.WindowsAppSDK.WinUI": WINDOWS_APP_SDK_NOTICES,
     "PdfPig": PDFPIG_NOTICES,
-    "System.Drawing.Common": DOTNET_NOTICES,
+    "System.Drawing.Common": SYSTEM_DRAWING_COMMON_NOTICES,
     "System.Numerics.Tensors": DOTNET_NOTICES,
     "TermOrganize.App": PROJECT_NOTICES,
     "TermOrganize.Core": PROJECT_NOTICES,
     "runtimepack.Microsoft.NETCore.App.Runtime.win-x64": DOTNET_NOTICES,
     "runtimepack.Microsoft.NETCore.App.Runtime.win-arm64": DOTNET_NOTICES,
-    "runtimepack.Microsoft.Windows.SDK.NET.Ref": WINDOWS_APP_SDK_NOTICES,
+    "runtimepack.Microsoft.Windows.SDK.NET.Ref": WINDOWS_SDK_NOTICES,
 }
 
 

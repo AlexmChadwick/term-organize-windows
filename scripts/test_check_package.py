@@ -121,6 +121,24 @@ class ManifestTests(unittest.TestCase):
         with self.dependency_archive(libraries) as archive:
             package.check_dependency_notices(archive)
 
+    def test_dependency_notices_reject_substitute_licenses(self):
+        # Keep the .NET and Windows App SDK notices in every archive.
+        cases = (
+            ("System.Drawing.Common/9.0.1", "SystemDrawingCommon-LICENSE.txt"),
+            ("System.Drawing.Common/9.0.1", "SystemDrawingCommon-THIRD-PARTY-NOTICES.txt"),
+            ("Microsoft.WindowsAppSDK.Widgets/1.8.251231004", "WindowsAppSDK-Widgets-license.txt"),
+            ("runtimepack.Microsoft.Windows.SDK.NET.Ref/10.0.19041.57", "WindowsSDK-LICENSE.txt"),
+            ("runtimepack.Microsoft.Windows.SDK.NET.Ref/10.0.19041.57", "CsWinRT-LICENSE.txt"),
+        )
+        for library, filename in cases:
+            omitted = f"Licenses/{filename}"
+            runtime = library.startswith("runtimepack.")
+            libraries = {library: {"type": "runtimepack" if runtime else "package"}}
+            with self.subTest(omitted=omitted), self.dependency_archive(libraries, {omitted}) as archive:
+                with self.assertRaisesRegex(ValueError, omitted):
+                    package.check_dependency_notices(archive)
+                self.assertIn(omitted, package.SOURCE_NOTICES if runtime else package.TRANSITIVE_NOTICES)
+
     def test_dependency_notices_reject_a_new_transitive_library(self):
         libraries = {
             "Microsoft.Web.WebView2/1.0.0": {"type": "package"},
@@ -133,6 +151,8 @@ class ManifestTests(unittest.TestCase):
         libraries = {
             "Microsoft.Web.WebView2/1.0.0": {"type": "package"},
             "Microsoft.WindowsAppSDK.ML/1.0.0": {"type": "package"},
+            "Microsoft.WindowsAppSDK.Widgets/1.8.251231004": {"type": "package"},
+            "System.Drawing.Common/9.0.1": {"type": "package"},
         }
         for omitted in package.TRANSITIVE_NOTICES:
             with (
@@ -158,6 +178,8 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(output.get("TaskParameter"), "FileDefinitions")
         names = {node.text for node in target.findall(".//NoticeName")}
         self.assertEqual(names, {name.rsplit("/", 1)[1] for name in package.TRANSITIVE_NOTICES})
+        required = target.findall(".//_MissingTransitiveNotice[@Include]")
+        self.assertEqual(names, {name for node in required for name in node.attrib["Include"].split(";")})
         self.assertGreaterEqual(len(target.findall("Error")), 2)
 
     def test_license_resource_names_have_no_dotted_qualifiers(self):

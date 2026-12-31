@@ -137,7 +137,16 @@ anywhere. SF Symbols are used in the Apple interface under Apple's terms; the ap
 original vector drawing and does not use SF Symbols.
 
 The Windows build adds PdfPig (Apache-2.0, PDF text extraction), the Windows App SDK, and
-H.NotifyIcon.WinUI (MIT). The MCP server (`src/TermOrganize.Mcp`) uses the ModelContextProtocol
+H.NotifyIcon.WinUI (MIT). The `Licenses` folder includes the System.Drawing.Common license
+and third-party notices, including the Ookii.Dialogs notice (Copyright © Sven Groot, 2009).
+It also includes the license from the Windows App SDK Widgets package.
+
+The Windows SDK projection (`Microsoft.Windows.SDK.NET.Ref`) supplies `Microsoft.Windows.SDK.NET.dll`
+and `WinRT.Runtime.dll`. See `Licenses/WindowsSDK-LICENSE.txt` for the
+[Windows SDK terms](https://aka.ms/WinSDKLicenseURL) and `Licenses/CsWinRT-LICENSE.txt` for the
+[C#/WinRT](https://github.com/microsoft/CsWinRT) runtime's MIT license.
+
+The MCP server (`src/TermOrganize.Mcp`) uses the ModelContextProtocol
 C# SDK (Apache-2.0) and Microsoft.Extensions.Hosting (MIT). The SearchNEU-derived code listed
 above is the only SearchNEU code.
 The managed LZFSE decoder in `src/TermOrganize.Core/Catalog/LzfseDecoder.cs` follows the

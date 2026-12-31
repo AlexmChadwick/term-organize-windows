@@ -71,6 +71,7 @@ public sealed class WatchlistService
             item.SeatCapacity = newer.SeatCapacity;
             item.LastCheckedAt = newer.LastCheckedAt;
             item.LastNotifiedAt = newer.LastNotifiedAt;
+            item.MissingFromLastCheck = newer.MissingFromLastCheck;
             _store.UpdateWatchItem(item);
         }
     }

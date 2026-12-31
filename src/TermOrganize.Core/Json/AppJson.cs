@@ -46,6 +46,7 @@ public static class AppJson
         options.Converters.Add(new SubstitutionChangeConverter());
         options.Converters.Add(new SchedulePreferencesConverter());
         options.Converters.Add(unixDates ? new UnixDateConverter() : new IsoDateConverter());
+        if (!unixDates) options.Converters.Add(new FiniteDoubleConverter());
         options.Converters.Add(new UserDataConverter());
         options.Converters.Add(new DegreePlanConverter());
         return options;
@@ -77,9 +78,14 @@ public sealed class IsoDateConverter : JsonConverter<DateTimeOffset>
     public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         if (reader.TokenType == JsonTokenType.Number)
-            return new UnixDateConverter().Read(ref reader, typeToConvert, options);
-        var text = reader.GetString() ?? "";
-        return DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        {
+            try { return new UnixDateConverter().Read(ref reader, typeToConvert, options); }
+            catch (ArgumentOutOfRangeException error) { throw new JsonException("Timestamp out of range.", error); }
+        }
+        if (reader.TokenType == JsonTokenType.String &&
+            DateTimeOffset.TryParse(reader.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var date))
+            return date;
+        throw new JsonException("Expected an ISO date or Unix timestamp.");
     }
 
     public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options)
@@ -89,10 +95,29 @@ public sealed class IsoDateConverter : JsonConverter<DateTimeOffset>
     }
 }
 
+/// <summary>A number such as 1e400 reads as infinity, which JSON cannot write back.</summary>
+public sealed class FiniteDoubleConverter : JsonConverter<double>
+{
+    public override double Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        var read = reader.TokenType switch
+        {
+            JsonTokenType.Number => reader.TryGetDouble(out var number) ? number : double.NaN,
+            JsonTokenType.String => double.TryParse(reader.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var text) ? text : double.NaN,
+            _ => double.NaN,
+        };
+        return double.IsFinite(read) ? read : throw new JsonException("Expected a finite number.");
+    }
+
+    public override void Write(Utf8JsonWriter writer, double value, JsonSerializerOptions options) =>
+        writer.WriteNumberValue(value);
+}
+
 public sealed class UpperGuidConverter : JsonConverter<Guid>
 {
     public override Guid Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        reader.TokenType == JsonTokenType.String ? Guid.Parse(reader.GetString()!) : throw new JsonException("Expected a UUID string.");
+        reader.TokenType == JsonTokenType.String && Guid.TryParse(reader.GetString(), out var id)
+            ? id : throw new JsonException("Expected a UUID string.");
 
     public override void Write(Utf8JsonWriter writer, Guid value, JsonSerializerOptions options) =>
         writer.WriteStringValue(value.ToString("D").ToUpperInvariant());

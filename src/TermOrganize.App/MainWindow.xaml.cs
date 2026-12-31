@@ -69,12 +69,7 @@ public sealed partial class MainWindow : Window
         var queue = DispatcherQueue;
         var colors = new UISettings();
         WindowTheme = Microsoft.UI.System.ThemeSettings.CreateForWindowId(AppWindow.Id);
-        void Repaint()
-        {
-            var scheme = ContrastScheme.Current;
-            PaintChrome(Root.ActualTheme, scheme);
-            if (Host.Children.FirstOrDefault() is RoomsPage rooms) rooms.RefreshColors(scheme);
-        }
+        void Repaint() => RefreshColors(ContrastScheme.Current);
         void ColorsChanged(object sender, object args) => queue.TryEnqueue(Repaint);
         Root.ActualThemeChanged += (_, _) => Repaint();
         colors.ColorValuesChanged += ColorsChanged;
@@ -340,6 +335,12 @@ public sealed partial class MainWindow : Window
         Nav.SelectedItem = null;
         Nav.SelectedItem = selected;
         _suppressNav = false;
+    }
+
+    private void RefreshColors(ContrastScheme? scheme)
+    {
+        PaintChrome(Root.ActualTheme, scheme);
+        if (Host.Children.FirstOrDefault() is RoomsPage rooms) rooms.RefreshColors(scheme);
     }
 
     internal void PaintChrome(ElementTheme theme, ContrastScheme? scheme)

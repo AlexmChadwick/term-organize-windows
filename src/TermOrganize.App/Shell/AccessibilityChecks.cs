@@ -15,7 +15,52 @@ namespace TermOrganize;
 
 public sealed partial class MainWindow
 {
-    internal Task CheckRoomsAsync() => ((RoomsPage)Host.Children[0]).CheckFocusAsync();
+    internal Task CheckRoomsAsync(AccessibilityAudit audit)
+    {
+        var rooms = (RoomsPage)Host.Children[0];
+        var original = rooms.StatusColor;
+        return rooms.CheckFocusAsync(scheme =>
+        {
+            RefreshColors(scheme);
+            if (rooms.StatusColor != (scheme?.WindowText ?? original))
+                audit.Add("rooms", "Muted status text did not follow the contrast scheme.");
+        });
+    }
+
+    internal void CheckScheduleColors(AccessibilityAudit audit)
+    {
+        var page = (SchedulesPage)Host.Children[0];
+        var week = ((Grid)page.Content).Children.OfType<WeekCalendarView>().Single();
+        var section = new CourseSection
+        {
+            Subject = "TEST", Number = "1000", Crn = "1",
+            Meetings = [new() { Days = DaySet.Monday, Start = 600, End = 660 }],
+        };
+        week.Show([section], _ => 0, 8, 18, false);
+        var canvas = (Canvas)((ScrollViewer)week.Content).Content;
+        static Color Read(Brush brush) => ((SolidColorBrush)brush).Color;
+        (Color Grid, Color Fill, Color Stroke) Colors()
+        {
+            var card = canvas.Children.OfType<Border>().Single();
+            return (Read(canvas.Children.OfType<Line>().First().Stroke), Read(card.Background), Read(card.BorderBrush));
+        }
+
+        var original = Colors();
+        var black = Color.FromArgb(255, 0, 0, 0);
+        var white = Color.FromArgb(255, 255, 255, 255);
+        var yellow = Color.FromArgb(255, 255, 255, 0);
+        var dark = new ContrastScheme(black, yellow, white, black, black, white, yellow);
+        var light = new ContrastScheme(white, black, black, white, white, black, black);
+        foreach (var scheme in new ContrastScheme?[] { dark, light, null })
+        {
+            RefreshColors(scheme);
+            var expected = scheme is null ? original : (scheme.GrayText, scheme.ButtonFace, scheme.ButtonText);
+            var card = canvas.Children.OfType<Border>().Single();
+            if (Colors() != expected || (scheme is not null && Read(((TextBlock)card.Child).Foreground) != scheme.ButtonText))
+                audit.Add("schedules", "Calendar grid or course block did not follow the contrast scheme.");
+        }
+        ScreenshotSweep.Log("Checked Schedules calendar colors across two simulated schemes and return to normal.");
+    }
 
     // Exercise the runtime overrides as well as the theme dictionaries. In this scheme,
     // WindowText on Highlight would make both the labels and the caption glyphs disappear.
@@ -49,8 +94,9 @@ public sealed partial class MainWindow
 
 public sealed partial class RoomsPage
 {
-    // Run after the wide light capture so these interactions do not affect its screenshot.
-    internal async Task CheckFocusAsync()
+    internal Color StatusColor => ((SolidColorBrush)_status.Foreground).Color;
+
+    internal async Task CheckFocusAsync(Action<ContrastScheme?> repaint)
     {
         bool Focused(Control control) => FocusManager.GetFocusedElement(XamlRoot) == control;
         static void Invoke(Button button)
@@ -103,7 +149,7 @@ public sealed partial class RoomsPage
         _mode.SelectedIndex = 0;
         _when.SelectedIndex = 3;
         UpdateLayout();
-        CheckRoomColors(_cards[room.Id].Track, (RoomDayColumn)_calendar.Child);
+        CheckRoomColors(_cards[room.Id].Track, (RoomDayColumn)_calendar.Child, repaint);
 
         var evening = new CourseKey("TEST", "1900");
         var fixture = new RoomSchedule
@@ -147,7 +193,7 @@ public sealed partial class RoomsPage
         ScreenshotSweep.Log("Room focus, refresh, scrolling in both directions and evening course checks passed.");
     }
 
-    private void CheckRoomColors(RoomTrack track, RoomDayColumn day)
+    private void CheckRoomColors(RoomTrack track, RoomDayColumn day, Action<ContrastScheme?> repaint)
     {
         var canvas = (Canvas)((ScrollViewer)day.Content).Content;
         var grid = canvas.Children.OfType<Line>().First();
@@ -164,7 +210,7 @@ public sealed partial class RoomsPage
         card.Focus(FocusState.Keyboard);
         foreach (var scheme in new ContrastScheme?[] { dark, light, null })
         {
-            RefreshColors(scheme);
+            repaint(scheme);
             var expected = scheme is null ? original : (scheme.Highlight, scheme.GrayText, scheme.ButtonFace, scheme.ButtonText);
             if (_followNow || _calendar.Child != day || FocusManager.GetFocusedElement(XamlRoot) != card ||
                 (Marker(), Read(grid.Stroke), Read(card.Background), Read(card.BorderBrush)) != expected ||

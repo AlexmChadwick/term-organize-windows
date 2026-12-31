@@ -253,8 +253,11 @@ internal static class ScreenshotSweep
         audit.Run(root, page, context);
         var path = Path.Combine(Directory, $"{theme}-{size}-{page}.png");
         await SaveAsync(root, path);
-        if (page == "rooms" && size == "1440x900" && theme == "light")
-            await window.CheckRoomsAsync();
+        if (size == "1440x900" && theme == "light")
+        {
+            if (page == "rooms") await window.CheckRoomsAsync(audit);
+            if (page == "schedules") window.CheckScheduleColors(audit);
+        }
     }
 
     private static async Task SaveAsync(UIElement element, string path)

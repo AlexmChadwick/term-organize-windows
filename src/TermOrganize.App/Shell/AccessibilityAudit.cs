@@ -12,7 +12,7 @@ namespace TermOrganize;
 /// <summary>
 /// UI automation checks that run inside the screenshot sweep on Windows. Controls mark themselves
 /// with an AutomationId that starts with "a11y-"; the audit reads their automation peer names and
-/// IsTabStop flags. This does not exercise keyboard traversal or Narrator.
+/// IsTabStop flags and checks system focus visuals on dividers. This does not exercise keyboard traversal or Narrator.
 /// </summary>
 internal sealed class AccessibilityAudit
 {
@@ -81,7 +81,9 @@ internal sealed class AccessibilityAudit
             Add(context, $"{id} has no automation name");
         if (!fe.IsTabStop)
             Add(context, $"{id} has IsTabStop=false");
+        if (id == "a11y-pane-splitter" && !fe.UseSystemFocusVisuals)
+            Add(context, $"{id} has UseSystemFocusVisuals=false");
     }
 
-    private void Add(string context, string problem) => _problems.Add($"{context}: {problem}");
+    public void Add(string context, string problem) => _problems.Add($"{context}: {problem}");
 }

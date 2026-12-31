@@ -6,14 +6,14 @@ using System.Xml.Linq;
 
 namespace TermOrganize.Core.Tests;
 
-/// <summary>Checks the window XAML carries a high contrast story, not only light and dark dictionaries.</summary>
+/// <summary>Checks the shell resources and layout used by WinUI.</summary>
 public class HighContrastXamlTests
 {
     private static readonly XName Key = XName.Get("Key", "http://schemas.microsoft.com/winfx/2006/xaml");
     private static readonly XName Name = XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml");
 
-    private static XDocument Window([CallerFilePath] string here = "") => XDocument.Load(
-        Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "src", "TermOrganize.App", "MainWindow.xaml"));
+    private static XDocument Xaml(string file = "MainWindow.xaml", [CallerFilePath] string here = "") => XDocument.Load(
+        Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "src", "TermOrganize.App", file));
 
     private static XElement ThemeDictionary(XDocument doc, string key) =>
         doc.Descendants().FirstOrDefault(element =>
@@ -25,9 +25,24 @@ public class HighContrastXamlTests
             .Select(element => (string?)element.Attribute(Key) ?? "").ToList();
 
     [Fact]
+    public void AppResourcesPreserveFluentControlStyles()
+    {
+        var app = Xaml("App.xaml");
+        Assert.Contains(app.Descendants(), element => element.Name.LocalName == "XamlControlsResources");
+        foreach (var style in app.Descendants().Where(element =>
+            element.Name.LocalName == "Style" && element.Attribute(Key) is null))
+        {
+            var type = (string?)style.Attribute("TargetType");
+            if (type is "Button" or "CheckBox" or "RadioButton" or "ComboBox" or "TextBox"
+                or "ToggleSwitch" or "ListViewItem" or "MenuFlyoutItem")
+                Assert.Equal($"{{StaticResource Default{type}Style}}", (string?)style.Attribute("BasedOn"));
+        }
+    }
+
+    [Fact]
     public void ANavigationHighContrastDictionaryExists()
     {
-        var doc = Window();
+        var doc = Xaml();
         var highContrast = ThemeDictionary(doc, "HighContrast");
         Assert.NotEmpty(BrushKeys(highContrast));
     }
@@ -35,7 +50,7 @@ public class HighContrastXamlTests
     [Fact]
     public void HighContrastCoversEveryKeyLightAndDarkOverride()
     {
-        var doc = Window();
+        var doc = Xaml();
         var highContrast = BrushKeys(ThemeDictionary(doc, "HighContrast")).ToHashSet();
         foreach (var theme in new[] { "Light", "Dark" })
         {
@@ -47,7 +62,7 @@ public class HighContrastXamlTests
     [Fact]
     public void HighContrastBrushesComeFromTheSchemeNotHardcodedHex()
     {
-        var doc = Window();
+        var doc = Xaml();
         foreach (var brush in ThemeDictionary(doc, "HighContrast").Elements().Where(element => element.Name.LocalName == "SolidColorBrush"))
         {
             var color = (string?)brush.Attribute("Color") ?? "";
@@ -66,7 +81,7 @@ public class HighContrastXamlTests
     [InlineData("SelectedPressed", "HighlightText", "Highlight")]
     public void NavigationPairsSchemeTextWithItsOwnBackground(string state, string text, string fill)
     {
-        var brushes = ThemeDictionary(Window(), "HighContrast").Elements()
+        var brushes = ThemeDictionary(Xaml(), "HighContrast").Elements()
             .ToDictionary(element => (string)element.Attribute(Key)!, element => (string?)element.Attribute("Color"));
         Assert.Equal($"{{ThemeResource SystemColor{text}Color}}", brushes["NavigationViewItemForeground" + state]);
         Assert.Equal($"{{ThemeResource SystemColor{fill}Color}}", brushes["NavigationViewItemBackground" + state]);
@@ -75,7 +90,7 @@ public class HighContrastXamlTests
     [Fact]
     public void TheDisclaimerUsesABrushInsteadOfOpacity()
     {
-        var doc = Window();
+        var doc = Xaml();
         var disclaimer = doc.Descendants().First(element =>
             element.Name.LocalName == "TextBlock" && (string?)element.Attribute(Name) == "Disclaimer");
         Assert.Null(disclaimer.Attribute("Opacity"));
@@ -85,7 +100,7 @@ public class HighContrastXamlTests
     [Fact]
     public void TheTitleBarRowCanGrowWithScaledText()
     {
-        var doc = Window();
+        var doc = Xaml();
         var root = doc.Descendants().First(element =>
             element.Name.LocalName == "Grid" && (string?)element.Attribute(Name) == "Root");
         var firstRow = root.Descendants().First(element => element.Name.LocalName == "RowDefinition");

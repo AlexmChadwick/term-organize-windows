@@ -87,6 +87,66 @@ public sealed class CatalogRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task ReturningToTheSavedTermClearsTheWarningWithoutWritingAgain()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (term, _, _) => Task.FromResult(Snapshot(term.Code, "10001")));
+        var saved = Snapshot("202730", "20001");
+        TermCatalogCache.Save(saved);
+        Assert.True(await session.SelectAsync(saved.Term));
+        using (new FileStream(store.FilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            Assert.True(await session.SelectAsync(new Term(Code, "Summer")));
+        Assert.Contains("selected term", session.SaveWarning);
+
+        var notifications = 0;
+        session.SaveStatusChanged += () => notifications++;
+        store.DidChange = () => Assert.Fail("The saved preference should not need another write.");
+        Assert.True(await session.SelectAsync(saved.Term));
+        Assert.Equal(saved.Term.Code, session.Term!.Code);
+        Assert.Equal(saved.Term.Code, new UserDataStore(store.FilePath).Preferences.SelectedTermCode);
+        Assert.Null(session.SaveWarning);
+        Assert.Equal(1, notifications);
+    }
+
+    [Fact]
+    public async Task RetryingARecentViewLeavesTheUnsavedTermWarningVisible()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (term, _, _) => Task.FromResult(Snapshot(term.Code, "10001")));
+        store.UpdatePreferences(p => p.SelectedTermCode = "202730");
+        using (new FileStream(store.FilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.True(await session.SelectAsync(new Term(Code, "Summer")));
+            session.RecordView(Cs3000, Code);
+        }
+        Assert.Contains("selected term", session.SaveWarning);
+        Assert.Contains("recent courses", session.SaveWarning);
+        session.RecordView(Cs3000, Code);
+        Assert.DoesNotContain("recent courses", session.SaveWarning);
+        Assert.Contains("selected term", session.SaveWarning);
+        var saved = new UserDataStore(store.FilePath);
+        Assert.Equal("202730", saved.Preferences.SelectedTermCode);
+        Assert.Equal(Cs3000, Assert.Single(saved.Recents).Key);
+    }
+
+    [Fact]
+    public void ReturningToTheSavedDivisionClearsOnlyTheDivisionWarning()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        store.UpdatePreferences(p => p.CourseDivision = CourseDivision.All);
+        Directory.CreateDirectory(store.FilePath + ".tmp");
+        session.SelectDivision(CourseDivision.Grad);
+        session.RecordView(Cs3000, Code);
+        Assert.Contains("course division", session.SaveWarning);
+        Assert.Contains("recent courses", session.SaveWarning);
+        session.SelectDivision(CourseDivision.All);
+        Assert.DoesNotContain("course division", session.SaveWarning);
+        Assert.Contains("recent courses", session.SaveWarning);
+        Assert.Equal(CourseDivision.All, new UserDataStore(store.FilePath).Preferences.CourseDivision);
+    }
+
+    [Fact]
     public async Task AFailedCreditClampDoesNotTurnADownloadIntoACatalogFailure()
     {
         var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
@@ -136,6 +196,9 @@ public sealed class CatalogRecoveryTests : IDisposable
         }
         Assert.True(session.TrySave(data => data.ToggleSaved(Cs3000, Code)));
         Assert.True(new UserDataStore(store.FilePath).IsSaved(Cs3000, Code));
+        Assert.Contains("recent courses", messages.Last());
+        Assert.DoesNotContain("your changes", messages.Last());
+        session.RecordView(Cs3000, Code);
         Assert.Null(messages.Last());
     }
 

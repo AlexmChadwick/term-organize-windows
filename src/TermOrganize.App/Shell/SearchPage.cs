@@ -138,8 +138,7 @@ public sealed class SearchPage : UserControl
     {
         if (_filling) return;
         _filters.Division = division;
-        if (_session.Store.Preferences.CourseDivision != division)
-            _session.TrySave(store => store.UpdatePreferences(p => p.CourseDivision = division));
+        _session.SelectDivision(division);
         Apply();
     }
 
@@ -182,8 +181,7 @@ public sealed class SearchPage : UserControl
         _noCoreqs.IsChecked = false;
         _divisionAll.IsChecked = true;
         _filling = false;
-        if (_session.Store.Preferences.CourseDivision != CourseDivision.All)
-            _session.TrySave(store => store.UpdatePreferences(p => p.CourseDivision = CourseDivision.All));
+        _session.SelectDivision(CourseDivision.All);
         BuildMenus();
         Apply();
     }

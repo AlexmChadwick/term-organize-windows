@@ -19,8 +19,15 @@ public sealed class AppSession
     public IReadOnlyList<Term> KnownTerms { get; private set; } = [];
     public event Action? Changed;
     public event Action? SaveStatusChanged;
-    public string? SaveWarning { get; private set; }
-    private string? _failedSave;
+    private readonly Dictionary<string, string> _saveWarnings = new();
+    public string? SaveWarning
+    {
+        get
+        {
+            lock (_saveWarnings)
+                return _saveWarnings.Count == 0 ? null : string.Join("  ", _saveWarnings.Values);
+        }
+    }
     /// <summary>Increments when UserData.json is reloaded after another process writes it.</summary>
     public int ExternalDataRevision { get; private set; }
 
@@ -69,18 +76,21 @@ public sealed class AppSession
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _failedSave = subject;
-            SaveWarning = $"Could not save {subject}. {ex.Message}";
-            SaveStatusChanged?.Invoke();
+            SetSaveWarning(subject, ex.Message);
             return false;
         }
-        if (_failedSave == subject)
-        {
-            _failedSave = null;
-            SaveWarning = null;
-            SaveStatusChanged?.Invoke();
-        }
+        SetSaveWarning(subject, null);
         return true;
+    }
+
+    private void SetSaveWarning(string subject, string? error)
+    {
+        lock (_saveWarnings)
+        {
+            if (error is not null) _saveWarnings[subject] = $"Could not save {subject}. {error}";
+            else if (!_saveWarnings.Remove(subject)) return;
+        }
+        SaveStatusChanged?.Invoke();
     }
 
     internal bool TryUpdatePlan(Guid id, Action<SchedulePlan> change) =>
@@ -91,6 +101,13 @@ public sealed class AppSession
 
     internal void RecordView(CourseKey key, string termCode) =>
         TrySave(store => store.RecordView(key, termCode), "recent courses");
+
+    internal void SelectDivision(CourseDivision division) =>
+        TrySave(store =>
+        {
+            if (store.Preferences.CourseDivision != division)
+                store.UpdatePreferences(p => p.CourseDivision = division);
+        }, "the course division");
 
     internal async Task OpenWatchAsync(WatchItem item, Func<string, Task<bool>> selectTerm, Action open)
     {
@@ -106,11 +123,14 @@ public sealed class AppSession
     public async Task<bool> SelectAsync(Term term, bool force = false, Action<string>? progress = null, CancellationToken cancellationToken = default)
     {
         var selection = _catalogs.Begin(term.Code);
-        if (!force && Store.Preferences.SelectedTermCode != term.Code)
-            TrySave(store => store.UpdatePreferences(p => p.SelectedTermCode = term.Code), "the selected term");
-        if (!force && _catalogs.IndexFor(term.Code) is CatalogIndex loaded) return Publish(selection, loaded);
         if (!force)
         {
+            TrySave(store =>
+            {
+                if (store.Preferences.SelectedTermCode != term.Code)
+                    store.UpdatePreferences(p => p.SelectedTermCode = term.Code);
+            }, "the selected term");
+            if (_catalogs.IndexFor(term.Code) is CatalogIndex loaded) return Publish(selection, loaded);
             TermCatalog? disk = null;
             try { disk = TermCatalogCache.TryLoad(term.Code); }
             catch (Exception) { disk = null; }

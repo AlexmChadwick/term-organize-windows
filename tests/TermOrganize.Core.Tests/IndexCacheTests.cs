@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Term Organize contributors.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+using System.Collections.Concurrent;
+
 namespace TermOrganize.Core.Tests;
 
 /// <summary>
@@ -104,21 +106,48 @@ public class IndexCacheTests
     [Fact]
     public void StartupSuppliesItsOwnTermBeforeOtherLookupsStart()
     {
+        // Task.Run captures the caller's context even if the worker starts after Put.
+        var duringStartup = new AsyncLocal<bool> { Value = true };
+        var requests = new ConcurrentQueue<(string Code, bool DuringStartup)>();
+        using var started = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
         using var loaded = new ManualResetEventSlim();
-        var cache = new IndexCache(Index);
+        var cache = new IndexCache(code =>
+        {
+            requests.Enqueue((code, duringStartup.Value));
+            if (code == "202730")
+            {
+                started.Set();
+                if (!release.Wait(Timeout)) return null;
+            }
+            return Index(code);
+        });
         cache.Loaded += () => loaded.Set();
 
-        Assert.Null(cache.GetOrLoad("202710", out var pending, startupPending: true));
-        Assert.True(pending);
-        Assert.Null(cache.GetOrLoad("202730", out pending, startupPending: true));
-        Assert.True(pending);
+        try
+        {
+            Assert.Null(cache.GetOrLoad("202710", out var pending, startupPending: true));
+            Assert.True(pending);
+            Assert.Null(cache.GetOrLoad("202730", out pending, startupPending: true));
+            Assert.True(pending);
+            Assert.Empty(requests);
 
-        var startup = Index("202710");
-        cache.Put(startup);
-        Assert.Same(startup, cache.GetOrLoad("202710", out pending));
-        Assert.False(pending);
-        Assert.Null(cache.GetOrLoad("202730", out pending));
-        Assert.True(pending);
+            var startup = Index("202710");
+            cache.Put(startup);
+            Assert.Empty(requests);
+            Assert.Same(startup, cache.GetOrLoad("202710", out pending));
+            Assert.False(pending);
+
+            duringStartup.Value = false;
+            Assert.Null(cache.GetOrLoad("202730", out pending));
+            Assert.True(pending);
+            Assert.True(started.Wait(Timeout));
+            Assert.Equal(("202730", false), Assert.Single(requests));
+        }
+        finally
+        {
+            release.Set();
+        }
         Assert.True(loaded.Wait(Timeout));
         Assert.True(cache.TryGet("202730", out _));
     }

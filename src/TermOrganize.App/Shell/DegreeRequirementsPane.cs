@@ -93,7 +93,8 @@ internal sealed class DegreeRequirementsPane : UserControl
         try
         {
             var repository = new CourseAttributeRepository();
-            var equivalences = _session.Store.GatheredEquivalences(_session.IndexesNewestFirst());
+            var indexes = _session.IndexesNewestFirst();
+            var equivalences = _plan.GatheredEquivalences(indexes);
             var keys = new List<CourseKey>();
             var seen = new HashSet<CourseKey>();
             foreach (var key in _plan.AllCourseKeys())
@@ -102,7 +103,7 @@ internal sealed class DegreeRequirementsPane : UserControl
                 foreach (var other in equivalences.GroupOf(key))
                     if (seen.Add(other)) keys.Add(other);
             }
-            var lookups = await repository.LookupAsync(keys, _session.IndexesNewestFirst());
+            var lookups = await repository.LookupAsync(keys, indexes);
             if (generation != _generation || _plan is null) return;
             var pairs = new List<KeyValuePair<CourseKey, IEnumerable<NUPath>>>();
             foreach (var (key, lookup) in lookups)
@@ -229,7 +230,7 @@ internal sealed class DegreeRequirementsPane : UserControl
         _filling = true;
         var plan = _plan;
         var requirements = _requirements;
-        var equivalences = _session.Store.GatheredEquivalences(_session.IndexesNewestFirst());
+        var equivalences = plan.GatheredEquivalences(_session.IndexesNewestFirst());
         var audit = DegreeAudit.Run(plan, requirements, equivalences, _attributes);
         var lookup = new DegreeRequirementsLookup(
             plan,

@@ -203,15 +203,16 @@ public sealed class DegreePage : UserControl
             _terms.Children.Add(Chrome.Card(done));
         }
         _terms.Children.Add(Chrome.Body("Drag a course onto a semester, or onto another course, to reorder it."));
+        var equivalences = _plan.GatheredEquivalences(_session.IndexesNewestFirst());
         for (var termIndex = 0; termIndex < _plan.Terms.Count; termIndex++)
-            _terms.Children.Add(TermBlock(_plan.Terms[termIndex], termIndex, repeatRows));
+            _terms.Children.Add(TermBlock(_plan.Terms[termIndex], termIndex, repeatRows, equivalences));
         _terms.Children.Add(AddCourseRow());
         _terms.Children.Add(AddTermRow());
     }
 
-    private StackPanel TermBlock(DegreePlanTerm term, int termIndex, IReadOnlyDictionary<Guid, DegreePlanAnalysis.RepeatRow> repeatRows)
+    private StackPanel TermBlock(DegreePlanTerm term, int termIndex,
+        IReadOnlyDictionary<Guid, DegreePlanAnalysis.RepeatRow> repeatRows, CourseEquivalences equivalences)
     {
-        var equivalences = _session.Store.GatheredEquivalences(_session.IndexesNewestFirst());
         var block = new StackPanel { Spacing = 4 };
         block.Children.Add(new TextBlock
         {

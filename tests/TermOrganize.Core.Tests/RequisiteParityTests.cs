@@ -395,6 +395,34 @@ public class RequisiteParityTests
     }
 
     [Fact]
+    public void CrossListingsAreSharedButDeclarationsStayWithTheSelectedPlan()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"UserData-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new UserDataStore(path);
+            var primary = store.AddDegreePlan(new DegreePlan { Name = "Primary" });
+            var selected = store.AddDegreePlan(new DegreePlan { Name = "Other" });
+            var history = new CourseKey("HIST", "1225");
+            var crossListed = new CourseKey("AFCS", "1225");
+            primary.DeclareEquivalence(Cs2100, history);
+            selected.DeclareEquivalence(Ds2500, history);
+            var index = CrossListedIndex();
+
+            var coursePage = store.GatheredEquivalences([index]);
+            var degreePage = selected.GatheredEquivalences([index]);
+            Assert.True(coursePage.AreEquivalent(Cs2100, crossListed));
+            Assert.False(coursePage.AreEquivalent(Ds2500, crossListed));
+            Assert.True(degreePage.AreEquivalent(Ds2500, crossListed));
+            Assert.False(degreePage.AreEquivalent(Cs2100, crossListed));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void GatheredEquivalencesMergeDeclaredAndCrossListed()
     {
         var path = Path.Combine(Path.GetTempPath(), $"UserData-{Guid.NewGuid():N}.json");

@@ -116,6 +116,20 @@ public sealed class CatalogIndex
     public IReadOnlyList<BuildingSummary> Buildings { get; }
     public IReadOnlyList<SearchDocument> SearchDocuments { get; }
 
+    // Search helpers recompute these from static catalog data on every query otherwise.
+    private readonly Lazy<IReadOnlyDictionary<string, string[]>> _instructorWords;
+    private readonly Lazy<IReadOnlyDictionary<string, string>> _normalizedSubjectNames;
+    private readonly Lazy<HashSet<string>> _subjectCodes;
+
+    /// <summary>Display-name words per instructor, computed once per index instead of once per query.</summary>
+    public IReadOnlyDictionary<string, string[]> InstructorWordsByName => _instructorWords.Value;
+
+    /// <summary>Normalized subject names keyed by subject code, computed once per index.</summary>
+    public IReadOnlyDictionary<string, string> NormalizedSubjectNames => _normalizedSubjectNames.Value;
+
+    /// <summary>Subject codes as a set, computed once per index.</summary>
+    public ISet<string> SubjectCodes => _subjectCodes.Value;
+
     public Term Term => Catalog.Term;
     public IReadOnlyList<Course> Courses => Catalog.Courses;
 
@@ -151,6 +165,11 @@ public sealed class CatalogIndex
         InstructorsByName = instructorsByName;
         Buildings = buildings;
         SearchDocuments = documents;
+        _instructorWords = new Lazy<IReadOnlyDictionary<string, string[]>>(() =>
+            Instructors.ToDictionary(instructor => instructor.Name, instructor => SearchText.Words(instructor.DisplayName), StringComparer.Ordinal));
+        _normalizedSubjectNames = new Lazy<IReadOnlyDictionary<string, string>>(() =>
+            ActiveSubjects.ToDictionary(subject => subject.Code, subject => SearchText.Normalize(subject.Name), StringComparer.Ordinal));
+        _subjectCodes = new Lazy<HashSet<string>>(() => SubjectsByCode.Keys.ToHashSet(StringComparer.Ordinal));
     }
 
     public Course? Course(CourseKey key) => CoursesByKey.TryGetValue(key, out var course) ? course : null;

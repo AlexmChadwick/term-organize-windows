@@ -35,6 +35,7 @@ public sealed partial class MainWindow : Window
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
     private TaskbarIcon? _tray;
+    internal Microsoft.UI.System.ThemeSettings WindowTheme { get; }
 
     public MainWindow()
     {
@@ -67,7 +68,7 @@ public sealed partial class MainWindow : Window
         // Windows settings notifications can arrive off the UI thread.
         var queue = DispatcherQueue;
         var colors = new UISettings();
-        var accessibility = new AccessibilitySettings();
+        WindowTheme = Microsoft.UI.System.ThemeSettings.CreateForWindowId(AppWindow.Id);
         void Repaint()
         {
             var scheme = ContrastScheme.Current;
@@ -77,11 +78,11 @@ public sealed partial class MainWindow : Window
         void ColorsChanged(object sender, object args) => queue.TryEnqueue(Repaint);
         Root.ActualThemeChanged += (_, _) => Repaint();
         colors.ColorValuesChanged += ColorsChanged;
-        accessibility.HighContrastChanged += ColorsChanged;
+        WindowTheme.Changed += ColorsChanged;
         Closed += (_, _) =>
         {
             colors.ColorValuesChanged -= ColorsChanged;
-            accessibility.HighContrastChanged -= ColorsChanged;
+            WindowTheme.Changed -= ColorsChanged;
         };
         Activated += (_, _) => SyncCaptionSpacer();
         AppWindow.Closing += (_, args) =>

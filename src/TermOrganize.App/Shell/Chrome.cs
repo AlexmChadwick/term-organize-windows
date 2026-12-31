@@ -301,7 +301,7 @@ internal static class Chrome
     {
         get
         {
-            try { return new AccessibilitySettings().HighContrast; }
+            try { return App.Window?.WindowTheme.HighContrast ?? new AccessibilitySettings().HighContrast; }
             catch (Exception) { return false; }
         }
     }

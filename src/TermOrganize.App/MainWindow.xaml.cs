@@ -150,7 +150,7 @@ public sealed partial class MainWindow : Window
         foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
             if ((item.Tag as string) == tag) Nav.SelectedItem = item;
         if (tag == "settings") Nav.SelectedItem = Nav.SettingsItem;
-        Show(tag);
+        Show(tag, navigating: true);
     }
 
     /// <summary>
@@ -174,10 +174,11 @@ public sealed partial class MainWindow : Window
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
             : text + "  " + LegalText.UnofficialNotice;
 
-    private void Show(string tag)
+    private void Show(string tag, bool navigating = false)
     {
         _area = tag;
-        if (tag == "watch") ClearSeatAlert();
+        // A data or layout refresh can rebuild the watchlist while the window is hidden.
+        if (navigating && tag == "watch") ClearSeatAlert();
         _shownIndex = App.Session.Index;
         _shownError = App.Session.Error;
         _shownDataRevision = App.Session.ExternalDataRevision;
@@ -203,7 +204,7 @@ public sealed partial class MainWindow : Window
     {
         if (_suppressNav) return;
         if (args.IsSettingsSelected) { Show("settings"); return; }
-        if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag) Show(tag);
+        if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag) Show(tag, navigating: true);
     }
 
     private void RefreshChrome()
@@ -620,6 +621,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ScreenshotSweep.CaptureAsync(this);
+            VerifyTraySeatAlert();
             try { FinishSweep(); } catch (Exception ex) { ScreenshotSweep.Log("finish: " + ScreenshotSweep.Describe(ex)); }
             Environment.Exit(0);
         }
@@ -628,6 +630,33 @@ public sealed partial class MainWindow : Window
             ScreenshotSweep.WriteError(ex);
             try { FinishSweep(); } catch (Exception) { }
             Environment.Exit(1);
+        }
+    }
+
+    // Exercise the real WinUI text blocks. The tray popup is outside the screenshot tree.
+    private void VerifyTraySeatAlert()
+    {
+        const string alert = "Seats open";
+        Select("watch");
+        SetSeatAlert(alert);
+        _upNext.Text = "";
+        RefreshUpNext();
+        if (_upNext.Text.Length == 0 || _seatAlert.Text != alert || _seatAlert.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("The Up Next tick lost the seat alert.");
+        Show(_area);
+        if (_seatAlert.Text != alert || _seatAlert.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("A watchlist redraw cleared the seat alert.");
+        Select("watch");
+        RequireCleared();
+        SetSeatAlert(alert);
+        ShowWindow(this, null);
+        RequireCleared();
+        ScreenshotSweep.Log("Tray seat alert checks passed");
+
+        void RequireCleared()
+        {
+            if (_seatAlert.Text.Length != 0 || _seatAlert.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Opening the watchlist or window left the seat alert visible.");
         }
     }
 
@@ -939,7 +968,7 @@ public sealed partial class MainWindow : Window
         return block;
     }
 
-    private void ShowWindow(object sender, RoutedEventArgs e)
+    private void ShowWindow(object sender, RoutedEventArgs? e)
     {
         ClearSeatAlert();
         AppWindow.Show();

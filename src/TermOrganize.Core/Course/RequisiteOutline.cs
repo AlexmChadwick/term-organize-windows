@@ -90,9 +90,7 @@ public sealed class RequisiteItem : IEquatable<RequisiteItem>
 
     internal static string FormatScore(double score)
     {
-        // Matches the Swift card: the shortest round-trip decimal, rounded half-even to at
-        // most two fraction digits (0.125 reads "0.12", 2.675 reads "2.68"), trailing zeros
-        // dropped. Rounding the binary value instead would read 0.125 as "0.13".
+        // Matches Swift: shortest round-trip decimal, half-even, at most two fraction digits.
         if (decimal.TryParse(score.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
         {
             var rounded = decimal.Round(value, 2, MidpointRounding.ToEven);

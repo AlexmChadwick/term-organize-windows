@@ -218,9 +218,14 @@ public static class CatalogBuilder
         return catalog;
     }
 
-    /// <summary>Replaces the sections of one course after a per-course live refresh.</summary>
-    public static void ApplyCourseRefresh(TermCatalog catalog, CourseKey course, IReadOnlyList<BannerSection> banner)
+    /// <summary>
+    /// Replaces the sections of one course after a per-course live refresh.
+    /// An empty answer for a course with known sections is far more likely a Banner hiccup than a
+    /// cancellation, so the known sections stay and the result is false.
+    /// </summary>
+    public static bool ApplyCourseRefresh(TermCatalog catalog, CourseKey course, IReadOnlyList<BannerSection> banner)
     {
+        if (banner.Count == 0 && catalog.Sections.Any(section => section.CourseKey == course)) return false;
         var previous = new Dictionary<string, CourseSection>(StringComparer.Ordinal);
         foreach (var section in catalog.Sections.Where(section => section.CourseKey == course))
             previous.TryAdd(section.Crn, section);
@@ -249,6 +254,7 @@ public static class CatalogBuilder
                 listed.DefaultCredits = stub.DefaultCredits;
             }
         }
+        return true;
     }
 
     /// <summary>

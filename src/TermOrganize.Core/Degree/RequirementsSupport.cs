@@ -107,10 +107,10 @@ public sealed class DegreeRequirementsContext
     public string? RequirementNote(DegreePlanCourse course, DegreePlanTerm? semester)
     {
         if (course.Key is not CourseKey key || Audit is null || Requirements is null) return null;
-        var result = Audit.RuleCounting(key);
+        var result = Audit.RuleResults.FirstOrDefault(rule => rule.Used.Any(item => item.RowId == course.Id));
         if (result is null) return null;
-        var use = result.Used.FirstOrDefault(item => item.Key == key);
-        if (use is null || use.Semester != semester?.Name || use.Credits != course.Credits) return null;
+        var use = result.Used.First(item => item.RowId == course.Id);
+        if (use.Key != key || use.Semester != semester?.Name || use.Credits != course.Credits) return null;
         if (result.Rule.DegreeIsGeneralElectives()) return "Counts as a general elective";
         var name = Requirements.DegreeCountingName(result.Rule.Id, key) ?? result.Rule.DisplayLabel;
         if (use.BySubstitution) return $"Counts toward {name} by substitution";
@@ -392,7 +392,8 @@ internal static class DegreePlanCopies
     }
 
     private static void AppendCourse(StringBuilder builder, DegreePlanCourse course, string? semester) =>
-        builder.Append(semester).Append(' ').Append(course.Key).Append(' ').Append(course.Credits).Append(' ').Append(course.Title).Append('\n');
+        builder.Append(course.Id).Append(' ').Append(course.SelectedCrn).Append(' ')
+            .Append(semester).Append(' ').Append(course.Key).Append(' ').Append(course.Credits).Append(' ').Append(course.Title).Append('\n');
 }
 
 public static class ProgramRequirementsNaming
@@ -654,6 +655,7 @@ public sealed class DegreePlanCourseChoice : IEquatable<DegreePlanCourseChoice>
         SemesterShortName = semesterShortName;
     }
 
+    internal Guid? RowId { get; init; }
     public CourseKey Key { get; }
     public string Title { get; }
     public double Credits { get; }
@@ -698,14 +700,14 @@ public static class DegreePlanRequirementInfo
         foreach (var course in plan.Completed)
         {
             if (course.Key is not CourseKey key || !seen.Add(key)) continue;
-            choices.Add(new DegreePlanCourseChoice(key, course.Title, course.Credits));
+            choices.Add(new DegreePlanCourseChoice(key, course.Title, course.Credits) { RowId = course.Id });
         }
         foreach (var term in plan.Terms)
         {
             foreach (var course in term.Courses)
             {
                 if (course.Key is not CourseKey key || !seen.Add(key)) continue;
-                choices.Add(new DegreePlanCourseChoice(key, course.Title, course.Credits, term.Name, term.ShortName));
+                choices.Add(new DegreePlanCourseChoice(key, course.Title, course.Credits, term.Name, term.ShortName) { RowId = course.Id });
             }
         }
         return choices;

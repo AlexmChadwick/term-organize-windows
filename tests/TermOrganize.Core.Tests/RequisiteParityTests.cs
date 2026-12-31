@@ -276,6 +276,21 @@ public class RequisiteParityTests
 
     // MARK: - Minimum score text
 
+    [Fact]
+    public void DisplayNormalizationKeepsDistinctScoresThatRoundToTheSameText()
+    {
+        var first = Requisite.Test("Placement", 2.675);
+        var second = Requisite.Test("Placement", 2.68);
+        var tree = Requisite.Or(first, Requisite.Or(second, first));
+        var expected = Requisite.Or(first, second);
+
+        Assert.Equal(expected, tree.NormalizedForDisplay());
+        Assert.Equal(expected, RequisiteDisplay.NormalizedForDisplay(tree));
+        var items = RequisiteNode.Create(tree, _ => true, _ => (false, null))!.AllItems();
+        Assert.Equal(2, items.Count);
+        Assert.All(items, item => Assert.Equal("2.68", item.ScoreText));
+    }
+
     [Theory]
     [InlineData("Placement in SPNS 1101", 1101.0, null)]
     [InlineData("Math Placement", 85.5, "85.5")]

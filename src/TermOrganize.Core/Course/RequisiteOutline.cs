@@ -14,6 +14,16 @@ using System.Globalization;
 
 namespace TermOrganize.Core;
 
+public static class RequisiteDisplay
+{
+    /// <summary>
+    /// The requisite as the course page reads it. A group of one becomes that one,
+    /// an "and" inside an "and" (or an "or" inside an "or") merges, and a repeated
+    /// alternative is kept once. Null when nothing is left.
+    /// </summary>
+    public static Requisite? NormalizedForDisplay(this Requisite requisite) => requisite.NormalizedForDisplay();
+}
+
 /// <summary>A course or a placement test, with what the card needs to draw it.</summary>
 public sealed class RequisiteItem : IEquatable<RequisiteItem>
 {

@@ -10,6 +10,26 @@ public class VariableCreditTests
 {
     static readonly CourseKey Readings = new("CS", "8982");
 
+    [Theory]
+    [InlineData(0, 8, 0, 0)]
+    [InlineData(8, 0, 0, 0)]
+    [InlineData(8, 0, -1, 0)]
+    [InlineData(8, 0, 10, 8)]
+    public void DegreeAndScheduleEditorsReopenWithSavedCredits(double low, double high, double saved, double expected)
+    {
+        static T Reload<T>(T row) => JsonSerializer.Deserialize<T>(
+            JsonSerializer.Serialize(row, AppJson.UserData), AppJson.UserData)!;
+
+        var course = new Course { MinCredits = low, MaxCredits = high, DefaultCredits = 4 };
+        var span = VariableCredits.Of(course);
+        var degree = Reload(new DegreePlanCourse(Readings, "Readings", saved));
+        var schedule = Reload(new PlanCourse { Key = Readings, Credits = saved });
+        Assert.Equal((0d, 8d, expected), span.EditorValues(degree.Credits));
+        Assert.Equal((0d, 8d, expected), span.EditorValues(schedule.Credits));
+        var legacy = Reload(new PlanCourse { Key = Readings });
+        Assert.Equal((0d, 8d, 4d), span.EditorValues(legacy.Credits));
+    }
+
     [Fact]
     public void DefaultIsFourWhenItSitsInsideTheRange()
     {
@@ -106,6 +126,7 @@ public class VariableCreditTests
             var degree = store.AddDegreePlan(new DegreePlan
             {
                 Name = "Scratch",
+                Completed = [new DegreePlanCourse(Readings, "Readings", 0)],
                 Terms = [new DegreePlanTerm
                 {
                     Season = PlanSeason.Spring,
@@ -127,6 +148,7 @@ public class VariableCreditTests
             var narrower = new Course { Subject = "CS", Number = "8982", MinCredits = 2, MaxCredits = 4, DefaultCredits = 4 };
             VariableCredits.ClampStored(migrated, _ => narrower);
             var clamped = new UserDataStore(path);
+            Assert.Equal(0, clamped.DegreePlan(degree.Id)!.Completed.Single().Credits);
             Assert.Equal(4, clamped.Plan(schedule.Id)!.Courses.Single().Credits);
             Assert.Equal(4, clamped.DegreePlan(degree.Id)!.Terms.Single().Courses.Single().Credits);
         }
@@ -173,6 +195,120 @@ public class VariableCreditTests
         var high = new DegreePlanCourse(Readings, "Readings", 8);
         Assert.True(VariableCredits.Fill(high, catalog.Courses[0]));
         Assert.Equal(4, high.Credits);
+    }
+
+    [Theory]
+    [InlineData(1.2, 4.8, 4.9, 2, 10, 4)]
+    [InlineData(4.8, 1.2, 3.5, 4, 0, 2)]
+    [InlineData(1.25, 1.75, 1.5, 1.25, 1.7, 1.75)]
+    [InlineData(0.5, 0.5, 0.5, 0.5, 1, 0.5)]
+    [InlineData(8, 1, 10, 1, 2.5, 3)]
+    public void ChoicesStayInsideFractionalAndReversedBounds(
+        double low, double high, double hours, double start, double requested, double expected)
+    {
+        var span = VariableCredits.FromBanner(hours, low, high);
+        Assert.Equal(start, span.Starting);
+        Assert.Equal(expected, span.Clamp(requested));
+        Assert.True(span.Fits(start));
+        Assert.True(span.Fits(expected));
+    }
+
+    [Fact]
+    public void ExplicitValuesRespectFixedFractionsAndWholeVariableBounds()
+    {
+        var course = new Course { MinCredits = 0.5, MaxCredits = 0.5 };
+        Assert.True(VariableCredits.TryResolve(course, 0.5, out var fixedValue, out _));
+        Assert.Equal(0.5, fixedValue);
+        Assert.False(VariableCredits.TryResolve(course, 1, out _, out _));
+        Assert.False(VariableCredits.TrySet(course, 0.5, out _, out _));
+
+        course.MinCredits = 4.8;
+        course.MaxCredits = 1.2;
+        Assert.Equal("Credits: 4 (1.2 to 4.8)", VariableCredits.Caption(8, VariableCredits.Of(course)));
+        Assert.True(VariableCredits.TrySet(course, 2, out var chosen, out _));
+        Assert.Equal(2, chosen);
+        Assert.True(VariableCredits.TryResolve(course, 4, out _, out _));
+        foreach (var invalid in new[] { 1, 1.2, 2.0000001, 4.8, 5, double.NaN, double.PositiveInfinity })
+        {
+            Assert.False(VariableCredits.TrySet(course, invalid, out _, out _));
+            Assert.False(VariableCredits.TryResolve(course, invalid, out _, out _));
+        }
+        course.MinCredits = 1.8;
+        Assert.False(VariableCredits.TrySet(course, 1, out _, out var error));
+        Assert.Contains("no whole-credit value", error);
+    }
+
+    [Fact]
+    public void AChosenZeroSurvivesSyncAndRefreshIndependentlyOfAnotherCopy()
+    {
+        var course = ReadingsCourse();
+        course.MinCredits = 0;
+        var first = new DegreePlanCourse(Readings, "Readings", 0);
+        var second = new DegreePlanCourse(Readings, "Readings", 3);
+        var schedule = new SchedulePlan { Courses = [new() { Key = Readings, Credits = 6 }] };
+        DegreePlanSchedule.SyncRows(schedule, [first, second]);
+        Assert.Equal([0d, 3d], schedule.Courses.Select(row => row.Credits));
+        Assert.Equal(0, VariableCredits.Exact(course, schedule.Courses[0].Credits));
+        Assert.Equal(4, VariableCredits.Exact(course, null));
+        Assert.False(VariableCredits.Fill(first, course));
+        Assert.False(VariableCredits.Fill(schedule.Courses[0], course));
+
+        course.MinCredits = 1;
+        Assert.True(VariableCredits.Fill(first, course));
+        Assert.Equal(1, first.Credits);
+        Assert.True(VariableCredits.Fill(schedule.Courses[0], course));
+        Assert.Equal(1, schedule.Courses[0].Credits);
+        Assert.False(VariableCredits.Fill(second, course));
+    }
+
+    // An empty low and high mean the term has no catalog.
+    [Theory]
+    [InlineData(null, null, 0d, 0d, 0d)]
+    [InlineData(null, null, 3d, 3d, 3d)]
+    [InlineData(null, null, null, 4d, 6d)]
+    [InlineData(0d, 8d, 0d, 0d, 0d)]
+    [InlineData(0d, 8d, null, 4d, 6d)]
+    [InlineData(1d, 8d, 0d, 1d, 1d)]
+    [InlineData(1d, 8d, 10d, 8d, 8d)]
+    [InlineData(4d, 4d, 0d, 4d, 4d)]
+    public void DraftKeepsSavedScheduleCreditsOnNewAndMatchedRows(
+        double? low, double? high, double? saved, double added, double matched)
+    {
+        CatalogIndex? index = null;
+        if (low is double from && high is double to)
+        {
+            var course = ReadingsCourse();
+            course.MinCredits = from;
+            course.MaxCredits = to;
+            index = Index(course);
+        }
+        var schedule = new SchedulePlan
+        {
+            TermCode = "202730",
+            IsPrimary = true,
+            Courses = [new PlanCourse { Key = Readings, Credits = saved }],
+        };
+        var when = new DateTimeOffset(2026, 10, 1, 16, 0, 0, TimeSpan.Zero);
+        double Draft(DegreePlan? source)
+        {
+            var draft = DegreePlanAutofill.NewDegreePlanDraft("Next", source, [schedule], _ => index, when);
+            return Assert.Single(draft.Terms.SelectMany(term => term.Courses).Concat(draft.Completed)).Credits;
+        }
+
+        Assert.Equal(added, Draft(null));
+
+        var planned = new DegreePlan
+        {
+            Terms = [new DegreePlanTerm
+            {
+                Season = PlanSeason.Spring,
+                Year = 2027,
+                Courses = [new DegreePlanCourse(Readings, "Readings", 6)],
+            }],
+        };
+        Assert.Equal(matched, Draft(planned));
+        Assert.Equal(6, planned.Terms.Single().Courses.Single().Credits);
+        Assert.Equal(matched, Draft(new DegreePlan { Completed = [new DegreePlanCourse(Readings, "Readings", 6)] }));
     }
 
     static Course ReadingsCourse() => new()

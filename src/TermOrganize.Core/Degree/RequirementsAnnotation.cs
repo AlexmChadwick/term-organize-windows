@@ -81,9 +81,9 @@ public sealed class DegreeRequirementsLookup
     private readonly HashSet<CourseKey> _planKeys;
     private readonly IReadOnlyDictionary<CourseKey, DegreeCourseLookup> _infoStates;
     private readonly Dictionary<CourseKey, (string RuleId, DegreeAudit.CourseUse Use)> _countedBy;
-    private readonly Dictionary<CourseKey, string> _inProgressHints;
-    private readonly Dictionary<CourseKey, string> _completedHints;
+    private readonly Dictionary<(CourseKey Key, Guid? RowId), DegreeCourseStatus> _scheduleHints;
     private readonly HashSet<string> _semestersInSession;
+    private readonly Dictionary<string, string> _semesterShortNames;
     private readonly Func<CourseKey, Course?> _bannerCourse;
 
     public ProgramRequirements Requirements { get; }
@@ -119,23 +119,23 @@ public sealed class DegreeRequirementsLookup
         }
 
         var moment = now ?? DateTimeOffset.Now;
-        var inProgress = new Dictionary<CourseKey, string>();
-        var completed = new Dictionary<CourseKey, (string Name, DateTimeOffset End)>();
+        var hints = new Dictionary<(CourseKey Key, Guid? RowId), (string Name, DateTimeOffset End)>();
         foreach (var schedule in schedulePlans.Where(item => item.IsPrimary))
         {
             var window = TermCalendar.ApproximateWindow(schedule.TermCode);
-            if (window is null) continue;
+            if (window is null || moment < window.Value.Start) continue;
             var name = termName(schedule.TermCode);
             foreach (var course in schedule.Courses)
             {
-                if (moment >= window.Value.Start && moment <= window.Value.End)
-                    inProgress[course.Key] = name;
-                else if (window.Value.End < moment && (!completed.TryGetValue(course.Key, out var prior) || prior.End < window.Value.End))
-                    completed[course.Key] = (name, window.Value.End);
+                var attempt = (course.Key, course.DegreeRowId);
+                if (!hints.TryGetValue(attempt, out var prior) || prior.End < window.Value.End)
+                    hints[attempt] = (name, window.Value.End);
             }
         }
-        _inProgressHints = inProgress;
-        _completedHints = completed.ToDictionary(pair => pair.Key, pair => pair.Value.Name);
+        _scheduleHints = hints.ToDictionary(pair => pair.Key, pair => moment <= pair.Value.End
+            ? (DegreeCourseStatus)new DegreeCourseStatus.InProgress(pair.Value.Name)
+            : new DegreeCourseStatus.Completed(pair.Value.Name));
+        _semesterShortNames = plan.DegreeSemesterShortNames();
         _semestersInSession = plan.Terms
             .Where(term =>
             {
@@ -149,16 +149,22 @@ public sealed class DegreeRequirementsLookup
     public DegreeCourseStatus StatusOf(CourseKey key)
     {
         if (!_choices.TryGetValue(key, out var choice)) return DegreeCourseStatus.NotInPlan.Instance;
-        if (choice.Semester is string semester)
+        return StatusOf(key, choice.Semester, choice.RowId);
+    }
+
+    private DegreeCourseStatus StatusOf(CourseKey key, string? semester, Guid? rowId)
+    {
+        if (semester is not null)
         {
-            var name = choice.SemesterShortName ?? semester;
+            var name = _semesterShortNames.GetValueOrDefault(semester, semester);
             return _semestersInSession.Contains(semester)
                 ? new DegreeCourseStatus.InProgress(name)
                 : new DegreeCourseStatus.Planned(name);
         }
-        if (_inProgressHints.TryGetValue(key, out var term)) return new DegreeCourseStatus.InProgress(term);
-        _completedHints.TryGetValue(key, out var completed);
-        return new DegreeCourseStatus.Completed(completed);
+        // Older schedules have no degree row link. Only those hints can apply by course alone.
+        return _scheduleHints.GetValueOrDefault((key, rowId))
+            ?? _scheduleHints.GetValueOrDefault((key, null))
+            ?? new DegreeCourseStatus.Completed(Term: null);
     }
 
     /// <summary>The catalog's title, else Banner's, else the plan's.</summary>
@@ -178,7 +184,9 @@ public sealed class DegreeRequirementsLookup
         if (_choices.TryGetValue(key, out var choice) && choice.Credits > 0) return choice.Credits;
         var banner = _bannerCourse(key);
         if (banner is not null) return banner.StartingCredits;
-        if (_infoStates.TryGetValue(key, out var state) && state.Info?.MaxCredits is double max) return max;
+        if (_infoStates.TryGetValue(key, out var state) && state.Info is CourseInfo info &&
+            (info.MinCredits ?? info.MaxCredits) is double low)
+            return VariableCredits.FromBanner(null, low, info.MaxCredits).Starting;
         return _choices.TryGetValue(key, out choice) ? choice.Credits : null;
     }
 
@@ -227,7 +235,7 @@ public sealed class DegreeRequirementsLookup
             {
                 return new DegreeCourseRowInfo
                 {
-                    Status = StatusOf(use.Key),
+                    Status = StatusOf(use.Key, use.Semester, use.RowId),
                     IsCountedHere = true,
                     BySubstitution = use.BySubstitution,
                     Caption = $"Via {use.Key} ({use.CountsAsLabel ?? $"counts as {key}"})",
@@ -235,7 +243,7 @@ public sealed class DegreeRequirementsLookup
             }
             return new DegreeCourseRowInfo
             {
-                Status = StatusOf(key),
+                Status = StatusOf(use.Key, use.Semester, use.RowId),
                 IsCountedHere = true,
                 BySubstitution = use.BySubstitution,
                 Caption = use.Satisfies is CourseKey named ? $"Counts as {named}" : null,

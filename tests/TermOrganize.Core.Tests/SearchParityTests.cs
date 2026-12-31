@@ -86,6 +86,8 @@ public class SearchParityTests
     [InlineData("A1234", false)]
     [InlineData("01234", true)]
     [InlineData("1234\u00B2", true)]
+    [InlineData("1234\U0001D7CE", true)]
+    [InlineData("123\U0001D7CE", false)]
     public void CrnGuardChecksLengthAndNumbersEvenForIndexedKeys(string crn, bool matches)
     {
         var index = IndexOf((crn, "Stat, Robin"));
@@ -96,6 +98,7 @@ public class SearchParityTests
     [Theory]
     [InlineData("01234")]
     [InlineData("1234\u00B2")]
+    [InlineData("1234\U0001D7CE")]
     public void AllNumberQueriesSkipProfessorsWithAMatchingPrefix(string query)
     {
         var index = IndexOf(("54321", $"{query}x, Pat"));
@@ -108,11 +111,34 @@ public class SearchParityTests
     public void ProfessorHitOutsideTheBasicPlaneOpensWithItsOriginalIdentity()
     {
         const string name = "\U00020BB7\u7530, Hana";
-        var hit = Assert.Single(SearchEngine.Search("hana", IndexOf(("23456", name))).Instructors);
+        var index = IndexOf(("23456", name));
+        var surname = SearchEngine.Search("\U00020BB7\u7530", index);
+        var hit = Assert.Single(surname.Instructors);
+        Assert.Same(Assert.Single(SearchEngine.Search("hana", index).Instructors), hit);
+        Assert.Equal("23456", Assert.Single(hit.Crns));
+        Assert.Equal("Taught by Hana \U00020BB7\u7530", Assert.Single(surname.Results).MatchNote);
         var entry = ProfessorDirectoryEntry.FromSummary(hit);
         Assert.Equal(name, entry.Id);
         Assert.Equal("Hana \U00020BB7\u7530", entry.DisplayName);
         Assert.Equal("\U00020BB7", entry.Letter);
+
+        var initial = SearchEngine.Search("\U00020BB7", index);
+        Assert.Empty(initial.Instructors);
+        Assert.Empty(initial.Results);
+        Assert.Empty(SearchEngine.Search("\U00020BB7 hana", index).Instructors);
+    }
+
+    [Fact]
+    public void SupplementaryLettersFoldAndCountAsOneCharacterInTitleMatches()
+    {
+        Assert.Equal("\U00010428", SearchText.Normalize("\U00010400"));
+        Assert.Equal(1, SearchText.EditDistance("ab\U00020BB7d", "abcd", 1));
+        var index = CatalogIndex.Build(new TermCatalog
+        {
+            Courses = [new Course { Subject = "CS", Number = "1000", Title = "Ab\U00020BB7def" }],
+        });
+        Assert.Single(SearchEngine.Search("abcd", index).Results);
+        Assert.Empty(SearchEngine.Search("ax\U00020BB7", index).Results);
     }
 
     [Theory]

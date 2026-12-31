@@ -233,7 +233,7 @@ public sealed class SearchDocument
         SubjectWords = SearchText.Words(subjectName);
         InstructorNames = instructorNames.ToArray();
         InstructorWords = instructorNames.SelectMany(SearchText.Words).ToArray();
-        DescriptionWords = SearchText.Words(course.Description).Where(w => w.Length >= 3).ToHashSet(StringComparer.Ordinal);
+        DescriptionWords = SearchText.Words(course.Description).Where(w => SearchText.CharacterCount(w) >= 3).ToHashSet(StringComparer.Ordinal);
         TopicWords = sectionTitles.SelectMany(SearchText.Words).ToArray();
         NupathShorts = course.Nupaths.Select(p => p.Short().ToLowerInvariant()).ToHashSet(StringComparer.Ordinal);
     }
@@ -262,17 +262,21 @@ public static class SearchText
 
     public static string Normalize(string text)
     {
-        var folded = Fold(text);
+        var folded = text.Normalize(NormalizationForm.FormD).ToLowerInvariant();
         var builder = new StringBuilder(folded.Length);
         var lastWasSpace = true;
-        foreach (var ch in folded)
+        foreach (var rune in folded.EnumerateRunes())
         {
-            if (char.IsLetter(ch) || char.IsNumber(ch))
+            if (Rune.GetUnicodeCategory(rune) == UnicodeCategory.NonSpacingMark) continue;
+            if (Rune.IsLetter(rune) || Rune.IsNumber(rune))
             {
-                builder.Append(ch);
+                // Swift case folding expands sharp S, including in instructor names.
+                if (rune.Value is 'ß' or 'ẞ') builder.Append("ss");
+                else if (rune.IsBmp) builder.Append((char)rune.Value);
+                else builder.Append(rune.ToString());
                 lastWasSpace = false;
             }
-            else if (ch == '&')
+            else if (rune.Value == '&')
             {
                 if (!lastWasSpace) builder.Append(' ');
                 builder.Append("and ");
@@ -299,8 +303,32 @@ public static class SearchText
     public static string[] Words(string text) =>
         Normalize(text).Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
+    // Swift counts extended grapheme clusters. Most catalog words are ASCII.
+    internal static int CharacterCount(string text)
+    {
+        if (Ascii.IsValid(text)) return text.Length;
+        var count = 0;
+        for (var i = 0; i < text.Length; i += StringInfo.GetNextTextElementLength(text, i)) count++;
+        return count;
+    }
+
+    internal static bool IsNumber(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+            if (!Rune.IsNumber(rune)) return false;
+        return text.Length > 0;
+    }
+
     /// <summary>Damerau-free Levenshtein distance capped at <paramref name="limit"/> (returns limit + 1 when exceeded).</summary>
-    public static int EditDistance(string a, string b, int limit)
+    public static int EditDistance(string a, string b, int limit) =>
+        Ascii.IsValid(a) && Ascii.IsValid(b)
+            ? Distance<char>(a, b, limit)
+            : Distance<string>(Characters(a), Characters(b), limit);
+
+    private static string[] Characters(string text) =>
+        StringInfo.ParseCombiningCharacters(text).Select(i => StringInfo.GetNextTextElement(text, i)).ToArray();
+
+    private static int Distance<T>(ReadOnlySpan<T> a, ReadOnlySpan<T> b, int limit) where T : IEquatable<T>
     {
         if (a.Length == 0 || b.Length == 0) return Math.Max(a.Length, b.Length);
         if (Math.Abs(a.Length - b.Length) > limit) return limit + 1;
@@ -313,7 +341,7 @@ public static class SearchText
             var rowMin = curr[0];
             for (var j = 1; j <= b.Length; j++)
             {
-                var cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                var cost = a[i - 1].Equals(b[j - 1]) ? 0 : 1;
                 curr[j] = Math.Min(Math.Min(prev[j] + 1, curr[j - 1] + 1), prev[j - 1] + cost);
                 rowMin = Math.Min(rowMin, curr[j]);
             }
@@ -323,18 +351,15 @@ public static class SearchText
         return prev[b.Length];
     }
 
-    private static string Fold(string text)
+    internal static bool FuzzyMatch(string word, string token, int limit)
     {
-        var decomposed = text.Normalize(NormalizationForm.FormD);
-        var builder = new StringBuilder(decomposed.Length);
-        foreach (var ch in decomposed)
-        {
-            if (CharUnicodeInfo.GetUnicodeCategory(ch) == UnicodeCategory.NonSpacingMark) continue;
-            // Swift case folding expands sharp S, including in instructor names.
-            if (ch is 'ß' or 'ẞ') builder.Append("ss");
-            else builder.Append(char.ToLowerInvariant(ch));
-        }
-        return builder.ToString();
+        static bool Matches<T>(ReadOnlySpan<T> title, ReadOnlySpan<T> query, int limit) where T : IEquatable<T> =>
+            Distance(title, query, limit) <= limit ||
+            (title.Length > query.Length && Distance(title[..query.Length], query, 1) <= 1);
+
+        return Ascii.IsValid(word) && Ascii.IsValid(token)
+            ? Matches<char>(word, token, limit)
+            : Matches<string>(Characters(word), Characters(token), limit);
     }
 }
 
@@ -361,7 +386,7 @@ public static class SearchEngine
             return CatalogIndex.MakeStats(index.Sections(course.Key).Where(filters.Matches).ToList());
         }
 
-        if (text.Length == 5 && text.All(char.IsNumber) && index.Section(text) is CourseSection section)
+        if (SearchText.CharacterCount(text) == 5 && SearchText.IsNumber(text) && index.Section(text) is CourseSection section)
             response.CrnMatch = section;
 
         if (text.Length == 0)
@@ -382,15 +407,16 @@ public static class SearchEngine
         var tokens = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
         if (tokens.Length == 0) return response;
 
+        var allowSubjectPrefix = SearchText.CharacterCount(rawNormalized) >= 4;
         response.Subjects = index.ActiveSubjects.Where(subject =>
         {
             var name = SearchText.Normalize(subject.Name);
             return subject.Code.ToLowerInvariant() == rawNormalized || name == rawNormalized || name == normalized
-                || (rawNormalized.Length >= 4 && name.StartsWith(rawNormalized, StringComparison.Ordinal));
+                || (allowSubjectPrefix && name.StartsWith(rawNormalized, StringComparison.Ordinal));
         }).ToList();
 
         var rawTokens = rawNormalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (rawTokens.Length > 0 && rawTokens.All(t => t.Length >= 2) && !rawTokens.All(t => t.All(char.IsNumber)))
+        if (rawTokens.Length > 0 && rawTokens.All(t => SearchText.CharacterCount(t) >= 2) && !rawTokens.All(SearchText.IsNumber))
         {
             response.Instructors = index.Instructors.Where(instructor =>
             {
@@ -412,7 +438,7 @@ public static class SearchEngine
                 if (parsed.Number.Length == 0) score = 600 - doc.Key.NumericValue / 100.0;
                 else if (doc.NumberLower == parsed.Number) score = 2000;
                 else if (doc.NumberLower.StartsWith(parsed.Number, StringComparison.Ordinal))
-                    score = 1200 - (doc.NumberLower.Length - parsed.Number.Length);
+                    score = 1200 - (SearchText.CharacterCount(doc.NumberLower) - SearchText.CharacterCount(parsed.Number));
                 else continue;
             }
             else
@@ -435,16 +461,18 @@ public static class SearchEngine
     private static (string Subject, string Number)? ParseCourseCode(string normalized, IReadOnlyDictionary<string, Subject> subjects)
     {
         var compact = normalized.Replace(" ", "", StringComparison.Ordinal);
-        var letters = 0;
-        while (letters < compact.Length && char.IsLetter(compact[letters])) letters++;
-        if (letters is < 2 or > 5) return null;
-        var subject = compact[..letters].ToUpperInvariant();
-        if (!subjects.ContainsKey(subject)) return null;
-        var rest = compact[letters..];
-        if (rest.Length > 4 || !rest.All(ch => char.IsNumber(ch) || char.IsLetter(ch))) return null;
-        if (rest.Length == 0) return normalized == compact[..letters] ? (compact[..letters], "") : null;
-        if (!char.IsNumber(rest[0])) return null;
-        return (compact[..letters], rest);
+        // Normalization leaves only letters and numbers after removing spaces.
+        var offset = 0;
+        foreach (var rune in compact.EnumerateRunes())
+        {
+            if (!Rune.IsLetter(rune)) break;
+            offset += rune.Utf16SequenceLength;
+        }
+        var subject = compact[..offset];
+        if (SearchText.CharacterCount(subject) is < 2 or > 5 || !subjects.ContainsKey(subject.ToUpperInvariant())) return null;
+        var rest = compact[offset..];
+        if (SearchText.CharacterCount(rest) > 4 || (rest.Length == 0 && normalized != subject)) return null;
+        return (subject, rest);
     }
 
     private static (double Score, string? Note)? ScoreTokens(string[] tokens, string phrase, SearchDocument doc)
@@ -456,45 +484,45 @@ public static class SearchEngine
         var wantsIntro = tokens.Any(t => t is "intro" or "introduction" or "introductory");
         foreach (var token in meaningful.Length == 0 ? tokens : meaningful)
         {
+            var length = SearchText.CharacterCount(token);
             double best = 0;
             string? bestNote = null;
             if (token == doc.SubjectLower) best = Math.Max(best, 50);
             if (token == doc.NumberLower) best = Math.Max(best, 60);
-            else if (token.All(char.IsNumber) && doc.NumberLower.StartsWith(token, StringComparison.Ordinal)) best = Math.Max(best, 30);
+            else if (SearchText.IsNumber(token) && doc.NumberLower.StartsWith(token, StringComparison.Ordinal)) best = Math.Max(best, 30);
             if (doc.TitleWords.Contains(token))
             {
                 best = Math.Max(best, 40);
                 titleHits++;
             }
-            else if (token.Length >= 2 && doc.TitleWords.Any(word => word.StartsWith(token, StringComparison.Ordinal)))
+            else if (length >= 2 && doc.TitleWords.Any(word => word.StartsWith(token, StringComparison.Ordinal)))
             {
                 best = Math.Max(best, 28);
                 titleHits++;
             }
             if (doc.SubjectWords.Any(word => word.StartsWith(token, StringComparison.Ordinal)))
-                best = Math.Max(best, token.Length >= 3 ? 20 : 8);
+                best = Math.Max(best, length >= 3 ? 20 : 8);
             if (doc.NupathShorts.Contains(token)) best = Math.Max(best, 15);
-            if (best == 0 && token.Length >= 2 && doc.TopicWords.Any(word => word.StartsWith(token, StringComparison.Ordinal)))
+            if (best == 0 && length >= 2 && doc.TopicWords.Any(word => word.StartsWith(token, StringComparison.Ordinal)))
             {
                 best = 24;
                 bestNote = "Topic match";
             }
-            if (best == 0 && token.Length >= 2 && doc.InstructorWords.Any(word => word.StartsWith(token, StringComparison.Ordinal)))
+            if (best == 0 && length >= 2 && doc.InstructorWords.Any(word => word.StartsWith(token, StringComparison.Ordinal)))
             {
                 best = 22;
                 var name = doc.InstructorNames.FirstOrDefault(n => SearchText.Words(n).Any(w => w.StartsWith(token, StringComparison.Ordinal)));
                 if (name is not null) bestNote = $"Taught by {name}";
             }
-            if (best == 0 && token.Length >= 3 && (doc.DescriptionWords.Contains(token) || (token.Length >= 5 && doc.DescriptionWords.Any(w => w.StartsWith(token, StringComparison.Ordinal)))))
+            if (best == 0 && length >= 3 && (doc.DescriptionWords.Contains(token) || (length >= 5 && doc.DescriptionWords.Any(w => w.StartsWith(token, StringComparison.Ordinal)))))
             {
                 best = 6;
                 bestNote = $"Description mentions \u201C{token}\u201D";
             }
-            if (best == 0 && token.Length >= 4)
+            if (best == 0 && length >= 4)
             {
-                var limit = token.Length >= 7 ? 2 : 1;
-                if (doc.TitleWords.Any(word => SearchText.EditDistance(word, token, limit) <= limit
-                    || (word.Length > token.Length && SearchText.EditDistance(word[..token.Length], token, 1) <= 1)))
+                var limit = length >= 7 ? 2 : 1;
+                if (doc.TitleWords.Any(word => SearchText.FuzzyMatch(word, token, limit)))
                 {
                     best = 12;
                     titleHits++;
@@ -507,7 +535,7 @@ public static class SearchEngine
 
         if (doc.TitleNormalized == phrase) total += 150;
         else if (doc.TitleNormalized.StartsWith(phrase, StringComparison.Ordinal)) total += 80;
-        else if (phrase.Length >= 4 && doc.TitleNormalized.Contains(phrase, StringComparison.Ordinal)) total += 50;
+        else if (SearchText.CharacterCount(phrase) >= 4 && doc.TitleNormalized.Contains(phrase, StringComparison.Ordinal)) total += 50;
         if (titleHits >= Math.Max(1, meaningful.Length))
         {
             total += 25;

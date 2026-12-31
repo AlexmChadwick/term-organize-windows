@@ -60,10 +60,10 @@ public sealed partial class RoomsPage
                 throw new InvalidOperationException("Room button has no Invoke provider.");
             provider.Invoke();
         }
-        static async Task Expect(Func<bool> condition, string failure)
+        static async Task Expect(Func<bool> condition, string failure, Func<string>? details = null)
         {
             for (var attempt = 0; attempt < 40 && !condition(); attempt++) await Task.Delay(50);
-            if (!condition()) throw new InvalidOperationException(failure);
+            if (!condition()) throw new InvalidOperationException(failure + details?.Invoke());
         }
 
         // Use a recurring booking so the check works outside the term too.
@@ -127,17 +127,24 @@ public sealed partial class RoomsPage
             throw new InvalidOperationException("Expected two enabled class tab stops.");
         var first = buttons[0];
         var last = buttons[1];
+        Task ExpectVisible(Button button, string label) =>
+            Expect(() => Focused(button) && button.ActualHeight > 0 && scroll.VerticalOffset <= Canvas.GetTop(button)
+                && scroll.VerticalOffset + scroll.ViewportHeight >= Canvas.GetTop(button) + button.ActualHeight - 1,
+                $"Focusing the {label} booking did not reveal its full height.",
+                () => $" Focused={Focused(button)}, top={Canvas.GetTop(button)}, height={button.ActualHeight}," +
+                    $" offset={scroll.VerticalOffset}, viewport={scroll.ViewportHeight}, extent={scroll.ExtentHeight}.");
+
         first.Focus(FocusState.Keyboard);
         await Expect(() => Focused(first) && scroll.ViewportHeight > 0
             && scroll.VerticalOffset + scroll.ViewportHeight < Canvas.GetTop(last),
             "Expected an early class in focus and an evening class below the viewport.");
         last.Focus(FocusState.Keyboard);
-        await Expect(() => Focused(last) && last.ActualHeight > 0 && scroll.VerticalOffset <= Canvas.GetTop(last)
-            && scroll.VerticalOffset + scroll.ViewportHeight >= Canvas.GetTop(last) + last.ActualHeight - 1,
-            "Focusing the evening booking did not reveal its full height.");
+        await ExpectVisible(last, "evening");
         Invoke(last);
         await Expect(() => opened == evening, "Evening block did not request the expected course.");
-        ScreenshotSweep.Log("Room focus, refresh and evening course checks passed.");
+        first.Focus(FocusState.Keyboard);
+        await ExpectVisible(first, "early");
+        ScreenshotSweep.Log("Room focus, refresh, scrolling in both directions and evening course checks passed.");
     }
 
     private void CheckRoomColors(RoomTrack track, RoomDayColumn day)

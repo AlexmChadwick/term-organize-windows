@@ -52,7 +52,7 @@ The shell uses Windows scheme colors in high contrast. WinUI text scaling is ena
 
 The Windows screenshot sweep requests 1440x900 and 800x900 windows in light and dark themes. The PNG dimensions depend on the rendered client area. Each Free Rooms capture must contain a room row and both pane dividers. The audit checks automation peer names and `IsTabStop` on marked controls, including day blocks when present. These checks alone cannot establish whether a control is enabled, receives focus or responds to a key.
 
-Core tests check fallback color ratios, composited time markers and selected XAML settings. The sweep checks navigation, caption and room colors with simulated schemes. A separate Free Rooms check uses programmatic focus, automation invocation and simulated minute ticks. It focuses an early class and then an evening class directly, checking vertical scrolling and the requested course. Live Narrator speech, physical keyboard traversal, Windows contrast scheme rendering and large text layout still need manual checks.
+Core tests check fallback color ratios, composited time markers and selected XAML settings. The sweep checks navigation, caption and room colors with simulated schemes. A separate Free Rooms check uses programmatic focus, automation invocation and simulated minute ticks. It focuses an early class, an evening class and then the early class again, checking vertical scrolling in both directions and the course requested by the evening button. Live Narrator speech, physical keyboard traversal, Windows contrast scheme rendering and large text layout still need manual checks.
 
 ## Build, test, and run
 
@@ -97,7 +97,7 @@ Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers 
 
 No release has been published yet.
 
-On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check and the core tests, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search. It does not run the MCP tests, so run those locally. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
+On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check, the Core tests (excluding `LiveBanner`) and the MCP tests, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
 
 On `v*` tag pushes, `.github/workflows/release.yml` creates a draft release. Verify the files you receive against the SHA-256 hashes in `SHA256SUMS`. The draft zip is unsigned. The `TermOrganize.App.exe` inside it is signed with the test certificate. Extract the zip and run the executable. Windows SmartScreen may warn when you run it.
 

@@ -625,6 +625,14 @@ internal sealed class RoomDayColumn : UserControl
         var layout = new RoomDayLayout(room, weekday);
         const double axis = 52;
         var canvas = new Canvas { Width = axis + 220, Height = layout.Height };
+        var scroll = new ScrollViewer
+        {
+            Content = canvas,
+            MaxHeight = 420,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        Content = scroll;
         for (var hour = layout.StartHour; hour <= layout.EndHour; hour++)
         {
             var y = layout.Top(hour * 60);
@@ -669,18 +677,29 @@ internal sealed class RoomDayColumn : UserControl
             AutomationProperties.SetName(card, ShellSpeech.RoomClassBlock(item.Course.ToString(), TimeOfDay.RangeLabel(item.Start, item.End)));
             Canvas.SetLeft(card, axis + 4);
             Canvas.SetTop(card, layout.Top(item.Start));
-            card.GotFocus += (_, _) => card.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+            // The day and the inspector scroll independently. Set the day offset
+            // during the focus change, then let the inspector reveal the card.
+            card.GettingFocus += (_, _) =>
+            {
+                var top = Canvas.GetTop(card);
+                var bottom = top + card.ActualHeight;
+                var viewport = scroll.ViewportHeight;
+                if (viewport <= 0) return;
+                if (top < scroll.VerticalOffset || bottom > scroll.VerticalOffset + viewport)
+                {
+                    var offset = top < scroll.VerticalOffset ? top : Math.Min(top, bottom - viewport);
+                    scroll.ChangeView(null, Math.Clamp(offset, 0, scroll.ScrollableHeight), null, true);
+                }
+            };
+            card.GotFocus += (_, _) =>
+            {
+                if (card.FocusState != FocusState.Unfocused)
+                    card.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+            };
             card.Click += (_, _) => openCourse(item.Course);
             _blocks.Add((card, color));
             canvas.Children.Add(card);
         }
-        Content = new ScrollViewer
-        {
-            Content = canvas,
-            MaxHeight = 420,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        };
         RefreshColors(ContrastScheme.Current);
         ActualThemeChanged += (_, _) => RefreshColors(ContrastScheme.Current);
     }

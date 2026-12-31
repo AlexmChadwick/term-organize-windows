@@ -52,7 +52,9 @@ def check(root):
     listed = subprocess.run(
         ["git", "ls-files", "-z"], cwd=root, check=True, stdout=subprocess.PIPE
     ).stdout
-    names = [name for name in listed.decode("utf-8", "surrogateescape").split("\0") if name]
+    names = [
+        name for name in listed.decode("utf-8", "surrogateescape").split("\0") if name
+    ]
     allowed = read_baseline(root / BASELINE)
     errors, notes, counts = [], [], {}
     for name in names:
@@ -69,10 +71,15 @@ def check(root):
         limit = allowed.get(name, 0)
         if len(hits) > limit:
             errors.append(f"{name!a}: {len(hits)} prohibited, {limit} allowed")
-            errors.extend(f"  line {number}: {code} in {line[:120]!a}" for number, code, line in hits)
+            errors.extend(
+                f"  line {number}: {code} in {line[:120]!a}"
+                for number, code, line in hits
+            )
     for name, limit in allowed.items():
         if counts.get(name, 0) < limit:
-            notes.append(f"{name}: baseline is {limit}, found {counts.get(name, 0)}. Lower it in {BASELINE}.")
+            notes.append(
+                f"{name}: baseline is {limit}, found {counts.get(name, 0)}. Lower it in {BASELINE}."
+            )
     return errors, notes
 
 
@@ -82,7 +89,9 @@ def main():
         print("note: " + note)
     if errors:
         print("\n".join(errors))
-        print("Use a plain hyphen, a comma, or the word 'to'. In code, use an escape such as \\u2013.")
+        print(
+            "Use a plain hyphen, a comma, or the word 'to'. In code, use an escape such as \\u2013."
+        )
         return 1
     print("No new U+2013, U+2014, or U+2212 characters.")
     return 0

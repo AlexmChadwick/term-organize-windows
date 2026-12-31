@@ -50,9 +50,9 @@ Free Rooms uses buttons for room rows and day-view classes. Use Tab to move betw
 
 The shell uses Windows scheme colors in high contrast. WinUI text scaling is enabled for common controls. Calendar blocks, room tracks and hour labels keep fixed text sizes to fit their canvas positions.
 
-The Windows screenshot sweep captures light and dark themes at 1440x900 and 800x900. Each Free Rooms capture must contain a room row and both pane dividers. The audit checks automation peer names and `IsTabStop` on marked controls, including day blocks when present. These checks alone cannot establish whether a control is enabled, receives focus or responds to a key.
+The Windows screenshot sweep requests 1440x900 and 800x900 windows in light and dark themes. The PNG dimensions depend on the rendered client area. Each Free Rooms capture must contain a room row and both pane dividers. The audit checks automation peer names and `IsTabStop` on marked controls, including day blocks when present. These checks alone cannot establish whether a control is enabled, receives focus or responds to a key.
 
-Core tests check fallback color ratios, composited time markers and selected XAML settings. The sweep checks navigation, caption and room colors with simulated schemes. A separate Free Rooms check uses programmatic focus, automation invocation and simulated minute ticks. It checks that an evening class scrolls into view and requests the expected course. Live Narrator speech, physical keyboard traversal, Windows contrast scheme rendering and large text layout still need manual checks.
+Core tests check fallback color ratios, composited time markers and selected XAML settings. The sweep checks navigation, caption and room colors with simulated schemes. A separate Free Rooms check uses programmatic focus, automation invocation and simulated minute ticks. It focuses an early class and then an evening class directly, checking vertical scrolling and the requested course. Live Narrator speech, physical keyboard traversal, Windows contrast scheme rendering and large text layout still need manual checks.
 
 ## Build, test, and run
 

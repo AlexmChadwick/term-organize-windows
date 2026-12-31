@@ -121,14 +121,20 @@ public sealed partial class RoomsPage
         UpdateLayout();
         var scroll = (ScrollViewer)column.Content;
         var buttons = ((Canvas)scroll.Content).Children.OfType<Button>().ToArray();
-        buttons[0].Focus(FocusState.Keyboard);
-        // FindNextElementOptions supports directional navigation only, not tab order.
-        if (!Focused(buttons[0]) || !(await FocusManager.TryMoveFocusAsync(FocusNavigationDirection.Next)).Succeeded)
-            throw new InvalidOperationException("Could not advance focus from the early class.");
+        // Desktop WinUI requires a search root for TryMoveFocus, but rejects Next
+        // with a search root. Focus each tab stop directly in canvas order.
+        if (buttons.Length != 2 || buttons.Any(button => !button.IsEnabled || !button.IsTabStop))
+            throw new InvalidOperationException("Expected two enabled class tab stops.");
+        var first = buttons[0];
         var last = buttons[1];
-        await Expect(() => Focused(last) && scroll.VerticalOffset <= Canvas.GetTop(last)
+        first.Focus(FocusState.Keyboard);
+        await Expect(() => Focused(first) && scroll.ViewportHeight > 0
+            && scroll.VerticalOffset + scroll.ViewportHeight < Canvas.GetTop(last),
+            "Expected an early class in focus and an evening class below the viewport.");
+        last.Focus(FocusState.Keyboard);
+        await Expect(() => Focused(last) && last.ActualHeight > 0 && scroll.VerticalOffset <= Canvas.GetTop(last)
             && scroll.VerticalOffset + scroll.ViewportHeight >= Canvas.GetTop(last) + last.ActualHeight - 1,
-            "Forward focus did not reveal the entire evening booking.");
+            "Focusing the evening booking did not reveal its full height.");
         Invoke(last);
         await Expect(() => opened == evening, "Evening block did not request the expected course.");
         ScreenshotSweep.Log("Room focus, refresh and evening course checks passed.");

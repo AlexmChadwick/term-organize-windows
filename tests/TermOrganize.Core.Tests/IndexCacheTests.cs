@@ -33,15 +33,15 @@ public class IndexCacheTests
         cache.Loaded += () => loaded.Set();
 
         // The caller gets null at once; the load happens on a pool thread.
-        Assert.Null(cache.GetOrLoad("202710"));
-        Assert.True(cache.IsPending("202710"));
+        Assert.Null(cache.GetOrLoad("202710", out var pending));
+        Assert.True(pending);
         Assert.True(loaded.Wait(Timeout), "the background load never finished");
 
         Assert.Equal(1, calls);
-        Assert.False(cache.IsPending("202710"));
         Assert.True(cache.TryGet("202710", out var index));
         // Once loaded, the index comes from memory and nothing loads again.
-        Assert.Same(index, cache.GetOrLoad("202710"));
+        Assert.Same(index, cache.GetOrLoad("202710", out var readyPending));
+        Assert.False(readyPending);
         Assert.Equal(1, calls);
     }
 
@@ -57,14 +57,14 @@ public class IndexCacheTests
         });
         cache.Loaded += () => loaded.Set();
 
-        Assert.Null(cache.GetOrLoad("202710"));
+        Assert.Null(cache.GetOrLoad("202710", out _));
         Assert.True(loaded.Wait(Timeout), "the background load never finished");
         Assert.Equal(1, calls);
-        Assert.False(cache.IsPending("202710"));
 
         // A repeating caller, such as the one-minute tick while offline, never retries.
-        Assert.Null(cache.GetOrLoad("202710"));
-        Assert.Null(cache.GetOrLoad("202710"));
+        Assert.Null(cache.GetOrLoad("202710", out var pending));
+        Assert.False(pending);
+        Assert.Null(cache.GetOrLoad("202710", out _));
         Assert.Equal(1, calls);
     }
 
@@ -75,10 +75,10 @@ public class IndexCacheTests
         var cache = new IndexCache(_ => throw new InvalidDataException("damaged catalog"));
         cache.Loaded += () => loaded.Set();
 
-        Assert.Null(cache.GetOrLoad("202710"));
+        Assert.Null(cache.GetOrLoad("202710", out _));
         Assert.True(loaded.Wait(Timeout), "the background load never finished");
-        Assert.False(cache.IsPending("202710"));
-        Assert.Null(cache.GetOrLoad("202710"));
+        Assert.Null(cache.GetOrLoad("202710", out var pending));
+        Assert.False(pending);
     }
 
     [Fact]
@@ -93,11 +93,33 @@ public class IndexCacheTests
         var index = Index("202710");
         cache.Put(index);
 
-        Assert.Same(index, cache.GetOrLoad("202710"));
+        Assert.Same(index, cache.GetOrLoad("202710", out var readyPending));
+        Assert.False(readyPending);
         Assert.Equal(0, calls);
         Assert.True(cache.TryGet("202710", out var found));
         Assert.Same(index, found);
         Assert.Contains(index, cache.Snapshot());
+    }
+
+    [Fact]
+    public void ALateDiskReadCannotReplaceARefreshedIndex()
+    {
+        var disk = Index("202710");
+        var refreshed = Index("202710");
+        using var release = new ManualResetEventSlim();
+        using var loaded = new ManualResetEventSlim();
+        var cache = new IndexCache(_ => release.Wait(Timeout) ? disk : null);
+        cache.Loaded += () => loaded.Set();
+
+        Assert.Null(cache.GetOrLoad("202710", out var pending));
+        Assert.True(pending);
+        cache.Put(refreshed);
+        release.Set();
+        Assert.True(loaded.Wait(Timeout));
+
+        Assert.Same(refreshed, cache.GetOrLoad("202710", out pending));
+        Assert.False(pending);
+        Assert.Same(refreshed, Assert.Single(cache.Snapshot()));
     }
 
     [Fact]
@@ -108,12 +130,11 @@ public class IndexCacheTests
         var cache = new IndexCache(code =>
         {
             Interlocked.Increment(ref calls);
-            Thread.Sleep(50);
             return Index(code);
         });
         cache.Loaded += () => loaded.Set();
 
-        Parallel.For(0, 16, _ => cache.GetOrLoad("202710"));
+        Parallel.For(0, 16, i => cache.GetOrLoad("202710", out _));
         Assert.True(loaded.Wait(Timeout), "the background load never finished");
         Assert.Equal(1, calls);
         Assert.True(cache.TryGet("202710", out _));

@@ -139,13 +139,11 @@ internal static class UpNextLines
     {
         var plan = ActivePlan.Primary(session.Store.Plans, now);
         if (plan is null) return UpNextMenu.Build(null, null, null, now).Text;
-        var index = session.IndexInMemory(plan.TermCode);
+        var index = session.IndexInMemory(plan.TermCode, out var pending);
         var termName = session.TermName(plan.TermCode);
-        if (index is null)
-            return session.IndexPending(plan.TermCode)
-                ? UpNextMenu.Loading(plan, termName).Text
-                : UpNextMenu.Build(plan, null, termName, now).Text;
-        return UpNextMenu.Build(plan, index, termName, now).Text;
+        return pending
+            ? UpNextMenu.Loading(plan, termName).Text
+            : UpNextMenu.Build(plan, index, termName, now).Text;
     }
 
     /// <summary>The widget card model, read from disk by the widget host process.</summary>

@@ -129,10 +129,7 @@ public sealed class AppSession
     /// is not retried. Never reads disk on the caller's thread, so the launch path and the
     /// one-minute tick stay fast.
     /// </summary>
-    public CatalogIndex? IndexInMemory(string code) => _indexes.GetOrLoad(code);
-
-    /// <summary>True while the background load of a term's index is in flight.</summary>
-    public bool IndexPending(string code) => _indexes.IsPending(code);
+    public CatalogIndex? IndexInMemory(string code, out bool pending) => _indexes.GetOrLoad(code, out pending);
 
     /// <summary>The download cache, then the bundled snapshots. Runs on a pool thread.</summary>
     private static CatalogIndex? LoadIndexFromDisk(string code)

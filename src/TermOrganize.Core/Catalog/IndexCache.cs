@@ -3,7 +3,6 @@
 //
 // The term catalogs a session keeps in memory, loaded off the caller's thread.
 
-using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 
 namespace TermOrganize.Core;
@@ -17,7 +16,7 @@ namespace TermOrganize.Core;
 /// </summary>
 public sealed class IndexCache
 {
-    private readonly ConcurrentDictionary<string, CatalogIndex> _indexes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CatalogIndex> _indexes = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pending = new(StringComparer.Ordinal);
     private readonly HashSet<string> _failed = new(StringComparer.Ordinal);
     private readonly object _gate = new();
@@ -29,30 +28,36 @@ public sealed class IndexCache
     public event Action? Loaded;
 
     /// <summary>The index in memory, without starting a load.</summary>
-    public bool TryGet(string code, [NotNullWhen(true)] out CatalogIndex? index) => _indexes.TryGetValue(code, out index);
+    public bool TryGet(string code, [NotNullWhen(true)] out CatalogIndex? index)
+    {
+        lock (_gate) return _indexes.TryGetValue(code, out index);
+    }
 
     /// <summary>Keeps an index another path loaded, such as a term the user picked.</summary>
-    public void Put(CatalogIndex index) => _indexes[index.Term.Code] = index;
+    public void Put(CatalogIndex index)
+    {
+        lock (_gate) _indexes[index.Term.Code] = index;
+    }
 
     /// <summary>A snapshot of every index in memory.</summary>
-    public IReadOnlyList<CatalogIndex> Snapshot() => _indexes.Values.ToList();
-
-    /// <summary>True while a background load of this term is in flight.</summary>
-    public bool IsPending(string code)
+    public IReadOnlyList<CatalogIndex> Snapshot()
     {
-        lock (_gate) return _pending.Contains(code);
+        lock (_gate) return _indexes.Values.ToList();
     }
 
     /// <summary>
-    /// The index in memory. A missing term starts one background load and returns null;
-    /// a term that already failed returns null without retrying.
+    /// Read the index and loading state together so a fast completion cannot look like
+    /// a missing catalog. A failed lookup stays unavailable until another path calls Put.
     /// </summary>
-    public CatalogIndex? GetOrLoad(string code)
+    public CatalogIndex? GetOrLoad(string code, out bool pending)
     {
-        if (_indexes.TryGetValue(code, out var loaded)) return loaded;
         lock (_gate)
         {
-            if (_failed.Contains(code) || !_pending.Add(code)) return null;
+            pending = false;
+            if (_indexes.TryGetValue(code, out var loaded)) return loaded;
+            if (_failed.Contains(code)) return null;
+            pending = true;
+            if (!_pending.Add(code)) return null;
         }
         Task.Run(() => LoadInBackground(code));
         return null;
@@ -67,8 +72,9 @@ public sealed class IndexCache
         {
             _pending.Remove(code);
             if (index is null) _failed.Add(code);
+            // A selection or a live refresh may have supplied a newer index during I/O.
+            else _indexes.TryAdd(code, index);
         }
-        if (index is not null) _indexes[code] = index;
         Loaded?.Invoke();
     }
 }

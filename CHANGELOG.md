@@ -4,8 +4,6 @@ Term Organize for Windows is unofficial and is not affiliated with Northeastern 
 
 ## 1.1.0 (unreleased)
 
-Changes since the 1.1.0 release candidates.
-
 ### Course search and seats
 
 - Filter sections by meeting days and times, credits, class type and instruction method. See CPS restrictions and course requisites alongside the results.
@@ -17,7 +15,8 @@ Changes since the 1.1.0 release candidates.
 - Choose variable credits within the listed range. Keep pins on the correct schedule row after a sync and explain overlapping sections and tight walks.
 - Show repeat attempts and reverse prerequisite links. Check degree credits, requirements and substitutions when planning future terms.
 - Leave student details out of printed plans and omit them from PDF exports by default. Full data backups still include any locally saved details.
-- Export recurring meetings to iCalendar. The local MCP server also supports course level filters and variable credits.
+- Export recurring meetings to iCalendar.
+- Use the new [local MCP server](docs/MCP.md) to filter courses by level and set variable credits on a degree plan.
 
 ### Windows distribution
 

@@ -22,7 +22,7 @@ Term Organize is unofficial and is not affiliated with Northeastern University o
 
 ## 1 to 5. Reproduce review checks without releasing
 
-Use the repository root, Python 3.12, .NET 9 SDK, GitHub CLI, actionlint and ShellCheck. In a POSIX shell on the shared build host keep native commands under the shared lock. The live test contacts public Banner endpoints. Windows Actions compiles the real WinUI and XAML on both architectures.
+Use the repository root, Python 3.12, .NET 9 SDK, GitHub CLI, actionlint and ShellCheck. The live test contacts public Banner endpoints. Windows Actions compiles the real WinUI and XAML on both architectures.
 
 ```bash
 gh pr view 44 --json state,headRefOid,baseRefName
@@ -39,8 +39,8 @@ ruff check scripts
 mypy --check-untyped-defs scripts
 actionlint
 shellcheck scripts/*.sh
-TERMORGANIZE_LIVE_BANNER=1 flock /workspace/.native-build.lock dotnet test TermOrganize.sln -c Release --nologo
-flock /workspace/.native-build.lock dotnet build src/TermOrganize.App/TermOrganize.App.csproj -c Release -p:EnableWindowsTargeting=true -p:Platform=x64
+TERMORGANIZE_LIVE_BANNER=1 dotnet test TermOrganize.sln -c Release --nologo
+dotnet build src/TermOrganize.App/TermOrganize.App.csproj -c Release -p:EnableWindowsTargeting=true -p:Platform=x64
 ```
 
 To inspect a successful branch build without installing it, use a fresh output directory. On Windows the CI jobs also run `scripts/sign-windows.ps1 -TestArchitecture x64` or `arm64` against the staged inputs. The test signer is temporary. CI exports no certificate to the downloads.
@@ -64,7 +64,7 @@ Use only clean test profiles. Review the `ui-sweep` and `selftest` artifacts. Co
 
 ## 6. Production signing, Alex only
 
-First choose the signing provider and the package identity, before creating any secret. Since June 1, 2023 the CA/Browser Forum rules require publicly trusted code signing private keys to be generated and held in hardware crypto modules, and providers describe those keys as non-exportable. An exportable, password-protected PFX from a public CA may therefore be unobtainable; treat that as the likely case, not an exception. The current [SignTool](https://learn.microsoft.com/en-us/dotnet/framework/tools/signtool-exe) integration needs one trusted, unexpired code signing certificate and private key in a password-protected PFX, and the subject must match the MSIX publisher `CN=Term Organize` exactly.
+The current [SignTool](https://learn.microsoft.com/en-us/dotnet/framework/tools/signtool-exe) integration needs one trusted, unexpired code signing certificate and private key in a password-protected PFX, and the subject must match the MSIX publisher `CN=Term Organize` exactly.
 
 If the chosen provider cannot deliver that PFX, or the available signer has a different subject or uses non-exportable keys, stop before tagging. Review the signing provider and package identity, data migration, MCP paths, installer tests and WinGet family name together. Never substitute a test certificate, add a root or bypass trust checks.
 
@@ -78,7 +78,7 @@ gh secret set WINDOWS_SIGNING_PFX_PASSWORD --env windows-release
 gh secret list --env windows-release
 ```
 
-CI imports the key into the disposable runner's current-user store, removes the temporary PFX, signs each app MSIX and portable EXE with SHA-256 and an RFC 3161 timestamp from DigiCert's documented HTTP endpoint, checks trust, signer identity and the timestamp, then removes the key. The disposable CI test signature is timestamped with the same endpoint, so the URL is exercised before any tag. The framework stays Microsoft-signed. CI never attaches the test installer, a certificate file or a private key.
+CI imports the key into the disposable runner's current-user store, removes the temporary PFX, signs each app MSIX and portable EXE with SHA-256 and an RFC 3161 timestamp from DigiCert's documented HTTP endpoint, checks trust, signer identity and the timestamp, then removes the key. The disposable CI test signature is timestamped with the same endpoint, so the URL is exercised before any tag. The framework stays Microsoft-signed. Branch package artifacts contain the test-signed MSIX and portable ZIP, but omit the certificate file, private key and test installation script.
 
 ## 7 and 8. Future tag and draft, Alex only
 
@@ -126,7 +126,7 @@ If signing was missing, Alex can configure the environment and rerun the origina
 
 ## 9 and 10. Verify and approve the draft, Alex only
 
-In a clean directory under the checkout use the successful signed run ID. Inspect the draft and the eight checksummed attachments plus `SHA256SUMS`. Confirm the GitHub source tree matches the tag and includes the build scripts, LICENSE, NOTICE.md and dependency notices.
+From the repository root, make sure `artifacts/final` does not exist. Inspect the draft and the eight checksummed attachments plus `SHA256SUMS`. Confirm the GitHub source tree matches the tag and includes the build scripts, LICENSE, NOTICE.md and dependency notices.
 
 ```bash
 gh release view v1.1.0 --json isDraft,tagName,assets,body
@@ -183,7 +183,7 @@ Compare both values with the matching installer entry. In a disposable Windows e
 
 ## 12 and 13. Microsoft Store draft
 
-Before any Store work starts, resolve the licensing question in [NOTICE.md](../NOTICE.md): app-store terms may impose restrictions that conflict with the AGPL, and only the copyright holders (including SearchNEU's) can grant an exception for their code. Alex should review the [listing](MICROSOFT_STORE_LISTING.md) and [Microsoft checklist](https://learn.microsoft.com/windows/apps/publish/store-readiness-checklist). In Partner Center confirm the exact package name, publisher and publisher display name. Record the approved public privacy and support URLs, languages, markets, age rating questionnaire, pricing choice, rights and restricted capability justification. Select real screenshots from the reviewed build with no personal information.
+Alex should review the [listing](MICROSOFT_STORE_LISTING.md) and [Microsoft checklist](https://learn.microsoft.com/windows/apps/publish/store-readiness-checklist). In Partner Center confirm the exact package name, publisher and publisher display name. Record the approved public privacy and support URLs, languages, markets, age rating questionnaire, pricing choice, rights and restricted capability justification. Select real screenshots from the reviewed build with no personal information.
 
 ```powershell
 [xml]$manifest = Get-Content src/TermOrganize.App/Package.appxmanifest -Raw

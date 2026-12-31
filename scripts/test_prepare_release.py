@@ -36,6 +36,17 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn("unofficial", text.lower())
             self.assertIn("not affiliated with northeastern university or sandbox", text.lower())
 
+    def test_final_download_uses_the_tag_from_the_repository_root(self):
+        checklist = (release.ROOT / "docs/RELEASE_CHECKLIST.md").read_text(encoding="utf-8")
+        draft = checklist.split("## 9 and 10.", 1)[1].split("\n## ", 1)[0]
+        before, download, after = draft.partition(f"gh release download {self.tag} --dir artifacts/final")
+        self.assertTrue(download, "Download the draft by its stable tag")
+        self.assertNotIn("run id", before.lower())
+        self.assertIn("repository root", before.lower())
+        self.assertIn("`artifacts/final` does not exist", before)
+        for arch in release.ARCHES:
+            self.assertIn(f"python -B scripts/check_package.py {arch} artifacts/final", after)
+
     def test_winget_download_uses_the_signed_run_database_id(self):
         checklist = (release.ROOT / "docs/RELEASE_CHECKLIST.md").read_text(encoding="utf-8")
         winget = checklist.split("## 11. WinGet draft", 1)[1].split("\n## ", 1)[0]

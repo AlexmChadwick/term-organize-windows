@@ -8,10 +8,11 @@ namespace TermOrganize;
 public sealed class AppSession
 {
     private readonly IndexCache _indexes;
-    private IReadOnlyList<Term>? _bundledTerms;
+    private volatile IReadOnlyList<Term> _bundledTerms = [];
+    internal Task Startup { get; }
 
     public UserDataStore Store { get; } = new();
-    private CatalogView _view = new();
+    private volatile CatalogView _view = new();
     private int _selection;
 
     public CatalogIndex? Index => _view.Index;
@@ -35,19 +36,15 @@ public sealed class AppSession
             ExternalDataRevision++;
             Changed?.Invoke();
         };
-        _ = LoadAsync();
+        Startup = Task.Run(LoadStartup);
     }
 
-    public async Task LoadAsync()
+    private void LoadStartup()
     {
         try
         {
-            var catalog = await Task.Run(() =>
-            {
-                WarmBundledTerms();
-                return OpenStartupCatalog(Store.Preferences.SelectedTermCode);
-            }).ConfigureAwait(false);
-            Remember(catalog);
+            WarmBundledTerms();
+            Remember(OpenStartupCatalog(Store.Preferences.SelectedTermCode));
         }
         catch (Exception ex)
         {
@@ -59,9 +56,14 @@ public sealed class AppSession
     /// <summary>Decodes the bundled term names once, off the UI thread, for <see cref="TermName"/>.</summary>
     private void WarmBundledTerms()
     {
-        try { Volatile.Write(ref _bundledTerms, BundledCatalog.BundledTerms()); }
+        try { _bundledTerms = BundledCatalog.BundledTerms(); }
         catch (Exception) { /* the name fallback simply stays empty */ }
     }
+
+    // Both picker updates share the same snapshot as Up Next. Omitting the bundled
+    // argument would decode every bundled catalog again on the UI thread.
+    public List<Term> PickerTerms(IEnumerable<Term> live) =>
+        BundledCatalog.PickerTerms(Term, live, _bundledTerms);
 
     public void RememberTerms(IReadOnlyList<Term> terms) => KnownTerms = terms;
 
@@ -129,7 +131,8 @@ public sealed class AppSession
     /// is not retried. Never reads disk on the caller's thread, so the launch path and the
     /// one-minute tick stay fast.
     /// </summary>
-    public CatalogIndex? IndexInMemory(string code, out bool pending) => _indexes.GetOrLoad(code, out pending);
+    public CatalogIndex? IndexInMemory(string code, out bool pending) =>
+        _indexes.GetOrLoad(code, out pending, startupPending: _view is { Index: null, Error: null });
 
     /// <summary>The download cache, then the bundled snapshots. Runs on a pool thread.</summary>
     private static CatalogIndex? LoadIndexFromDisk(string code)
@@ -154,7 +157,7 @@ public sealed class AppSession
     {
         foreach (var term in KnownTerms)
             if (term.Code == code) return term.ShortName;
-        foreach (var term in Volatile.Read(ref _bundledTerms) ?? [])
+        foreach (var term in _bundledTerms)
             if (term.Code == code) return term.ShortName;
         return null;
     }

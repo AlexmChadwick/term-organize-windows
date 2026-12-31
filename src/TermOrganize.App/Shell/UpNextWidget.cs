@@ -163,13 +163,9 @@ internal static class UpNextLines
                 try { catalog = BundledCatalog.TryLoad(plan.TermCode); }
                 catch (Exception) { catalog = null; }
             }
-            if (catalog is null)
-            {
-                string? name = null;
-                foreach (var term in BundledCatalog.BundledTerms())
-                    if (term.Code == plan.TermCode) name = term.ShortName;
-                return UpNextMenu.Build(plan, null, name, now);
-            }
+            // A bundled lookup already failed for this code. Scanning every other
+            // bundled catalog cannot provide a matching name.
+            if (catalog is null) return UpNextMenu.Build(plan, null, null, now);
             var index = CatalogIndex.Build(catalog);
             return UpNextMenu.Build(plan, index, null, now);
         }

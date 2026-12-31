@@ -102,6 +102,28 @@ public class IndexCacheTests
     }
 
     [Fact]
+    public void StartupSuppliesItsOwnTermBeforeOtherLookupsStart()
+    {
+        using var loaded = new ManualResetEventSlim();
+        var cache = new IndexCache(Index);
+        cache.Loaded += () => loaded.Set();
+
+        Assert.Null(cache.GetOrLoad("202710", out var pending, startupPending: true));
+        Assert.True(pending);
+        Assert.Null(cache.GetOrLoad("202730", out pending, startupPending: true));
+        Assert.True(pending);
+
+        var startup = Index("202710");
+        cache.Put(startup);
+        Assert.Same(startup, cache.GetOrLoad("202710", out pending));
+        Assert.False(pending);
+        Assert.Null(cache.GetOrLoad("202730", out pending));
+        Assert.True(pending);
+        Assert.True(loaded.Wait(Timeout));
+        Assert.True(cache.TryGet("202730", out _));
+    }
+
+    [Fact]
     public void ALateDiskReadCannotReplaceARefreshedIndex()
     {
         var disk = Index("202710");

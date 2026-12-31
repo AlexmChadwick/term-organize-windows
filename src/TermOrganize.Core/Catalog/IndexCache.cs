@@ -49,7 +49,7 @@ public sealed class IndexCache
     /// Read the index and loading state together so a fast completion cannot look like
     /// a missing catalog. A failed lookup stays unavailable until another path calls Put.
     /// </summary>
-    public CatalogIndex? GetOrLoad(string code, out bool pending)
+    public CatalogIndex? GetOrLoad(string code, out bool pending, bool startupPending = false)
     {
         lock (_gate)
         {
@@ -57,7 +57,8 @@ public sealed class IndexCache
             if (_indexes.TryGetValue(code, out var loaded)) return loaded;
             if (_failed.Contains(code)) return null;
             pending = true;
-            if (!_pending.Add(code)) return null;
+            // Startup may already be loading this term. Its completion triggers a refresh.
+            if (startupPending || !_pending.Add(code)) return null;
         }
         Task.Run(() => LoadInBackground(code));
         return null;

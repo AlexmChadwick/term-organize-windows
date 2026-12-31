@@ -212,7 +212,7 @@ public sealed partial class MainWindow : Window
         Title = session.Term is null ? "Term Organize" : $"Term Organize — {session.Term.Name}";
         if (session.Index is not null && TermPicker.Items.Count == 0)
         {
-            foreach (var term in BundledCatalog.PickerTerms(session.Term, []))
+            foreach (var term in session.PickerTerms([]))
                 TermPicker.Items.Add(new TermChoice(term));
         }
         if (!ReferenceEquals(_shownIndex, session.Index) || _shownError != session.Error || _shownDataRevision != session.ExternalDataRevision)
@@ -226,12 +226,12 @@ public sealed partial class MainWindow : Window
         IReadOnlyList<Term> live = [];
         try { live = await BannerTermList.FetchAsync(); }
         catch (Exception) { /* offline: the bundled terms still work */ }
-        var bundled = BundledCatalog.BundledTerms();
+        await App.Session.Startup;
         DispatcherQueue.TryEnqueue(() =>
         {
             _fillingTerms = true;
             TermPicker.Items.Clear();
-            var options = BundledCatalog.PickerTerms(App.Session.Term, live, bundled);
+            var options = App.Session.PickerTerms(live);
             foreach (var term in options) TermPicker.Items.Add(new TermChoice(term));
             App.Session.RememberTerms(options);
             var selected = BundledCatalog.SelectedCode(App.Session.Term?.Code, App.Session.Store.Preferences.SelectedTermCode);
@@ -242,6 +242,7 @@ public sealed partial class MainWindow : Window
                     TermPicker.SelectedIndex = i;
             }
             _fillingTerms = false;
+            RefreshUpNext();
         });
     }
 

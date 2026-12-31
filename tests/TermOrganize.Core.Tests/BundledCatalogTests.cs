@@ -308,6 +308,14 @@ public class BundledCatalogTests
     }
 
     [Fact]
+    public void PickerUsesOnlyTheSuppliedSnapshotEvenWhenEmpty()
+    {
+        var cached = new Term("202714", "Fall 2026 CPS Quarter");
+        Assert.Same(cached, Assert.Single(BundledCatalog.PickerTerms(null, [], [cached])));
+        Assert.Empty(BundledCatalog.PickerTerms(null, [], []));
+    }
+
+    [Fact]
     public void PickerKeepsALiveTermAndBothBundledSnapshots()
     {
         var loaded = BundledCatalog.Load("202730").Term;

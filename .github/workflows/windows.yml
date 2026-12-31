@@ -231,6 +231,9 @@ jobs:
           $watch = Select-String -Path $log -SimpleMatch 'watch refresh ok'
           if (-not $watch) { throw "The UI sweep did not verify watchlist focus and scrolling." }
           Write-Host $watch.Line
+          $blocked = Select-String -Path $log -SimpleMatch 'blocked saves ok'
+          if (-not $blocked) { throw "The UI sweep did not verify blocked saves." }
+          Write-Host $blocked.Line
           Write-Host "UI sweep wrote $($pngs.Count) screenshots, exit $exit."
 
       - name: Functional self-test against live Banner

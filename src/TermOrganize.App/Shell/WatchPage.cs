@@ -230,6 +230,15 @@ public sealed class WatchPage : UserControl
         Show();
     }
 
+    internal void VerifyBlockedAlertEdit()
+    {
+        var item = _selected ?? throw new InvalidOperationException("Expected a selected watch.");
+        var before = item.NotifyOnWaitlist;
+        _alerts.IsChecked = !before;
+        Require(_alerts.IsChecked == before && _selected?.NotifyOnWaitlist == before,
+            "a blocked save restores the waitlist checkbox");
+    }
+
     /// <summary>
     /// The UI sweep runs this on a real window: a refresh keeps the selected row and the focused control
     /// of a sorted list, both when the rows stay put and when they change order.

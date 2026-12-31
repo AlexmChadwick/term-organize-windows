@@ -712,6 +712,23 @@ public sealed partial class MainWindow : Window
         if (Host.Children.FirstOrDefault() is not WatchPage watch)
             throw new InvalidOperationException("Watch refresh requires the watchlist page.");
         await watch.VerifyRefreshAsync();
+
+        // Exercise the actual checkbox, course detail builder and status line while
+        // another writer holds the lock. Neither operation should write user data.
+        using var writer = new FileStream(App.Session.Store.FilePath + ".lock",
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        watch.VerifyBlockedAlertEdit();
+        await Task.Yield();
+        if (!Disclaimer.Text.Contains("Could not lock UserData.json"))
+            throw new InvalidOperationException("The blocked watch edit was not reported.");
+
+        var host = new Grid();
+        var key = App.Session.Index.Courses.First().Key;
+        CourseDetail.Show(host, App.Session, key, inWindow: true, allowLiveRefresh: false);
+        await Task.Yield();
+        if (!host.Children.OfType<ListView>().Any() || !Disclaimer.Text.Contains("recent courses"))
+            throw new InvalidOperationException("The course should open with a recent courses warning.");
+        ScreenshotSweep.Log("blocked saves ok (checkbox restored, course rendered, both warnings shown)");
     }
 
     public void ApplyCaptureTheme(ElementTheme theme) => ApplyTheme(theme);

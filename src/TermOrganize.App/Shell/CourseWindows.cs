@@ -23,9 +23,9 @@ internal static class CourseDetail
     /// <summary>Call before the host shows anything other than a course.</summary>
     public static void Leave(Grid host) => PreviewFor(host).Leave();
 
-    public static void Show(Grid host, AppSession session, CourseKey key, bool inWindow)
+    public static void Show(Grid host, AppSession session, CourseKey key, CatalogIndex? index, bool inWindow)
     {
-        if (session.Index is not CatalogIndex index)
+        if (index is null)
         {
             Leave(host);
             Chrome.Fill(host, key.ToString(), "The catalog is still loading.");
@@ -64,16 +64,13 @@ internal static class CourseDetail
         session.Store.RecordView(key, index.Term.Code);
         var stats = index.Stats(key);
         var header = new StackPanel { Spacing = 8 };
-        header.Children.Add(Chrome.Heading($"{course.Code}  {course.Title}"));
+        header.Children.Add(Chrome.Heading(Heading(key, course.Title, index, ticket.InWindow)));
         header.Children.Add(Chrome.Body($"{course.CreditsLabel} \u00b7 {stats.AvailabilityLabel} \u00b7 {stats.SeatsRemaining} seats left"));
         if (CpsNotes.ForCourse(index.Sections(key)) is string cps)
             header.Children.Add(Chrome.Caption(cps));
         if (!string.IsNullOrWhiteSpace(course.Description))
             header.Children.Add(Chrome.Body(course.Description));
-        if (RequisiteTreeView.Build(course.Prereqs, session, "Prerequisites") is UIElement prereq)
-            header.Children.Add(prereq);
-        if (RequisiteTreeView.Build(course.Coreqs, session, "Corequisites") is UIElement coreq)
-            header.Children.Add(coreq);
+        AddRequisites(header, index, session.Store, course.Prereqs, course.Coreqs);
         AddDependents(header, session, key, index);
         var standing = CourseDegreePlanStandingLookup.For(session.Store, key);
         if (standing is not null) header.Children.Add(Chrome.Body(standing.Text));
@@ -99,7 +96,7 @@ internal static class CourseDetail
         if (!ticket.InWindow)
         {
             var open = new Button { Content = "Open in a window" };
-            open.Click += (_, _) => CourseWindow.Open(session, key);
+            open.Click += (_, _) => CourseWindow.Open(session, key, index.Term.Code);
             actions.Children.Add(open);
         }
         header.Children.Add(actions);
@@ -318,20 +315,20 @@ internal static class CourseDetail
             key,
             ticket.Term,
             _ => Task.FromResult(new BannerParsers.SubjectLookup(index.Catalog.Subjects)));
-        return PreviewFor(host).ApplyAsync(ticket, request, error =>
+        return PreviewFor(host).ApplyMissingCourseAsync(ticket, request, session.Catalogs, (latest, info, error) =>
         {
             if (error is not null)
             {
                 // A failed request says nothing about whether the course is offered.
-                Chrome.Fill(host, $"{key} \u00b7 Couldn\u2019t check {index.Term.Name}", "Banner\u2019s course catalog didn\u2019t answer, so the course\u2019s details couldn\u2019t be checked. Check your connection and open the course again. (" + error.Message + ")");
+                Chrome.Fill(host, $"{key} \u00b7 Couldn\u2019t check {latest.Term.Name}", "Banner\u2019s course catalog didn\u2019t answer, so the course\u2019s details couldn\u2019t be checked. Check your connection and open the course again. (" + error.Message + ")");
             }
-            else if (request.Result is CourseInfo info)
+            else if (info is not null)
             {
-                ShowMissingCourse(host, session, key, info, index, ticket.InWindow);
+                ShowMissingCourse(host, session, key, info, latest, ticket.InWindow);
             }
             else
             {
-                Chrome.Fill(host, $"{key} Isn\u2019t Offered in {index.Term.Name}", "Banner\u2019s catalog for this term doesn\u2019t list it either, so the course code may have changed.");
+                Chrome.Fill(host, $"{key} Isn\u2019t Offered in {latest.Term.Name}", "Banner\u2019s catalog for this term doesn\u2019t list it either, so the course code may have changed.");
             }
         });
     }
@@ -344,7 +341,7 @@ internal static class CourseDetail
         host.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var header = new StackPanel { Spacing = 8 };
-        header.Children.Add(Chrome.Heading($"{key}  {info.Title}"));
+        header.Children.Add(Chrome.Heading(Heading(key, info.Title, index, inWindow)));
         var isRetired = info.IsRetired == true;
         var note = isRetired
             ? "No longer offered; last listed " + OfferingHistory.Label(info.SourceTerm)
@@ -355,10 +352,7 @@ internal static class CourseDetail
         if (!string.IsNullOrWhiteSpace(info.Description))
             header.Children.Add(Chrome.Body(info.Description));
 
-        if (RequisiteTreeView.Build(info.Prerequisites, session, "Prerequisites") is UIElement prereq)
-            header.Children.Add(prereq);
-        if (RequisiteTreeView.Build(info.Corequisites, session, "Corequisites") is UIElement coreq)
-            header.Children.Add(coreq);
+        AddRequisites(header, index, session.Store, info.Prerequisites, info.Corequisites);
 
         AddDependents(header, session, key, index);
 
@@ -376,7 +370,7 @@ internal static class CourseDetail
         if (!inWindow)
         {
             var openWin = new Button { Content = "Open in a window" };
-            openWin.Click += (_, _) => CourseWindow.Open(session, key);
+            openWin.Click += (_, _) => CourseWindow.Open(session, key, index.Term.Code);
             actions.Children.Add(openWin);
         }
         header.Children.Add(actions);
@@ -389,6 +383,17 @@ internal static class CourseDetail
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
         host.Children.Add(headerScroll);
+    }
+
+    private static string Heading(CourseKey key, string title, CatalogIndex index, bool inWindow) =>
+        inWindow ? $"{key}  {title} \u00b7 {index.Term.Name}" : $"{key}  {title}";
+
+    private static void AddRequisites(StackPanel header, CatalogIndex index, UserDataStore store, Requisite? prerequisites, Requisite? corequisites)
+    {
+        if (RequisiteTreeView.Build(prerequisites, index, store, "Prerequisites") is UIElement prereq)
+            header.Children.Add(prereq);
+        if (RequisiteTreeView.Build(corequisites, index, store, "Corequisites") is UIElement coreq)
+            header.Children.Add(coreq);
     }
 
     private static void AddDependents(StackPanel header, AppSession session, CourseKey key, CatalogIndex index)
@@ -405,7 +410,7 @@ internal static class CourseDetail
                 ? $"{dependent.Key} ({CourseDependent.Caption(role)})"
                 : dependent.Key.ToString();
             var button = new Button { Content = label };
-            button.Click += (_, _) => CourseWindow.Open(session, dependent.Key);
+            button.Click += (_, _) => CourseWindow.Open(session, dependent.Key, index.Term.Code);
             links.Children.Add(button);
         }
         panel.Children.Add(links);
@@ -524,19 +529,20 @@ internal sealed class CourseWindow : Window
 {
     private static readonly List<Window> OpenWindows = [];
 
-    private CourseWindow(AppSession session, CourseKey key)
+    private CourseWindow(AppSession session, CourseKey key, CatalogIndex? index)
     {
-        Title = key.ToString();
+        Title = index is null ? key.ToString() : $"{key} \u00b7 {index.Term.Name}";
         SystemBackdrop = new MicaBackdrop();
         var host = new Grid { Padding = new Thickness(24) };
         Content = host;
         try { AppWindow.Resize(new Windows.Graphics.SizeInt32(760, 840)); } catch (Exception) { }
-        CourseDetail.Show(host, session, key, inWindow: true);
+        Closed += (_, _) => CourseDetail.Leave(host);
+        CourseDetail.Show(host, session, key, index, inWindow: true);
     }
 
-    public static void Open(AppSession session, CourseKey key)
+    public static void Open(AppSession session, CourseKey key, string? term = null)
     {
-        var window = new CourseWindow(session, key);
+        var window = new CourseWindow(session, key, term is null ? session.Index : session.Catalogs.Find(term));
         OpenWindows.Add(window);
         window.Closed += (_, _) => OpenWindows.Remove(window);
         window.Activate();

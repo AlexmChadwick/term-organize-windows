@@ -10,6 +10,8 @@ public class CoursePreviewTests
     private const string Term = "202710";
     private static readonly CourseKey First = new("CS", "1000");
     private static readonly CourseKey Second = new("CS", "2000");
+    private static readonly CourseKey FallOnly = new("MATH", "1100");
+    private static readonly CourseKey SpringOnly = new("MATH", "1200");
 
     private readonly CoursePreview _preview = new();
     private readonly TaskCompletionSource _banner = new();
@@ -21,7 +23,15 @@ public class CoursePreviewTests
     private static CatalogIndex Index(string term, string crn) => CatalogIndex.Build(new TermCatalog
     {
         Term = new Term(term, term == Term ? "Fall 2026" : "Spring 2027"),
-        Courses = [new Course { Subject = "CS", Number = "1000", Title = "Machine Learning" }],
+        Courses =
+        [
+            new Course
+            {
+                Subject = "CS", Number = "1000", Title = "Machine Learning",
+                Prereqs = Requisite.Course(FallOnly), Coreqs = Requisite.Course(SpringOnly),
+            },
+            new Course { Subject = "MATH", Number = term == Term ? FallOnly.Number : SpringOnly.Number },
+        ],
         Sections = [new CourseSection { Subject = "CS", Number = "1000", Crn = crn }],
     });
 
@@ -98,21 +108,62 @@ public class CoursePreviewTests
     }
 
     [Theory]
-    [InlineData(false, "Fall 2026 updated")]
-    [InlineData(true, "Fall 2026 failed: offline")]
-    public async Task WindowFinishesMissingCourseLookupAfterATermChange(bool fails, string expected)
+    [InlineData("found")]
+    [InlineData("absent")]
+    [InlineData("error")]
+    public async Task WindowFinishesMissingCourseLookupAfterATermChange(string outcome)
     {
-        var index = _catalogs.View.Index!;
-        Assert.Null(index.Course(Second));
-        var ticket = _preview.Begin(index.Term.Code, Second, inWindow: true);
-        _pane = "Checking";
-        var pending = _preview.ApplyAsync(ticket, _banner.Task, error =>
-            _pane = error is null ? $"{index.Term.Name} updated" : $"{index.Term.Name} failed: {error.Message}");
+        var fall = _catalogs.View.Index!;
+        Assert.Null(fall.Course(Second));
+        var ticket = _preview.Begin(Term, Second, inWindow: true);
+        var request = new TaskCompletionSource<CourseInfo?>();
+        CatalogIndex? shown = null;
+        CourseInfo? result = null;
+        Exception? failure = null;
+        var pending = _preview.ApplyMissingCourseAsync(ticket, request.Task, _catalogs,
+            (index, info, error) => (shown, result, failure) = (index, info, error));
 
         _catalogs.Remember(Index("202730", "56789"));
-        Finish(fails);
+        var found = outcome == "found" ? new CourseInfo(Second, "Algorithms",
+            prerequisites: Requisite.Course(FallOnly), corequisites: Requisite.Course(SpringOnly)) : null;
+        if (outcome == "error") request.SetException(new InvalidOperationException("offline"));
+        else request.SetResult(found);
         await pending;
-        Assert.Equal(expected, _pane);
+
+        Assert.Same(fall, shown);
+        Assert.Same(found, result);
+        Assert.Equal(outcome == "error" ? "offline" : null, failure?.Message);
+        if (result is not null) AssertFallRequisites(shown!, result.Prerequisites, result.Corequisites);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task MissingCourseIgnoresRetiredWindowsAndSearchOnAnotherTerm(bool inWindow, bool fails)
+    {
+        var ticket = _preview.Begin(Term, Second, inWindow);
+        var request = new TaskCompletionSource<CourseInfo?>();
+        var pending = _preview.ApplyMissingCourseAsync(ticket, request.Task, _catalogs,
+            (_, _, _) => Assert.Fail("A stale lookup reached the host."));
+        _catalogs.Remember(Index("202730", "56789"));
+        if (inWindow) _preview.Leave();
+        if (fails) request.SetException(new InvalidOperationException("offline"));
+        else request.SetResult(new CourseInfo(Second, "Algorithms"));
+        await pending;
+    }
+
+    private void AssertFallRequisites(CatalogIndex index, Requisite? prerequisites, Requisite? corequisites)
+    {
+        var store = new UserDataStore(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()));
+        var spring = _catalogs.View.Index!;
+        Assert.Null(spring.Course(FallOnly));
+        Assert.NotNull(spring.Course(SpringOnly));
+        var prereq = Assert.IsType<RequisiteNode.ItemNode>(RequisiteNode.ForCatalog(prerequisites, index, store)).Item;
+        var coreq = Assert.IsType<RequisiteNode.ItemNode>(RequisiteNode.ForCatalog(corequisites, index, store)).Item;
+        Assert.False(prereq.IsGreyedOut);
+        Assert.True(coreq.IsGreyedOut);
     }
 
     [Theory]
@@ -151,6 +202,8 @@ public class CoursePreviewTests
         Assert.Equal(fails ? "01234" : "02345", Assert.Single(shown!.Sections(First)).Crn);
         Assert.Equal(fails ? 0 : 7, shown.Stats(First).SeatsRemaining);
         Assert.Same(spring, _catalogs.View.Index);
+        var course = shown.Course(First)!;
+        AssertFallRequisites(shown, course.Prereqs, course.Coreqs);
         Assert.Equal("56789", Assert.Single(spring.Catalog.Sections).Crn);
         Assert.Equal("56789", Assert.Single(spring.Sections(First)).Crn);
     }

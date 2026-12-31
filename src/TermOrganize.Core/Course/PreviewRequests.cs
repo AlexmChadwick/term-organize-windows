@@ -27,19 +27,16 @@ public sealed class CoursePreview
 
     public bool IsCurrent(Ticket ticket) => _current == ticket;
 
-    /// <summary>Windows keep their own term. Search follows the main window's selection.</summary>
-    public Task ApplyAsync(Ticket ticket, Task request, LoadedCatalogs catalogs, Action<CatalogIndex, Exception?> apply) =>
-        ApplyAsync(ticket, request, error =>
-        {
-            var index = ticket.InWindow ? catalogs.Find(ticket.Term) : catalogs.View.Index;
-            if (index?.Term.Code == ticket.Term) apply(index, error);
-        });
+    public Task ApplyMissingCourseAsync(Ticket ticket, Task<CourseInfo?> request, LoadedCatalogs catalogs,
+        Action<CatalogIndex, CourseInfo?, Exception?> apply) =>
+        ApplyAsync(ticket, request, catalogs, (index, error) =>
+            apply(index, error is null ? request.Result : null, error));
 
     /// <summary>
-    /// Waits for a request, then applies its result only if the pane still shows the same request.
-    /// A failure is passed to <paramref name="apply"/>, and dropped when the pane has moved on.
+    /// Only the current host can receive a result or failure. Windows keep their own
+    /// term while search follows the main window's selection.
     /// </summary>
-    public async Task ApplyAsync(Ticket ticket, Task request, Action<Exception?> apply)
+    public async Task ApplyAsync(Ticket ticket, Task request, LoadedCatalogs catalogs, Action<CatalogIndex, Exception?> apply)
     {
         Exception? error = null;
         try
@@ -50,7 +47,9 @@ public sealed class CoursePreview
         {
             error = ex;
         }
-        if (IsCurrent(ticket)) apply(error);
+        if (!IsCurrent(ticket)) return;
+        var index = ticket.InWindow ? catalogs.Find(ticket.Term) : catalogs.View.Index;
+        if (index?.Term.Code == ticket.Term) apply(index, error);
     }
 }
 

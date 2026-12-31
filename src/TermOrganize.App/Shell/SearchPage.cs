@@ -151,7 +151,7 @@ public sealed class SearchPage : UserControl
         }
     }
 
-    public void ShowCourse(CourseKey key) => CourseDetail.Show(_detail, _session, key, inWindow: false);
+    public void ShowCourse(CourseKey key) => CourseDetail.Show(_detail, _session, key, _session.Index, inWindow: false);
 
     private void ShowMessage(string title, string message)
     {

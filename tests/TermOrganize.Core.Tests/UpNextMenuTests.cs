@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Term Organize contributors.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+using System.Text.Json;
+
 namespace TermOrganize.Core.Tests;
 
 /// <summary>
@@ -196,7 +198,7 @@ public class UpNextMenuTests
     [Fact]
     public void TheTextMarksPastAndCurrentRows()
     {
-        // The hosts show Model.Text, so the past and current states must be visible in
+        // The tray shows Model.Text, so the past and current states must be visible in
         // the text itself, as the Mac speaks ", finished" and ", in progress".
         var index = CatalogIndex.Build(new TermCatalog
         {
@@ -293,5 +295,67 @@ public class UpNextMenuTests
         var text = model.Text;
         Assert.StartsWith("Fall 2026 \u00b7 My Schedule\n", text);
         Assert.Contains("\nToday\n10:00 AM CS 3000 Lecture WVH 210", text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WidgetStartsWithTheNoticeAndBoundsThePlanAndClassText(bool medium)
+    {
+        var plan = Plan("12345");
+        plan.Name = "Plan \"A\"\n" + new string('x', 200);
+        var model = UpNextMenu.Build(plan, Index("202710", Section()), null, MondayNine);
+        using var card = JsonDocument.Parse(UpNextCard.Template(model, medium));
+        var blocks = card.RootElement.GetProperty("body").EnumerateArray().ToArray();
+        Assert.All(blocks, block => Assert.Equal("TextBlock", block.GetProperty("type").GetString()));
+        var text = blocks.Select(block => block.GetProperty("text").GetString()).ToArray();
+        Assert.Equal("Unofficial. Not affiliated with Northeastern University or Sandbox.", text[0]);
+        Assert.True(blocks[0].GetProperty("wrap").GetBoolean());
+        Assert.False(blocks[0].TryGetProperty("maxLines", out _));
+        Assert.Equal(model.Header, text[1]);
+        Assert.Equal("Small", blocks[1].GetProperty("size").GetString());
+        Assert.Equal("Default", blocks[2].GetProperty("size").GetString());
+        Assert.Contains(model.Lines[3], text);
+        if (medium)
+        {
+            Assert.Contains("Algorithms and Data", text);
+            Assert.Contains("Today", text);
+            Assert.Equal(model.Today[0].DisplayText, text[^1]);
+        }
+        else
+        {
+            Assert.All(blocks.Skip(1), block => Assert.Equal(1, block.GetProperty("maxLines").GetInt32()));
+            Assert.Equal("CS 3000 \u00b7 Up next \u00b7 in 1h", text[2]);
+            Assert.Equal(4, blocks.Length);
+        }
+    }
+
+    [Fact]
+    public void MediumWidgetKeepsTheCurrentClassAfterManyFinishedClasses()
+    {
+        var model = UpNextMenu.Build(Plan("12345"), Index("202710", Section()), null, MondayNine.AddMinutes(75));
+        var current = Assert.Single(model.Today);
+        model = model with
+        {
+            Today = [new("Early", true, false), new("Lab", true, false), new("Seminar", true, false), current],
+        };
+        using var card = JsonDocument.Parse(UpNextCard.Template(model, medium: true));
+        var blocks = card.RootElement.GetProperty("body").EnumerateArray().ToArray();
+        Assert.Equal("Today", blocks[^3].GetProperty("text").GetString());
+        Assert.Equal("Seminar, finished", blocks[^2].GetProperty("text").GetString());
+        Assert.True(blocks[^2].GetProperty("isSubtle").GetBoolean());
+        Assert.EndsWith(", in progress", blocks[^1].GetProperty("text").GetString());
+        Assert.Equal("Bolder", blocks[^1].GetProperty("weight").GetString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WidgetKeepsTheNoScheduleMessageWithoutATodayList(bool medium)
+    {
+        var model = UpNextMenu.Build(null, null, null, MondayNine);
+        using var card = JsonDocument.Parse(UpNextCard.Template(model, medium));
+        var blocks = card.RootElement.GetProperty("body").EnumerateArray();
+        Assert.Equal(model.Lines, blocks.Skip(1).Select(block => block.GetProperty("text").GetString()));
     }
 }

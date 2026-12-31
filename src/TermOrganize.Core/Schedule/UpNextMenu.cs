@@ -34,12 +34,15 @@ public static class UpNextMenu
     }
 
     /// <summary>
-    /// Header names the term and the plan. Lines is the card or the state message and ends
-    /// with the "Today" heading in the Class state. Today lists today's classes in order.
+    /// Header names the term and the plan. Lines contains the status and details,
+    /// including the Today heading for a class. Today lists the classes in order.
     /// </summary>
     public sealed record Model(Kind Kind, string Header, IReadOnlyList<string> Lines, IReadOnlyList<TodayRow> Today)
     {
-        /// <summary>The whole flyout as plain text, for the tray flyout and the widget card.</summary>
+        /// <summary>The small widget shows the main class or state without the Today list.</summary>
+        public IReadOnlyList<string> CompactLines { get; init; } = Lines;
+
+        /// <summary>The whole tray flyout as plain text.</summary>
         public string Text
         {
             get
@@ -99,7 +102,8 @@ public static class UpNextMenu
         var lines = new List<string> { $"{overline} \u00b7 {trailing}", item.CourseCode };
         if (item.Title.Length > 0) lines.Add(item.Title);
         var when = WhenText(item, now);
-        lines.Add(item.LocationText is string location ? $"{when} \u00b7 {location}" : when);
+        var timeAndPlace = item.LocationText is string location ? $"{when} \u00b7 {location}" : when;
+        lines.Add(timeAndPlace);
         var today = new List<TodayRow>();
         foreach (var occurrence in ScheduleWidgetBuilder.Make(plan, index, now).Classes(now))
         {
@@ -111,7 +115,10 @@ public static class UpNextMenu
         }
         lines.Add("Today");
         if (today.Count == 0) lines.Add("No classes today");
-        return new Model(Kind.Class, header, lines, today);
+        return new Model(Kind.Class, header, lines, today)
+        {
+            CompactLines = [$"{item.CourseCode} \u00b7 {lines[0]}", timeAndPlace],
+        };
     }
 
     /// <summary>The Mac card's time line: the range today, else the day name and the range.</summary>

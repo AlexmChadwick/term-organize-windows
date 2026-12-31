@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 using System.Runtime.InteropServices;
-using System.Text.Json;
+using Microsoft.Windows.Widgets;
 using Microsoft.Windows.Widgets.Providers;
 using TermOrganize.Core;
 using WinRT;
@@ -45,21 +45,21 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
     public void CreateWidget(WidgetContext widgetContext)
     {
         _active[widgetContext.Id] = true;
-        Push(widgetContext.Id);
+        Push(widgetContext);
     }
 
     public void DeleteWidget(string widgetId, string customState) => _active.Remove(widgetId);
 
     public void OnActionInvoked(WidgetActionInvokedArgs actionInvokedArgs) =>
-        Push(actionInvokedArgs.WidgetContext.Id);
+        Push(actionInvokedArgs.WidgetContext);
 
     public void OnWidgetContextChanged(WidgetContextChangedArgs contextChangedArgs) =>
-        Push(contextChangedArgs.WidgetContext.Id);
+        Push(contextChangedArgs.WidgetContext);
 
     public void Activate(WidgetContext widgetContext)
     {
         _active[widgetContext.Id] = true;
-        Push(widgetContext.Id);
+        Push(widgetContext);
     }
 
     public void Deactivate(string widgetId)
@@ -67,13 +67,13 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
         if (_active.ContainsKey(widgetId)) _active[widgetId] = false;
     }
 
-    private static void Push(string widgetId)
+    private static void Push(WidgetContext context)
     {
         try
         {
-            var update = new WidgetUpdateRequestOptions(widgetId)
+            var update = new WidgetUpdateRequestOptions(context.Id)
             {
-                Template = CardTemplate(UpNextLines.ModelFromDisk()),
+                Template = UpNextCard.Template(UpNextLines.ModelFromDisk(), medium: context.Size == WidgetSize.Medium),
                 Data = "{}",
                 CustomState = "",
             };
@@ -83,46 +83,6 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
         {
             // A failed push leaves the last card. The tray flyout is still there.
         }
-    }
-
-    /// <summary>Today rows on the card. The provider API does not expose the widget size, so a fixed cap keeps the small widget fitting.</summary>
-    private const int MaxCardRows = 3;
-
-    /// <summary>
-    /// The adaptive card: separate text blocks with a size hierarchy instead of one large
-    /// block, so the small and medium widgets both fit and the unofficial notice stays
-    /// visible. Past rows read subtle and the current row bold, on top of the ", finished"
-    /// and ", in progress" markers in the row text. Every text is JSON-encoded before it
-    /// enters the card.
-    /// </summary>
-    private static string CardTemplate(UpNextMenu.Model model)
-    {
-        var blocks = new List<string> { TextBlock("Up Next", size: "Medium", weight: "Bolder", color: "Attention") };
-        if (model.Header.Length > 0)
-            blocks.Add(TextBlock(model.Header, size: "Small", subtle: true));
-        foreach (var line in model.Lines)
-            blocks.Add(TextBlock(line));
-        foreach (var row in model.Today.Take(MaxCardRows))
-            blocks.Add(TextBlock(row.DisplayText, size: "Small", subtle: row.IsPast, weight: row.IsCurrent ? "Bolder" : null));
-        blocks.Add(TextBlock("From your primary schedule. Unofficial, and not affiliated with Northeastern.", size: "Small", subtle: true));
-        return $$"""
-        {
-          "type": "AdaptiveCard",
-          "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-          "version": "1.5",
-          "body": [{{string.Join(",\n          ", blocks)}}]
-        }
-        """;
-    }
-
-    private static string TextBlock(string text, string? size = null, string? weight = null, string? color = null, bool subtle = false)
-    {
-        var properties = new List<string> { $"\"text\": {JsonSerializer.Serialize(text)}", "\"wrap\": true" };
-        if (size is not null) properties.Add($"\"size\": \"{size}\"");
-        if (weight is not null) properties.Add($"\"weight\": \"{weight}\"");
-        if (color is not null) properties.Add($"\"color\": \"{color}\"");
-        if (subtle) properties.Add("\"isSubtle\": true");
-        return $"{{ \"type\": \"TextBlock\", {string.Join(", ", properties)} }}";
     }
 }
 

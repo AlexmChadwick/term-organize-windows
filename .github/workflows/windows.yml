@@ -9,6 +9,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   dashes:
     runs-on: ubuntu-latest
@@ -27,18 +30,47 @@ jobs:
       - name: Check for U+2013, U+2014, and U+2212
         run: python3 -B scripts/check_dashes.py
 
+      - name: Lint and type-check release scripts and workflows
+        if: github.event_name == 'pull_request'
+        run: |
+          python -m pip install --only-binary=:all: ruff==0.17.8 mypy==2.5.0
+          ruff check scripts
+          mypy --check-untyped-defs scripts
+          shellcheck scripts/*.sh
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+  cross-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET 9
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Check the documented Linux build against Windows references
+        run: >
+          dotnet build src/TermOrganize.App/TermOrganize.App.csproj -c Release
+          -p:EnableWindowsTargeting=true -p:Platform=x64
+
   test:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up .NET 9
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 9.0.x
 
       - name: Test the core library
-        run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --nologo --filter "Category!=LiveBanner"
+        env:
+          TERMORGANIZE_LIVE_BANNER: "1"
+        run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --nologo
+
+      - name: Test the MCP server
+        run: dotnet test tests/TermOrganize.Mcp.Tests/TermOrganize.Mcp.Tests.csproj -c Release --nologo
 
   package:
     name: ${{ matrix.job }}

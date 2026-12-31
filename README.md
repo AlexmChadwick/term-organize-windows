@@ -57,6 +57,8 @@ dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj
 dotnet test tests/TermOrganize.Mcp.Tests/TermOrganize.Mcp.Tests.csproj
 ```
 
+[Windows CI](.github/workflows/windows.yml) runs both projects with the live Banner test enabled. It also builds the app on Linux against the Windows references. Pull requests run Ruff, mypy, ShellCheck and actionlint.
+
 ### Dash check
 
 ```bash

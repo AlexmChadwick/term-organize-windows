@@ -331,6 +331,7 @@ public class ShellSupportTests
     public void LegalTextNamesTheLicenseAndWhereToReadIt()
     {
         Assert.Equal("https://www.gnu.org/licenses/agpl-3.0.html", LegalText.LicenseUrl);
+        Assert.Contains("https://github.com/AlexmChadwick/term-organize-windows", LegalText.SourceOffer, StringComparison.Ordinal);
         Assert.Contains($"{LegalText.PlatformName} adaptation of SearchNEU", LegalText.SearchNeuSummary, StringComparison.Ordinal);
     }
 

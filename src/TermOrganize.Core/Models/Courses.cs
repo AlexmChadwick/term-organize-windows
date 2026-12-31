@@ -177,7 +177,10 @@ public sealed class CourseSection
     [JsonIgnore] public string Id => Crn;
     [JsonIgnore] public CourseKey CourseKey => new(Subject, Number);
     /// <summary>Freed seats go to the waitlist first, so a section with a waitlist line is not open.</summary>
-    [JsonIgnore] public int OpenSeats => WaitlistCount > 0 ? 0 : Math.Max(0, SeatsRemaining);
+    internal static int EffectiveOpenSeats(int seatsRemaining, int waitlistCount) =>
+        waitlistCount > 0 ? 0 : Math.Max(0, seatsRemaining);
+
+    [JsonIgnore] public int OpenSeats => EffectiveOpenSeats(SeatsRemaining, WaitlistCount);
     [JsonIgnore] public bool IsOpen => OpenSeats > 0;
     [JsonIgnore] public bool HasWaitlist => WaitlistCapacity > 0 || WaitlistCount > 0;
     [JsonIgnore] public bool IsWaitlisted => WaitlistCount > 0;

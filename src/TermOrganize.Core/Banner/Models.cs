@@ -118,8 +118,8 @@ public static class InstructorEmail
     private static readonly char[] Separators = [',', ';', '<', '>'];
 
     public static bool IsAllowedDomain(string domain) =>
-        domain.Equals("northeastern.edu", StringComparison.OrdinalIgnoreCase) ||
-        domain.Equals("neu.edu", StringComparison.OrdinalIgnoreCase);
+        domain.All(char.IsAscii) && (domain.Equals("northeastern.edu", StringComparison.OrdinalIgnoreCase) ||
+            domain.Equals("neu.edu", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// True when the whole string is one well-formed ASCII address whose domain is
@@ -140,7 +140,9 @@ public static class InstructorEmail
     /// </summary>
     public static string? Institutional(string? raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
+        // Separators between addresses are valid. Reject padding around the field
+        // before splitting so an invalid address cannot be trimmed into a valid one.
+        if (string.IsNullOrEmpty(raw) || char.IsWhiteSpace(raw[0]) || char.IsWhiteSpace(raw[^1])) return null;
         var kept = new List<string>();
         foreach (var chunk in raw.Split(Separators))
         {

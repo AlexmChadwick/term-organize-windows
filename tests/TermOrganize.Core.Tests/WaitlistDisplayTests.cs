@@ -118,6 +118,19 @@ public class WaitlistDisplayTests
         Assert.Equal(0, Make(-1, 0, 0).OpenSeats);
     }
 
+    [Theory]
+    [InlineData(2, 3, 0)]
+    [InlineData(2, 0, 2)]
+    [InlineData(-1, 0, 0)]
+    public void WatchlistAndCatalogAgreeWhenCapacityIsUnknown(int seats, int waiting, int expected)
+    {
+        var section = Make(seats, 0, waiting);
+        var watch = new WatchItem { LastSeatsRemaining = seats, LastWaitlistCount = waiting };
+        Assert.Equal(expected, section.OpenSeats);
+        Assert.Equal(section.OpenSeats, watch.OpenSeats);
+        Assert.DoesNotContain("/", section.WaitlistLabel ?? "");
+    }
+
     [Fact]
     public void WaitlistLabelClampsANegativeCount()
     {

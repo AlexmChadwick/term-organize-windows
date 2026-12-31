@@ -104,7 +104,7 @@ dotnet publish src/TermOrganize.App/TermOrganize.App.csproj -c Release -p:Platfo
 
 Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers `termorganize://`, `neuclasssearch://`, and PDF Open With for the current user.
 
-[Windows CI](.github/workflows/windows.yml) runs the Python checks, dash guard and both .NET test projects. Both architectures go through unsigned and test-signed package checks. The x64 runner also installs the test MSIX, checks package registration and runs a screenshot sweep and live Banner self-test on the unpackaged app. ARM64 is compiled and inspected without running it.
+[Windows CI](.github/workflows/windows.yml) runs the Python checks and dash guard. Both architectures go through unsigned and test-signed package checks. The x64 runner also installs the test MSIX, checks package registration and runs a screenshot sweep and live Banner self-test on the unpackaged app. ARM64 is compiled and inspected without running it.
 
 The [tag workflow](.github/workflows/release.yml) reuses those jobs. It prepares a GitHub draft only after production signing and verification succeed. An unsigned tag build stays in Actions. It does not produce an installable signed app MSIX.
 

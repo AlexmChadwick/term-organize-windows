@@ -11,13 +11,8 @@ SigningLine = tuple[tuple[str, ...], str]
 
 def signing_lines(script: str) -> list[SigningLine]:
     """Return active lines in Sign-AppFile with their enclosing block headers."""
-    # Match strings first so comment markers and braces inside them stay literal.
     quoted = r"""('[^']*'|"(?:`.|[^"`])*")"""
-    script = re.sub(
-        rf"{quoted}|#.*|(?s:<#.*?#>)",
-        lambda match: match.group(1) or " ",
-        script,
-    )
+    script = active_script(script)
     function = re.search(
         r"(?im)^\s*function\s+Sign-AppFile\s*(?:\([^)]*\))?\s*\{", script
     )
@@ -42,6 +37,16 @@ def signing_lines(script: str) -> list[SigningLine]:
             lines.append((tuple(blocks), part))
             header = part
     raise AssertionError("Unclosed Sign-AppFile")
+
+
+def active_script(script: str) -> str:
+    """Strip comments while leaving quoted strings intact."""
+    quoted = r"""('[^']*'|"(?:`.|[^"`])*")"""
+    return re.sub(
+        rf"{quoted}|#.*|(?s:<#.*?#>)",
+        lambda match: match.group(1) or " ",
+        script,
+    )
 
 
 class SignScriptTests(unittest.TestCase):
@@ -159,3 +164,16 @@ class SignScriptTests(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, "outside"),
             ):
                 self.assert_signing_commands(self.script.replace(option, guarded))
+
+    def test_script_signs_the_msix_and_the_portable_exe(self):
+        active = active_script(self.script)
+        self.assertIn('Sign-AppFile "$outputBase.msix"', active)
+        self.assertIn('Sign-AppFile "$portable/TermOrganize.App.exe"', active)
+
+    def test_unexpected_signer_throws_after_the_thumbprint_check(self):
+        match = re.search(
+            r"if \(\$signature\.SignerCertificate\.Thumbprint -ne \$cert\.Thumbprint\) \{\s*"
+            r'throw "Unexpected signer on \$Path\."\s*\}',
+            active_script(self.script),
+        )
+        self.assertIsNotNone(match, "Thumbprint comparison must be followed by a throw")

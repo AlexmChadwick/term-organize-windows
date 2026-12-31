@@ -1,13 +1,21 @@
 // Copyright (C) 2026 Term Organize contributors.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
+using Microsoft.UI.Xaml.Automation.Provider;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using TermOrganize.Core;
 using Windows.UI;
 
 namespace TermOrganize;
 
 public sealed partial class MainWindow
 {
+    internal Task CheckRoomsAsync() => ((RoomsPage)Host.Children[0]).CheckFocusAsync();
+
     // Exercise the runtime overrides as well as the theme dictionaries. In this scheme,
     // WindowText on Highlight would make both the labels and the caption glyphs disappear.
     internal void CheckContrastPairs()
@@ -35,5 +43,86 @@ public sealed partial class MainWindow
                 captionFill != fill || captionText != text)
                 throw new InvalidOperationException($"Mismatched navigation or caption color pair ({state}).");
         }
+    }
+}
+
+public sealed partial class RoomsPage
+{
+    // Run after the wide light capture so these interactions do not affect its screenshot.
+    internal async Task CheckFocusAsync()
+    {
+        bool Focused(Control control) => FocusManager.GetFocusedElement(XamlRoot) == control;
+        static void Invoke(Button button)
+        {
+            var peer = FrameworkElementAutomationPeer.CreatePeerForElement(button);
+            if (peer?.GetPattern(PatternInterface.Invoke) is not IInvokeProvider provider)
+                throw new InvalidOperationException("Room button has no Invoke provider.");
+            provider.Invoke();
+        }
+        static async Task Expect(Func<bool> condition, string failure)
+        {
+            for (var attempt = 0; attempt < 40 && !condition(); attempt++) await Task.Delay(50);
+            if (!condition()) throw new InvalidOperationException(failure);
+        }
+
+        // Use a recurring booking so the check works outside the term too.
+        var row = _rows.Children.OfType<Button>().Last(button => ((RoomSchedule)button.Tag).Bookings
+            .Any(item => !item.IsShortSession && item.End > item.Start && !item.Days.IsEmpty));
+        var room = (RoomSchedule)row.Tag;
+        var booking = room.Bookings.First(item => !item.IsShortSession && item.End > item.Start && !item.Days.IsEmpty);
+        var weekday = booking.Days.Indices[0];
+        var before = new RoomAvailability.Moment(weekday, booking.Start - 1);
+        var start = new RoomAvailability.Moment(weekday, booking.Start);
+        Tick(before);
+        UpdateLayout();
+        row.Focus(FocusState.Keyboard);
+        Tick(start);
+        var status = RoomAvailability.At(room, start);
+        if (!Focused(row) || _cards[room.Id].Status.Text != status.Summary || status.IsFree)
+            throw new InvalidOperationException("A room lost focus or kept stale availability when a class began.");
+        Invoke(row);
+        await Expect(() => _room == room && Focused(_mode), "Room activation did not focus its inspector.");
+
+        _day.SelectedIndex = (weekday + 6) % 7;
+        UpdateLayout();
+        var day = (RoomDayColumn)_calendar.Child;
+        var block = ((Canvas)((ScrollViewer)day.Content).Content).Children.OfType<Button>().First();
+        block.Focus(FocusState.Keyboard);
+        Tick(new RoomAvailability.Moment(weekday, booking.Start + 1));
+        if (!Focused(block) || _calendar.Child != day)
+            throw new InvalidOperationException("The minute refresh replaced the focused day block.");
+        _mode.SelectedIndex = 1;
+        UpdateLayout();
+        var listed = _classes.Children.OfType<Button>().First();
+        listed.Focus(FocusState.Keyboard);
+        Tick(new RoomAvailability.Moment((weekday + 1) % 7, 600));
+        if (!Focused(listed) || _mode.SelectedIndex != 1 || ((DayChoice)_day.SelectedItem).Day != weekday)
+            throw new InvalidOperationException("The refresh lost a class button, weekday or week mode.");
+
+        var evening = new CourseKey("TEST", "1900");
+        var fixture = new RoomSchedule
+        {
+            BuildingCode = "T", BuildingName = "Test", Room = "1",
+            Bookings =
+            [
+                new() { Crn = "1", Course = new CourseKey("TEST", "0700"), Days = DaySet.Monday, Start = 420, End = 480 },
+                new() { Crn = "2", Course = evening, Days = DaySet.Monday, Start = 1140, End = 1200 },
+            ],
+        };
+        CourseKey? opened = null;
+        var column = new RoomDayColumn(fixture, 1, key => opened = key);
+        _calendar.Child = column;
+        UpdateLayout();
+        var scroll = (ScrollViewer)column.Content;
+        var buttons = ((Canvas)scroll.Content).Children.OfType<Button>().ToArray();
+        buttons[0].Focus(FocusState.Keyboard);
+        await FocusManager.TryMoveFocusAsync(FocusNavigationDirection.Next, new FindNextElementOptions { SearchRoot = column });
+        var last = buttons[1];
+        await Expect(() => Focused(last) && scroll.VerticalOffset <= Canvas.GetTop(last)
+            && scroll.VerticalOffset + scroll.ViewportHeight >= Canvas.GetTop(last) + last.ActualHeight - 1,
+            "Forward focus did not reveal the entire evening booking.");
+        Invoke(last);
+        await Expect(() => opened == evening, "Evening block did not request the expected course.");
+        ScreenshotSweep.Log("Room focus, refresh and evening course checks passed.");
     }
 }

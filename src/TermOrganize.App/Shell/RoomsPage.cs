@@ -3,7 +3,6 @@
 //
 // The free-rooms idea follows SearchNEU. The day bar and the inspector follow the Mac screens.
 
-using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -15,7 +14,7 @@ using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
 
-public sealed class RoomsPage : UserControl
+public sealed partial class RoomsPage : UserControl
 {
     private const string AllBuildings = "*";
     private readonly AppSession _session;
@@ -28,9 +27,18 @@ public sealed class RoomsPage : UserControl
     private readonly ComboBox _when = new() { MinWidth = 140, Header = "When" };
     private readonly CheckBox _showBusy = new() { Content = "Show rooms in use", IsChecked = true };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
-    private CatalogIndex? _index;
+    private readonly CatalogIndex? _index;
+    private readonly StackPanel _overview = new() { Spacing = 12 };
+    private readonly StackPanel _details = new() { Spacing = 12 };
+    private readonly ComboBox _mode = new() { MinWidth = 120 };
+    private readonly ComboBox _day = new() { MinWidth = 140 };
+    private readonly Border _calendar = new();
+    private readonly TextBlock _classTitle = new() { FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap };
+    private readonly StackPanel _classes = new() { Spacing = 4 };
+    private readonly Dictionary<string, RoomRow> _cards = [];
+    private RoomAvailability.Moment _moment;
+    private RoomSchedule? _room;
     private string _buildingId = AllBuildings;
-    private string? _roomId;
     private bool _filling = true;
     private bool _followNow = true;
 
@@ -97,8 +105,9 @@ public sealed class RoomsPage : UserControl
         _showBusy.Unchecked += (_, _) => Paint();
         _buildings.SelectionChanged += (_, _) =>
         {
-            if (_buildings.SelectedItem is ListViewItem { Tag: BuildingChoice choice }) _buildingId = choice.Id;
-            PaintRooms();
+            if (_filling || _buildings.SelectedItem is not ListViewItem { Tag: string id }) return;
+            _buildingId = id;
+            Paint();
         };
         _axis.SizeChanged += (_, _) => DrawAxis();
 
@@ -108,15 +117,37 @@ public sealed class RoomsPage : UserControl
             _inspector.Children.Add(Chrome.Body(session.Error ?? "The catalog is still loading."));
             return;
         }
+        _mode.Items.Add("Day");
+        _mode.Items.Add("Week");
+        _mode.SelectedIndex = 0;
+        AutomationProperties.SetName(_day, "Day of the week");
+        foreach (var weekday in new[] { 1, 2, 3, 4, 5, 6, 0 })
+            _day.Items.Add(new DayChoice(weekday));
+        _day.SelectedIndex = (Moment().Weekday + 6) % 7;
+        var controls = new WrapLayout { Spacing = 8 };
+        controls.Children.Add(_mode);
+        controls.Children.Add(_day);
+        _inspector.Children.Add(_overview);
+        _inspector.Children.Add(_details);
+        _details.Children.Add(controls);
+        _details.Children.Add(_calendar);
+        _details.Children.Add(_classTitle);
+        _details.Children.Add(_classes);
+        _details.Children.Add(Chrome.Body(RoomsText.Disclaimer));
+        _mode.SelectionChanged += (_, _) => PaintMode();
+        _day.SelectionChanged += (_, _) => PaintMode();
+
         Paint();
-        if (DispatcherQueue is null) return;
         var timer = DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromMinutes(1);
-        timer.Tick += (_, _) =>
-        {
-            if (_followNow) Paint();
-        };
-        timer.Start();
+        timer.Tick += (_, _) => Tick(Moment());
+        Loaded += (_, _) => timer.Start();
+        Unloaded += (_, _) => timer.Stop();
+    }
+
+    private void Tick(RoomAvailability.Moment moment)
+    {
+        if (_followNow) Refresh(moment);
     }
 
     private RoomAvailability.Moment Moment()
@@ -127,10 +158,12 @@ public sealed class RoomsPage : UserControl
         return new RoomAvailability.Moment((int)today.DayOfWeek, minutes, DateOnly.FromDateTime(today));
     }
 
-    private void Paint()
+    private void Paint() => Refresh(Moment());
+
+    private void Refresh(RoomAvailability.Moment moment)
     {
         if (_index is not CatalogIndex index) return;
-        var moment = Moment();
+        _moment = moment;
         var campus = _campus.SelectedItem as string;
         var buildings = index.Buildings.Where(building =>
             campus is null or "Every campus"
@@ -142,87 +175,104 @@ public sealed class RoomsPage : UserControl
         var total = availability.Sum(item => item.RoomCount);
         _status.Text = RoomsText.FreeSummary(free, total) + " \u00b7 " + moment.Label + " \u00b7 " + RoomsText.Disclaimer;
 
-        _buildings.Items.Clear();
-        _buildings.Items.Add(BuildingItem(new BuildingChoice(AllBuildings, $"All buildings \u00b7 {RoomsText.FreeSummary(free, total)}")));
-        foreach (var item in availability)
-            _buildings.Items.Add(BuildingItem(new BuildingChoice(item.Building.Code, $"{item.Building.Name} \u00b7 {item.FreeCount} of {item.RoomCount} free")));
-        for (var i = 0; i < _buildings.Items.Count; i++)
+        var buildingsById = _buildings.Items.Cast<ListViewItem>().ToDictionary(item => (string)item.Tag);
+        ListViewItem Building(string id, string label)
         {
-            if (_buildings.Items[i] is ListViewItem { Tag: BuildingChoice choice } && choice.Id == _buildingId)
+            var item = buildingsById.GetValueOrDefault(id) ?? new ListViewItem
             {
-                _buildings.SelectedIndex = i;
-                break;
-            }
+                Tag = id, Content = new TextBlock { TextWrapping = TextWrapping.Wrap },
+            };
+            ((TextBlock)item.Content).Text = label;
+            return item;
         }
-        if (_buildings.SelectedIndex < 0 && _buildings.Items.Count > 0) _buildings.SelectedIndex = 0;
-        PaintRooms(availability, moment);
-        DrawAxis();
-    }
+        var choices = new List<object> { Building(AllBuildings, $"All buildings \u00b7 {RoomsText.FreeSummary(free, total)}") };
+        foreach (var item in availability)
+            choices.Add(Building(item.Id, $"{item.Building.Name} \u00b7 {item.FreeCount} of {item.RoomCount} free"));
+        _filling = true;
+        Sync(_buildings.Items, choices);
+        _buildings.SelectedItem = choices.Cast<ListViewItem>().FirstOrDefault(item => (string)item.Tag == _buildingId) ?? choices[0];
+        _buildingId = (string)((ListViewItem)_buildings.SelectedItem).Tag;
+        _filling = false;
 
-    private void PaintRooms()
-    {
-        if (_index is null) return;
-        var moment = Moment();
-        var campus = _campus.SelectedItem as string;
-        var buildings = _index.Buildings.Where(building =>
-            campus is null or "Every campus"
-            || string.Equals(building.CampusCode, campus, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(_index.CampusName(building.CampusCode), campus, StringComparison.OrdinalIgnoreCase));
-        var availability = RoomAvailability.Filter(RoomAvailability.Of(buildings, moment), _search.Text);
-        PaintRooms(RoomAvailability.Sorted(availability, RoomAvailability.BuildingSort.MostFree), moment);
-    }
-
-    private void PaintRooms(IReadOnlyList<RoomAvailability.BuildingAvailability> availability, RoomAvailability.Moment moment)
-    {
-        var scoped = availability.Where(item => _buildingId == AllBuildings || item.Building.Code == _buildingId).ToList();
-        if (scoped.Count == 0) scoped = availability.ToList();
-        var showBusy = _showBusy.IsChecked == true;
-        _rows.Children.Clear();
-        RoomSchedule? selected = null;
-        foreach (var item in scoped)
+        var headers = _rows.Children.OfType<TextBlock>().Where(label => label.Tag is string)
+            .ToDictionary(label => (string)label.Tag);
+        var rows = new List<UIElement>();
+        var visible = new HashSet<string>();
+        var focused = _cards.Values.FirstOrDefault(row => row.Button.FocusState != FocusState.Unfocused);
+        foreach (var item in availability.Where(item => _buildingId == AllBuildings || item.Id == _buildingId))
         {
-            _rows.Children.Add(new TextBlock
+            rows.Add(headers.GetValueOrDefault(item.Id) ?? new TextBlock
             {
+                Tag = item.Id,
                 Text = item.Building.Name,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(8, 10, 8, 4),
             });
-            var entries = item.Free.Concat(showBusy ? item.Busy : []).ToList();
-            if (entries.Count == 0)
-            {
-                _rows.Children.Add(Chrome.Body("No rooms match."));
-                continue;
-            }
+            var entries = item.Free.Concat(_showBusy.IsChecked == true ? item.Busy : []);
+            if (!entries.Any()) rows.Add(Chrome.Body("No rooms match."));
             foreach (var entry in entries)
             {
-                if (entry.Room.Id == _roomId) selected = entry.Room;
-                _rows.Children.Add(RoomRow(entry, moment));
+                visible.Add(entry.Id);
+                if (!_cards.TryGetValue(entry.Id, out var row))
+                    _cards[entry.Id] = row = CreateRow(entry.Room);
+                row.Status.Text = entry.Availability.Summary;
+                row.Status.Foreground = Chrome.StatusBrush(ActualTheme, entry.Availability.Tint(moment));
+                row.Track.Update(RoomAvailability.Bookings(entry.Room, moment.Weekday, moment.Date), moment.Minutes);
+                AutomationProperties.SetName(row.Button, ShellSpeech.RoomRow(entry.Room.Label, entry.Availability.Summary));
+                ToolTipService.SetToolTip(row.Button, entry.Availability.DetailedSummary);
+                rows.Add(row.Button);
             }
         }
-        selected ??= scoped.SelectMany(item => item.Free.Concat(item.Busy)).FirstOrDefault()?.Room;
-        if (selected is not null) _roomId = selected.Id;
-        PaintInspector(selected, moment);
+        foreach (var id in _cards.Keys.Where(id => !visible.Contains(id)).ToList()) _cards.Remove(id);
+        Sync(_rows.Children, rows);
+        var first = rows.OfType<Button>().FirstOrDefault();
+        var selected = _room is not null && visible.Contains(_room.Id) ? _room : first?.Tag as RoomSchedule;
+        SelectRoom(selected);
+        if (focused is not null)
+        {
+            if (visible.Contains(focused.Room.Id)) focused.Button.StartBringIntoView();
+            else (first ?? (Control)_showBusy).Focus(FocusState.Keyboard);
+        }
     }
 
-    private UIElement RoomRow(RoomAvailability.Entry entry, RoomAvailability.Moment moment)
+    // Availability changes can reorder both lists. Move siblings around the focused
+    // control so it stays attached even when its position changes.
+    private static void Sync<T>(IList<T> items, List<T> next) where T : class
+    {
+        for (var i = 0; i < next.Count; i++)
+        {
+            var target = next[i];
+            if (i < items.Count && items[i] == target) continue;
+            if (target is Control { FocusState: not FocusState.Unfocused } && items.Contains(target))
+            {
+                while (items[i] != target) items.RemoveAt(i);
+                continue;
+            }
+            if (i < items.Count) items.Remove(target);
+            items.Insert(i, target);
+        }
+        while (items.Count > next.Count) items.RemoveAt(items.Count - 1);
+    }
+
+    private sealed record RoomRow(RoomSchedule Room, Button Button, TextBlock Status, RoomTrack Track);
+
+    private RoomRow CreateRow(RoomSchedule room)
     {
         var grid = new Grid { Padding = new Thickness(4, 3, 4, 3), ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(172) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var label = new StackPanel();
-        label.Children.Add(new TextBlock { Text = entry.Room.Label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-        var status = new TextBlock { Text = entry.Availability.Summary, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
-        Chrome.StatusTint(status, entry.Availability.Tint(moment));
+        label.Children.Add(new TextBlock { Text = room.Label, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+        var status = new TextBlock { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
         label.Children.Add(status);
         grid.Children.Add(label);
-        var track = new RoomTrack(RoomAvailability.Bookings(entry.Room, moment.Weekday, moment.Date), moment.Minutes);
+        var track = new RoomTrack();
         Grid.SetColumn(track, 1);
         grid.Children.Add(track);
-        var selectedRow = entry.Room.Id == _roomId;
-        // The whole row is one button so the keyboard and Narrator reach it, not only the pointer.
         var card = new Button
         {
+            Tag = room,
             Content = grid,
             CornerRadius = new CornerRadius(4),
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -232,24 +282,25 @@ public sealed class RoomsPage : UserControl
             IsTabStop = true,
         };
         AutomationProperties.SetAutomationId(card, "a11y-room-row");
-        AutomationProperties.SetName(card, ShellSpeech.RoomRow(entry.Room.Label, entry.Availability.Summary));
-        void PaintRow()
-        {
-            var theme = card.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
-            card.Background = selectedRow
-                ? Chrome.ThemedBrush(theme, "SubtleFillColorSecondaryBrush", Color.FromArgb(24, 128, 128, 128))
-                : Chrome.ThemedBrush(theme, "SubtleFillColorTransparentBrush", Color.FromArgb(0, 0, 0, 0));
-        }
-        card.Loaded += (_, _) => PaintRow();
-        card.ActualThemeChanged += (_, _) => PaintRow();
-        var room = entry.Room;
+        card.Loaded += (_, _) => PaintRow(card);
+        card.ActualThemeChanged += (_, _) => PaintRow(card);
         card.Click += (_, _) =>
         {
-            _roomId = room.Id;
-            Paint();
+            SelectRoom(room);
+            if (card.FocusState != FocusState.Pointer)
+            {
+                _mode.Focus(FocusState.Keyboard);
+                _mode.StartBringIntoView();
+            }
         };
-        ToolTipService.SetToolTip(card, entry.Availability.DetailedSummary);
-        return card;
+        return new RoomRow(room, card, status, track);
+    }
+
+    private void PaintRow(Button card)
+    {
+        card.Background = card.Tag == _room
+            ? Chrome.ThemedBrush(card.ActualTheme, "SubtleFillColorSecondaryBrush", Color.FromArgb(24, 128, 128, 128))
+            : Chrome.ThemedBrush(card.ActualTheme, "SubtleFillColorTransparentBrush", Color.FromArgb(0, 0, 0, 0));
     }
 
     private void DrawAxis()
@@ -276,19 +327,27 @@ public sealed class RoomsPage : UserControl
         }
     }
 
-    private void PaintInspector(RoomSchedule? room, RoomAvailability.Moment moment)
+    private void SelectRoom(RoomSchedule? room)
     {
-        _inspector.Children.Clear();
+        var previous = _room;
+        _room = room;
+        if (previous is not null && _cards.TryGetValue(previous.Id, out var old)) PaintRow(old.Button);
+        if (room is not null) PaintRow(_cards[room.Id].Button);
+        _details.Visibility = room is null ? Visibility.Collapsed : Visibility.Visible;
+        var moment = _moment;
+        _overview.Children.Clear();
         if (_index is not CatalogIndex index || room is null)
         {
-            _inspector.Children.Add(Chrome.Heading("Room"));
-            _inspector.Children.Add(Chrome.Body("Select a room to see its day."));
+            _calendar.Child = null;
+            _classes.Children.Clear();
+            _overview.Children.Add(Chrome.Heading("Room"));
+            _overview.Children.Add(Chrome.Body("Select a room to see its day."));
             return;
         }
         var status = RoomAvailability.At(room, moment);
         var today = RoomAvailability.Bookings(room, moment.Weekday, moment.Date);
-        _inspector.Children.Add(Chrome.Heading(room.Label));
-        _inspector.Children.Add(Chrome.Body(room.BuildingName));
+        _overview.Children.Add(Chrome.Heading(room.Label));
+        _overview.Children.Add(Chrome.Body(room.BuildingName));
         var summary = new TextBlock
         {
             Text = status.DetailedSummary,
@@ -300,11 +359,11 @@ public sealed class RoomsPage : UserControl
         var header = new StackPanel { Spacing = 4 };
         header.Children.Add(summary);
         if (note is not null) header.Children.Add(Chrome.Body(note));
-        _inspector.Children.Add(Chrome.Card(header));
+        _overview.Children.Add(Chrome.Card(header));
 
         var dates = RoomAvailability.ClassDates.Derive(index.Catalog.Sections);
         if (_followNow && dates is RoomAvailability.ClassDates window && moment.Date is DateOnly day && !window.Contains(day))
-            _inspector.Children.Add(new InfoBar
+            _overview.Children.Add(new InfoBar
             {
                 IsOpen = true,
                 IsClosable = false,
@@ -312,7 +371,7 @@ public sealed class RoomsPage : UserControl
                 Message = RoomsText.ClassDatesMessage(index.Term.Name, window),
             });
         if (!moment.IsWithinClassHours)
-            _inspector.Children.Add(new InfoBar
+            _overview.Children.Add(new InfoBar
             {
                 IsOpen = true,
                 IsClosable = false,
@@ -320,58 +379,57 @@ public sealed class RoomsPage : UserControl
                 Message = RoomsText.OutsideHours,
             });
 
-        var mode = new ComboBox { MinWidth = 120 };
-        mode.Items.Add("Day");
-        mode.Items.Add("Week");
-        mode.SelectedIndex = 0;
-        var dayBox = new ComboBox { MinWidth = 140 };
-        foreach (var weekday in new[] { 1, 2, 3, 4, 5, 6, 0 })
-            dayBox.Items.Add(new DayChoice(weekday));
-        for (var i = 0; i < dayBox.Items.Count; i++)
-            if (dayBox.Items[i] is DayChoice choice && choice.Day == moment.Weekday) dayBox.SelectedIndex = i;
-        var controls = new WrapLayout { Spacing = 8 };
-        controls.Children.Add(mode);
-        controls.Children.Add(dayBox);
-        _inspector.Children.Add(controls);
-
-        var host = new StackPanel { Spacing = 8 };
-        _inspector.Children.Add(host);
-        var listHost = new StackPanel { Spacing = 4 };
-        _inspector.Children.Add(listHost);
-        _inspector.Children.Add(Chrome.Body(RoomsText.Disclaimer));
-
-        void PaintMode()
-        {
-            var weekday = (dayBox.SelectedItem as DayChoice)?.Day ?? moment.Weekday;
-            dayBox.Visibility = mode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
-            host.Children.Clear();
-            if (mode.SelectedIndex == 0)
-                host.Children.Add(new RoomDayColumn(room, weekday, key => CourseWindow.Open(_session, key)));
-            else
-            {
-                var sections = room.Bookings.Select(booking => index.Section(booking.Crn)).OfType<CourseSection>().DistinctBy(section => section.Crn).ToList();
-                var week = new WeekCalendarView();
-                week.Show(sections, key => CourseColor.ForCourse(key).Index, 8, 18, _session.Store.Preferences.ShowWeekends);
-                host.Children.Add(week);
-            }
-            var bookings = RoomAvailability.Bookings(room, weekday, weekday == moment.Weekday ? moment.Date : null);
-            listHost.Children.Clear();
-            var title = weekday == moment.Weekday && _followNow ? $"Today \u00b7 {DaySet.FullNames[weekday]}" : DaySet.FullNames[weekday];
-            listHost.Children.Add(new TextBlock { Text = title, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            if (bookings.Count == 0)
-            {
-                listHost.Children.Add(Chrome.Body("No classes. This room is free all day."));
-                return;
-            }
-            foreach (var booking in bookings)
-                listHost.Children.Add(ClassRow(booking, weekday, moment));
-        }
-        mode.SelectionChanged += (_, _) => PaintMode();
-        dayBox.SelectionChanged += (_, _) => PaintMode();
-        PaintMode();
+        AutomationProperties.SetName(_mode, $"{room.Label} schedule view");
+        if (previous != room) PaintMode();
+        else UpdateClasses();
     }
 
-    private UIElement ClassRow(RoomBooking booking, int weekday, RoomAvailability.Moment moment)
+    private void PaintMode()
+    {
+        if (_room is not RoomSchedule room || _index is not CatalogIndex index) return;
+        var weekday = ((DayChoice)_day.SelectedItem).Day;
+        _day.Visibility = _mode.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_mode.SelectedIndex == 0)
+            _calendar.Child = new RoomDayColumn(room, weekday, key => CourseWindow.Open(_session, key));
+        else
+        {
+            var sections = room.Bookings.Select(booking => index.Section(booking.Crn)).OfType<CourseSection>().DistinctBy(section => section.Crn).ToList();
+            var week = new WeekCalendarView();
+            week.Show(sections, key => CourseColor.ForCourse(key).Index, 8, 18, _session.Store.Preferences.ShowWeekends);
+            _calendar.Child = week;
+        }
+        UpdateClasses();
+    }
+
+    private void UpdateClasses()
+    {
+        if (_room is null) return;
+        var weekday = ((DayChoice)_day.SelectedItem).Day;
+        var today = weekday == _moment.Weekday;
+        var bookings = RoomAvailability.Bookings(_room, weekday, today ? _moment.Date : null);
+        _classTitle.Text = today && _followNow ? $"Today \u00b7 {DaySet.FullNames[weekday]}" : DaySet.FullNames[weekday];
+        var existing = _classes.Children.OfType<Button>().ToDictionary(button => (RoomBooking)button.Tag);
+        var rows = new List<UIElement>();
+        if (bookings.Count == 0) rows.Add(Chrome.Body("No classes. This room is free all day."));
+        foreach (var booking in bookings)
+        {
+            if (!existing.TryGetValue(booking, out var button))
+            {
+                button = new Button
+                {
+                    Tag = booking,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                };
+                button.Click += (_, _) => CourseWindow.Open(_session, booking.Course);
+            }
+            button.Content = ClassContent(booking, weekday, _moment);
+            rows.Add(button);
+        }
+        Sync(_classes.Children, rows);
+    }
+
+    private UIElement ClassContent(RoomBooking booking, int weekday, RoomAvailability.Moment moment)
     {
         var section = _index?.Section(booking.Crn);
         var title = section?.Title ?? _index?.Course(booking.Course)?.Title ?? "";
@@ -404,15 +462,7 @@ public sealed class RoomsPage : UserControl
         }
         Grid.SetColumn(side, 1);
         row.Children.Add(side);
-        var button = new Button
-        {
-            Content = row,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        };
-        var course = booking.Course;
-        button.Click += (_, _) => CourseWindow.Open(_session, course);
-        return button;
+        return row;
     }
 
     private sealed record WhenChoice(int? Minutes, string Label)
@@ -424,32 +474,26 @@ public sealed class RoomsPage : UserControl
     {
         public override string ToString() => DaySet.FullNames[Day];
     }
-
-    private sealed record BuildingChoice(string Id, string Label)
-    {
-        public override string ToString() => Label;
-    }
-
-    private static ListViewItem BuildingItem(BuildingChoice choice) => new()
-    {
-        Content = new TextBlock { Text = choice.Label, TextWrapping = TextWrapping.Wrap },
-        Tag = choice,
-    };
 }
 
-/// <summary>One room's school day: free stretches in green, classes in gray, a line at the chosen time.</summary>
+/// <summary>One room's school day with free stretches, classes and a line at the chosen time.</summary>
 internal sealed class RoomTrack : UserControl
 {
-    private readonly IReadOnlyList<RoomBooking> _bookings;
-    private readonly int _marker;
+    private IReadOnlyList<RoomBooking> _bookings = [];
+    private int _marker;
     private readonly Canvas _canvas = new() { Height = 18 };
 
-    public RoomTrack(IReadOnlyList<RoomBooking> bookings, int marker)
+    public RoomTrack()
+    {
+        Content = _canvas;
+        SizeChanged += (_, _) => Draw();
+    }
+
+    public void Update(IReadOnlyList<RoomBooking> bookings, int marker)
     {
         _bookings = bookings;
         _marker = marker;
-        Content = _canvas;
-        SizeChanged += (_, _) => Draw();
+        if (ActualWidth > 0) Draw();
     }
 
     private void Draw()

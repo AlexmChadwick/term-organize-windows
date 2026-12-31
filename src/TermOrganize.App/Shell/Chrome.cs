@@ -145,16 +145,17 @@ internal static class Chrome
     /// <summary>A status tint (free, busy, soon) as a text brush. High contrast drops the color; the words carry the meaning.</summary>
     public static void StatusTint(TextBlock block, string tint)
     {
-        void Paint()
-        {
-            var dark = block.ActualTheme == ElementTheme.Dark;
-            var role = ContrastPolicy.StatusRole(tint);
-            block.Foreground = HighContrast
-                ? new SolidColorBrush(SystemColor(role, dark))
-                : new SolidColorBrush(ToColor(ContrastPolicy.Fallback(role, dark, highContrast: false)));
-        }
-        block.Loaded += (_, _) => Paint();
-        block.ActualThemeChanged += (_, _) => Paint();
+        block.Loaded += (_, _) => block.Foreground = StatusBrush(block.ActualTheme, tint);
+        block.ActualThemeChanged += (_, _) => block.Foreground = StatusBrush(block.ActualTheme, tint);
+    }
+
+    public static SolidColorBrush StatusBrush(ElementTheme theme, string tint)
+    {
+        var dark = theme == ElementTheme.Dark;
+        var role = ContrastPolicy.StatusRole(tint);
+        return HighContrast
+            ? new SolidColorBrush(SystemColor(role, dark))
+            : new SolidColorBrush(ToColor(ContrastPolicy.Fallback(role, dark, highContrast: false)));
     }
 
     /// <summary>

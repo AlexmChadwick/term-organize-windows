@@ -177,27 +177,23 @@ public class CoursePreviewTests
         var spring = Index("202730", "56789");
         if (switchBeforeClick) _catalogs.Remember(spring);
 
-        async Task Refresh()
+        async Task<bool> Refresh()
         {
             await _banner.Task;
-            _catalogs.RefreshCourse(ticket.Term, ticket.Key, [new BannerSection
+            return _catalogs.RefreshCourse(ticket.Term, ticket.Key, [new BannerSection
             {
                 Term = ticket.Term, Subject = "CS", CourseNumber = "1000", CourseReferenceNumber = "02345",
                 SeatsAvailable = 7, MaximumEnrollment = 20,
-            }]);
+            }]).Updated;
         }
 
         CatalogIndex? shown = null;
-        var pending = _preview.ApplyAsync(ticket, Refresh(), _catalogs, (index, error) =>
-        {
-            shown = index;
-            _pane = error?.Message ?? "updated";
-        });
+        var pending = _preview.ApplyRefreshAsync(ticket, Refresh(), _catalogs, index => shown = index);
         if (!switchBeforeClick) _catalogs.Remember(spring);
         Finish(fails);
         await pending;
 
-        Assert.Equal(fails ? "offline" : "updated", _pane);
+        Assert.Equal(fails ? "Banner didn\u2019t answer: offline" : null, _preview.SeatWarning);
         Assert.Same(_catalogs.Find(Term), shown);
         Assert.Equal(fails ? "01234" : "02345", Assert.Single(shown!.Sections(First)).Crn);
         Assert.Equal(fails ? 0 : 7, shown.Stats(First).SeatsRemaining);
@@ -206,6 +202,54 @@ public class CoursePreviewTests
         AssertFallRequisites(shown, course.Prereqs, course.Coreqs);
         Assert.Equal("56789", Assert.Single(spring.Catalog.Sections).Crn);
         Assert.Equal("56789", Assert.Single(spring.Sections(First)).Crn);
+    }
+
+    [Theory]
+    [InlineData(true, "Banner didn\u2019t answer: offline")]
+    [InlineData(false, "Banner listed no sections for this course. Showing the last known sections.")]
+    public async Task LateDetailsPreserveSeatWarningUntilAnotherRefresh(bool fails, string warning)
+    {
+        var ticket = _preview.Begin(Term, First, inWindow: true);
+        var details = new TaskCompletionSource();
+        var seats = new TaskCompletionSource<bool>();
+        var renders = new List<string?>();
+        void Render(CatalogIndex index)
+        {
+            Assert.Equal("01234", Assert.Single(index.Sections(First)).Crn);
+            renders.Add(_preview.SeatWarning);
+        }
+
+        var loading = _preview.ApplyAsync(ticket, details.Task, _catalogs, (index, error) =>
+        {
+            Assert.Null(error);
+            Render(index);
+        });
+        var refreshing = _preview.ApplyRefreshAsync(ticket, seats.Task, _catalogs, Render);
+        if (fails) seats.SetException(new InvalidOperationException("offline"));
+        else seats.SetResult(_catalogs.RefreshCourse(Term, First, []).Updated);
+        await refreshing;
+        Assert.Equal(warning, Assert.Single(renders));
+
+        details.SetResult();
+        await loading;
+        Assert.Equal([warning, warning], renders);
+
+        await _preview.ApplyRefreshAsync(ticket, Task.FromResult(true), _catalogs, Render);
+        Assert.Equal([warning, warning, null], renders);
+    }
+
+    [Fact]
+    public async Task RefreshWarningsBelongOnlyToTheCurrentTicket()
+    {
+        var ticket = _preview.Begin(Term, First, inWindow: false);
+        await _preview.ApplyRefreshAsync(ticket, Task.FromResult(false), _catalogs, _ => { });
+        Assert.NotNull(_preview.SeatWarning);
+        var seats = new TaskCompletionSource<bool>();
+        var pending = _preview.ApplyRefreshAsync(ticket, seats.Task, _catalogs, _ => Assert.Fail("Retired ticket"));
+        _preview.Begin(Term, Second, inWindow: false);
+        seats.SetException(new InvalidOperationException("offline"));
+        await pending;
+        Assert.Null(_preview.SeatWarning);
     }
 
     [Fact]

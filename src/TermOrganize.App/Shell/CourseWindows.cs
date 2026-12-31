@@ -34,7 +34,8 @@ internal static class CourseDetail
         Render(host, session, PreviewFor(host).Begin(index.Term.Code, key, inWindow), index, allowLiveRefresh: true);
     }
 
-    private static void Render(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index, bool allowLiveRefresh)
+    private static void Render(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index,
+        bool allowLiveRefresh, Exception? detailsError = null)
     {
         var key = ticket.Key;
         var course = index.Course(key);
@@ -66,6 +67,10 @@ internal static class CourseDetail
         var header = new StackPanel { Spacing = 8 };
         header.Children.Add(Chrome.Heading(Heading(key, course.Title, index, ticket.InWindow)));
         header.Children.Add(Chrome.Body($"{course.CreditsLabel} \u00b7 {stats.AvailabilityLabel} \u00b7 {stats.SeatsRemaining} seats left"));
+        if (PreviewFor(host).SeatWarning is string warning)
+            header.Children.Add(Chrome.Body(warning));
+        if (detailsError is not null)
+            header.Children.Add(Chrome.Body("Banner didn\u2019t return the description: " + detailsError.Message));
         if (CpsNotes.ForCourse(index.Sections(key)) is string cps)
             header.Children.Add(Chrome.Caption(cps));
         if (!string.IsNullOrWhiteSpace(course.Description))
@@ -160,20 +165,8 @@ internal static class CourseDetail
     private static Task RefreshAsync(Grid host, AppSession session, CoursePreview.Ticket ticket)
     {
         var request = Requests.Run(RefreshToken(ticket), () => FetchRefreshAsync(session, ticket.Key, ticket.Term));
-        return PreviewFor(host).ApplyAsync(ticket, request, session.Catalogs, (index, error) =>
-        {
-            // Drawing again first also clears an earlier failure line.
-            Render(host, session, ticket, index, allowLiveRefresh: false);
-            if (error is not null)
-            {
-                if (host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel header })
-                    header.Children.Insert(0, Chrome.Body("Banner didn\u2019t answer: " + error.Message));
-            }
-            else if (request.Result && host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel shown })
-            {
-                shown.Children.Insert(0, Chrome.Body("Banner listed no sections for this course. Showing the last known sections."));
-            }
-        });
+        return PreviewFor(host).ApplyRefreshAsync(ticket, request, session.Catalogs,
+            index => Render(host, session, ticket, index, allowLiveRefresh: false));
     }
 
     private static Task DetailsAsync(Grid host, AppSession session, CoursePreview.Ticket ticket, CatalogIndex index, Course course)
@@ -181,11 +174,7 @@ internal static class CourseDetail
         var request = Requests.Run("details|" + RefreshToken(ticket), () =>
             FillDetailsAsync(session.Catalogs, index, course, index.Sections(ticket.Key).FirstOrDefault()?.Crn));
         return PreviewFor(host).ApplyAsync(ticket, request, session.Catalogs, (latest, error) =>
-        {
-            Render(host, session, ticket, latest, allowLiveRefresh: false);
-            if (error is not null && host.Children.FirstOrDefault() is ScrollViewer { Content: StackPanel header })
-                header.Children.Insert(0, Chrome.Body("Banner didn\u2019t return the description: " + error.Message));
-        });
+            Render(host, session, ticket, latest, allowLiveRefresh: false, detailsError: error));
     }
 
     private static async Task<bool> FetchRefreshAsync(AppSession session, CourseKey key, string term)
@@ -213,8 +202,7 @@ internal static class CourseDetail
                 // Sections are already refreshed. The description can load on the next open.
             }
         }
-        // An empty answer left the last known sections in place.
-        return !updated;
+        return updated;
     }
 
     private static async Task FillDetailsAsync(LoadedCatalogs catalogs, CatalogIndex index, Course course, string? crn)

@@ -13,12 +13,14 @@ public sealed class CoursePreview
 
     private Ticket? _current;
     private long _generation;
+    public string? SeatWarning { get; private set; }
 
     /// <summary>Starts showing a course. Every earlier ticket stops being current.</summary>
     public Ticket Begin(string term, CourseKey key, bool inWindow)
     {
         var ticket = new Ticket(++_generation, term, key, inWindow);
         _current = ticket;
+        SeatWarning = null;
         return ticket;
     }
 
@@ -26,6 +28,17 @@ public sealed class CoursePreview
     public void Leave() => _current = null;
 
     public bool IsCurrent(Ticket ticket) => _current == ticket;
+
+    // Details can finish after a manual refresh on the same ticket. Only a seat
+    // response can replace the warning about the counts still on screen.
+    public Task ApplyRefreshAsync(Ticket ticket, Task<bool> updated, LoadedCatalogs catalogs, Action<CatalogIndex> render) =>
+        ApplyAsync(ticket, updated, catalogs, (index, error) =>
+        {
+            SeatWarning = error is not null
+                ? "Banner didn\u2019t answer: " + error.Message
+                : updated.Result ? null : "Banner listed no sections for this course. Showing the last known sections.";
+            render(index);
+        });
 
     public Task ApplyMissingCourseAsync(Ticket ticket, Task<CourseInfo?> request, LoadedCatalogs catalogs,
         Action<CatalogIndex, CourseInfo?, Exception?> apply) =>

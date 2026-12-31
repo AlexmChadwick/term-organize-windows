@@ -6,10 +6,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+SigningLine = tuple[tuple[str, ...], str]
 
 
-def signing_lines(script: str) -> list[tuple[int, str]]:
-    """Return active lines in Sign-AppFile with their block depth."""
+def signing_lines(script: str) -> list[SigningLine]:
+    """Return active lines in Sign-AppFile with their enclosing block headers."""
     # Match strings first so comment markers and braces inside them stay literal.
     quoted = r"""('[^']*'|"(?:`.|[^"`])*")"""
     script = re.sub(
@@ -24,18 +25,22 @@ def signing_lines(script: str) -> list[tuple[int, str]]:
         raise AssertionError("Missing Sign-AppFile")
 
     parts = re.compile(rf"""[{{}}]|(?:[^{{}}'"\n]|{quoted})+""")
-    depth = 1
-    lines: list[tuple[int, str]] = []
+    blocks: list[str] = []
+    lines: list[SigningLine] = []
+    header = ""
     for match in parts.finditer(script, function.end()):
         part = match.group().strip()
         if part == "{":
-            depth += 1
+            blocks.append(header)
+            header = ""
         elif part == "}":
-            depth -= 1
-            if depth == 0:
+            if not blocks:
                 return lines
+            blocks.pop()
+            header = ""
         elif part:
-            lines.append((depth, part))
+            lines.append((tuple(blocks), part))
+            header = part
     raise AssertionError("Unclosed Sign-AppFile")
 
 
@@ -50,22 +55,33 @@ class SignScriptTests(unittest.TestCase):
 
     def assert_signing_commands(self, script: str) -> None:
         lines = signing_lines(script)
-        timestamps = [(depth, line) for depth, line in lines if "'/tr'" in line]
+        timestamps = [(blocks, line) for blocks, line in lines if "'/tr'" in line]
         self.assertTrue(timestamps, "Missing active /tr in Sign-AppFile")
-        for depth, line in timestamps:
+        for blocks, line in timestamps:
             # Both CI and release builds must use the same unconditional option.
-            self.assertEqual(depth, 1, "/tr must be outside conditional blocks")
+            self.assertFalse(blocks, "/tr must be outside conditional blocks")
             self.assertNotIn("$testbuild", line.lower())
             self.assertRegex(line, r"^\$options\s*\+=\s*@\(")
             self.assertIn("'/tr', 'http://timestamp.digicert.com'", line)
-        self.assertIn(
-            "& $signtool.FullName verify /pa /tw $Path",
-            [line for _, line in lines],
-            "Missing active verify /pa /tw in Sign-AppFile",
+        verify = "& $signtool.FullName verify /pa /tw $Path"
+        guards = [blocks for blocks, line in lines if line == verify]
+        self.assertTrue(guards, "Missing active verify /pa /tw in Sign-AppFile")
+        self.assertEqual(
+            guards, [("if (!$testBuild)",)], "Verify exactly once on release builds only"
         )
 
     def test_every_signing_path_timestamps_and_release_signing_verifies(self):
         self.assert_signing_commands(self.script)
+
+    def test_verification_requires_the_release_guard(self):
+        verify = self.command_containing("verify /pa /tw")
+        for case, script in (
+            ("flipped", self.script.replace("if (!$testBuild)", "if ($testBuild)")),
+            ("nested", self.script.replace(verify, f"if ($testBuild) {{ {verify} }}")),
+            ("always", self.script.replace("if (!$testBuild)", "if ($true)")),
+        ):
+            with self.subTest(case=case), self.assertRaisesRegex(AssertionError, "release"):
+                self.assert_signing_commands(script)
 
     def test_timestamp_url_is_the_documented_http_endpoint(self):
         for _, line in signing_lines(self.script):

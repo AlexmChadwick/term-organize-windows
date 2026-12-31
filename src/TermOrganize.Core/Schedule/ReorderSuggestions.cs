@@ -119,7 +119,7 @@ public static class ScheduleReorderSuggestions
             .ToList();
 
         var history = HistoryFrom(indexes, candidates);
-        var equivalences = EquivalencesFor(degreePlan, indexes);
+        var equivalences = plan.GatheredEquivalences(indexes);
         List<DegreePlanReordering.Suggestion> Suggest() =>
             DegreePlanReordering.Suggestions(degreePlan, origin.Id, candidates, history, key => RequisiteOf(indexes, key), equivalences);
 
@@ -187,43 +187,4 @@ public static class ScheduleReorderSuggestions
         }
         return new OfferingHistory(terms, offered, asked);
     }
-
-    private static CourseEquivalences EquivalencesFor(DegreePlan plan, IReadOnlyList<CatalogIndex> indexes)
-    {
-        var combined = plan.DeclaredEquivalences;
-        foreach (var index in indexes) combined = combined.Merging(CrossListed(index));
-        return combined;
-    }
-
-    /// <summary>
-    /// Cross-listed sections that are the same course under two subjects: same number, same
-    /// normalized title, different subject. Special topics never count.
-    /// </summary>
-    private static CourseEquivalences CrossListed(CatalogIndex index)
-    {
-        var pairs = new HashSet<(CourseKey First, CourseKey Second)>();
-        foreach (var section in index.Catalog.Sections)
-        {
-            if (section.CrossListCRNs.Count == 0) continue;
-            var key = section.CourseKey;
-            if (index.Course(key)?.SpecialTopics == true) continue;
-            foreach (var crn in section.CrossListCRNs)
-            {
-                var other = index.Section(crn);
-                if (other is null) continue;
-                var otherKey = other.CourseKey;
-                if (otherKey.Number != key.Number || otherKey.Subject == key.Subject) continue;
-                if (index.Course(otherKey)?.SpecialTopics == true) continue;
-                var title = NormalizeTitle(index.Course(key)?.Title ?? section.Title);
-                var otherTitle = NormalizeTitle(index.Course(otherKey)?.Title ?? other.Title);
-                if (title.Length == 0 || title != otherTitle) continue;
-                var ordered = key.CompareTo(otherKey) <= 0 ? (key, otherKey) : (otherKey, key);
-                pairs.Add(ordered);
-            }
-        }
-        return new CourseEquivalences(pairs.Select(pair => (pair.First, pair.Second)));
-    }
-
-    private static string NormalizeTitle(string title) =>
-        string.Join(' ', title.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
 }

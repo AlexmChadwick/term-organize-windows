@@ -7,7 +7,7 @@ public static class CourseCompletion
 {
     /// <summary>
     /// What the primary degree plan lists as completed, with the equivalences the caller has
-    /// already gathered (Banner's mutual exclusions and cross-lists, merged with the plan's declared ones).
+    /// already gathered, or just the plan's declarations when none are supplied.
     /// </summary>
     public static CompletedCourses CompletedCourses(this UserDataStore store, CourseEquivalences? equivalences = null) =>
         new()
@@ -22,4 +22,20 @@ public static class CourseCompletion
     /// </summary>
     public static (bool IsComplete, CourseKey? Via) CompletionFor(this UserDataStore store, CourseKey key, CourseEquivalences? equivalences = null) =>
         store.CompletedCourses(equivalences).Completion(key);
+
+    /// <summary>Course pages show completion and standing in the primary degree plan.</summary>
+    public static CourseEquivalences GatheredEquivalences(this UserDataStore store, IReadOnlyList<CatalogIndex> indexesNewestFirst) =>
+        store.PrimaryDegreePlan.GatheredEquivalences(indexesNewestFirst);
+
+    /// <summary>
+    /// Only the selected plan's declarations count alongside cross-listings from loaded catalogs.
+    /// The app does not store Banner catalog entries for mutual exclusions.
+    /// </summary>
+    public static CourseEquivalences GatheredEquivalences(this DegreePlan? plan, IReadOnlyList<CatalogIndex> indexesNewestFirst)
+    {
+        var equivalences = plan?.DeclaredEquivalences ?? CourseEquivalences.None;
+        foreach (var index in indexesNewestFirst)
+            equivalences = equivalences.Merging(CrossListedEquivalences.FromCatalog(index));
+        return equivalences;
+    }
 }

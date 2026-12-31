@@ -90,10 +90,15 @@ public sealed class RequisiteItem : IEquatable<RequisiteItem>
 
     internal static string FormatScore(double score)
     {
-        var rounded = Math.Round(score, 2, MidpointRounding.AwayFromZero);
-        if (Math.Abs(rounded - Math.Round(rounded)) < 0.0000001)
-            return Math.Round(rounded).ToString("0", CultureInfo.InvariantCulture);
-        return rounded.ToString("0.##", CultureInfo.InvariantCulture);
+        // Matches Swift: shortest round-trip decimal, half-even, at most two fraction digits.
+        if (decimal.TryParse(score.ToString(CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture, out var value))
+        {
+            var rounded = decimal.Round(value, 2, MidpointRounding.ToEven);
+            return rounded == decimal.Truncate(rounded)
+                ? decimal.Truncate(rounded).ToString("0", CultureInfo.InvariantCulture)
+                : rounded.ToString("0.##", CultureInfo.InvariantCulture);
+        }
+        return Math.Round(score, 2, MidpointRounding.AwayFromZero).ToString("0.##", CultureInfo.InvariantCulture);
     }
 }
 

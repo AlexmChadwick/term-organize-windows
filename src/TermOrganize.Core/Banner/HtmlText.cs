@@ -64,7 +64,9 @@ public static partial class HtmlText
         s = ParagraphPattern().Replace(s, "\n");
         s = TagPattern().Replace(s, "");
         s = DecodeEntities(DecodeEntities(s));
-        var lines = s.Split('\n');
+        // Swift splits on CharacterSet.newlines (LF, VT, FF, CR, NEL, LS, PS), one separator
+        // per character, so a CR LF pair leaves an empty line between them.
+        var lines = s.Split(LineSeparators, StringSplitOptions.None);
         var result = new List<string>();
         foreach (var line in lines)
         {
@@ -90,15 +92,20 @@ public static partial class HtmlText
 
     private static string? Replacement(string entity)
     {
+        // Swift's UInt32 string init takes one leading plus and no whitespace, in either base.
         if (entity.StartsWith("#x", StringComparison.OrdinalIgnoreCase))
         {
-            if (uint.TryParse(entity[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var hex) && IsScalar(hex))
+            var digits = entity[2..];
+            if (digits.StartsWith('+')) digits = digits[1..];
+            if (uint.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var hex) && IsScalar(hex))
                 return char.ConvertFromUtf32((int)hex);
             return null;
         }
         if (entity.StartsWith('#'))
         {
-            if (uint.TryParse(entity[1..], NumberStyles.None, CultureInfo.InvariantCulture, out var dec) && IsScalar(dec))
+            var digits = entity[1..];
+            if (digits.StartsWith('+')) digits = digits[1..];
+            if (uint.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var dec) && IsScalar(dec))
                 return char.ConvertFromUtf32((int)dec);
             return null;
         }
@@ -106,6 +113,9 @@ public static partial class HtmlText
     }
 
     private static bool IsScalar(uint value) => value <= 0x10FFFF && (value < 0xD800 || value > 0xDFFF);
+
+    /// <summary>The newline characters Swift's CharacterSet.newlines splits plain text on.</summary>
+    private static readonly char[] LineSeparators = ['\n', '\u000B', '\u000C', '\r', '\u0085', '\u2028', '\u2029'];
 
     [GeneratedRegex(@"<!--[\s\S]*?-->", RegexOptions.CultureInvariant)]
     private static partial Regex CommentPattern();

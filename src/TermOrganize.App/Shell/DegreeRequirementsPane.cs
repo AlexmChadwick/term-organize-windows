@@ -72,8 +72,7 @@ internal sealed class DegreeRequirementsPane : UserControl
                     if (requirements is not null && generation == _generation)
                     {
                         _requirements = requirements;
-                        PaintAudit();
-                        _ = LoadAttributesAsync(generation);
+                        PaintAudit(loadAttributes: true);
                         return;
                     }
                 }
@@ -87,21 +86,13 @@ internal sealed class DegreeRequirementsPane : UserControl
         if (generation == _generation) ShowSetup(editions, null);
     }
 
-    private async Task LoadAttributesAsync(int generation)
+    private async Task LoadAttributesAsync(int generation, IReadOnlyList<CourseKey> keys, IReadOnlyList<CatalogIndex> indexes)
     {
         if (_plan is null) return;
         try
         {
             var repository = new CourseAttributeRepository();
-            var keys = new List<CourseKey>();
-            var seen = new HashSet<CourseKey>();
-            foreach (var key in _plan.AllCourseKeys())
-            {
-                if (seen.Add(key)) keys.Add(key);
-                foreach (var other in _plan.DeclaredEquivalences.GroupOf(key))
-                    if (seen.Add(other)) keys.Add(other);
-            }
-            var lookups = await repository.LookupAsync(keys, _session.IndexesNewestFirst());
+            var lookups = await repository.LookupAsync(keys, indexes);
             if (generation != _generation || _plan is null) return;
             var pairs = new List<KeyValuePair<CourseKey, IEnumerable<NUPath>>>();
             foreach (var (key, lookup) in lookups)
@@ -211,8 +202,7 @@ internal sealed class DegreeRequirementsPane : UserControl
                 stored.CatalogProgramTitle = program.Program.Title;
             });
             _requirements = requirements;
-            PaintAudit();
-            _ = LoadAttributesAsync(_generation);
+            PaintAudit(loadAttributes: true);
         };
         panel.Children.Add(yearBox);
         panel.Children.Add(filter);
@@ -222,28 +212,28 @@ internal sealed class DegreeRequirementsPane : UserControl
         _ = FillPrograms();
     }
 
-    private void PaintAudit()
+    private void PaintAudit(bool loadAttributes = false)
     {
         if (_plan is null || _requirements is null || _editions is null) return;
         _filling = true;
         var plan = _plan;
         var requirements = _requirements;
-        var audit = DegreeAudit.Run(plan, requirements, plan.DeclaredEquivalences, _attributes);
-        var lookup = new DegreeRequirementsLookup(
-            plan,
+        var indexes = _session.IndexesNewestFirst();
+        var checks = new DegreePlanChecks(plan, indexes);
+        var lookup = checks.Requirements(
             requirements,
-            audit,
+            _attributes,
             _session.Store.Plans,
             code => DegreeRequirementsLookup.TermName(code, _session.KnownTerms.ToList()),
-            key => _session.Course(key),
-            plan.DeclaredEquivalences);
+            _session.Course);
+        var audit = lookup.Audit;
         var panel = new StackPanel { Spacing = 10 };
         panel.Children.Add(PickerRow(requirements));
         panel.Children.Add(Chrome.Body($"{audit.SatisfiedCount} of {audit.TotalCount} met \u00b7 {audit.CompletedHours:0.#} completed hours \u00b7 {audit.PlannedHours:0.#} planned"));
         panel.Children.Add(Chrome.Body("Unofficial planning aid. Confirm with your degree audit and academic advisor."));
         if (audit.NeedsConcentration)
             panel.Children.Add(new InfoBar { Title = "Choose your concentration", Message = "Your program has concentrations. Pick yours to check its courses too.", Severity = InfoBarSeverity.Informational, IsOpen = true, IsClosable = false });
-        foreach (var question in DegreePetitionQuestions.Questions(plan, requirements, plan.DeclaredEquivalences, audit))
+        foreach (var question in DegreePetitionQuestions.Questions(plan, requirements, lookup.Equivalences, audit))
             panel.Children.Add(QuestionCard(question));
         foreach (var renumbering in DegreeSubstitutionEditing.LikelyRenumberings(plan, requirements, Retired))
             panel.Children.Add(RenumberingCard(renumbering));
@@ -273,6 +263,7 @@ internal sealed class DegreeRequirementsPane : UserControl
             panel.Children.Add(Chrome.Body("Extra courses: " + string.Join(", ", audit.GeneralElectives.Select(use => use.Key.ToString()))));
         panel.Children.Add(SubstitutionList(plan, requirements));
         Paint(panel);
+        if (loadAttributes) _ = LoadAttributesAsync(_generation, checks.AttributeKeys(), indexes);
     }
 
     private StackPanel PickerRow(ProgramRequirements requirements)
@@ -340,8 +331,7 @@ internal sealed class DegreeRequirementsPane : UserControl
             stored.ConcentrationID = null;
         });
         _requirements = requirements;
-        PaintAudit();
-        _ = LoadAttributesAsync(_generation);
+        PaintAudit(loadAttributes: true);
     }
 
     private UIElement RuleBlock(DegreeAudit.RuleResult result, DegreeRequirementsLookup lookup, ProgramRequirements requirements)

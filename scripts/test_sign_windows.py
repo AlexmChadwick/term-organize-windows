@@ -63,15 +63,42 @@ class SignScriptTests(unittest.TestCase):
             self.assertNotIn("$testbuild", line.lower())
             self.assertRegex(line, r"^\$options\s*\+=\s*@\(")
             self.assertIn("'/tr', 'http://timestamp.digicert.com'", line)
+        sign = "& $signtool.FullName @options $Path"
         verify = "& $signtool.FullName verify /pa /tw $Path"
-        guards = [blocks for blocks, line in lines if line == verify]
-        self.assertTrue(guards, "Missing active verify /pa /tw in Sign-AppFile")
+        calls = [(blocks, line) for blocks, line in lines if line.startswith("& $signtool.FullName ")]
+        self.assertIn(verify, [line for _, line in calls], "Missing active verify /pa /tw in Sign-AppFile")
         self.assertEqual(
-            guards, [("if (!$testBuild)",)], "Verify exactly once on release builds only"
+            calls, [((), sign), (("if (!$testBuild)",), verify)],
+            "Sign once in all builds and verify once on release builds only",
         )
+        failure = "if ($LASTEXITCODE -ne 0)"
+        for blocks, command in calls:
+            start = lines.index((blocks, command)) + 1
+            following = lines[start:start + 2]
+            message = f"{command} must throw on a nonzero exit code"
+            self.assertEqual(len(following), 2, message)
+            self.assertEqual(following[0], (blocks, failure), message)
+            throw_blocks, statement = following[1]
+            self.assertEqual(throw_blocks, (*blocks, failure), message)
+            self.assertRegex(statement, r"^throw(?:\s|$)", message)
 
     def test_every_signing_path_timestamps_and_release_signing_verifies(self):
         self.assert_signing_commands(self.script)
+
+    def test_signing_and_verification_must_throw_on_failure(self):
+        checks = [line for line in self.script.splitlines() if "if ($LASTEXITCODE -ne 0)" in line]
+        self.assertEqual(len(checks), 2)
+        for check in checks:
+            for change, replacement in (
+                ("missing check", ""),
+                ("inverted check", check.replace("-ne", "-eq")),
+                ("missing throw", check.replace("throw", "Write-Warning")),
+            ):
+                with (
+                    self.subTest(check=check.strip(), change=change),
+                    self.assertRaisesRegex(AssertionError, "must throw"),
+                ):
+                    self.assert_signing_commands(self.script.replace(check, replacement, 1))
 
     def test_verification_requires_the_release_guard(self):
         verify = self.command_containing("verify /pa /tw")

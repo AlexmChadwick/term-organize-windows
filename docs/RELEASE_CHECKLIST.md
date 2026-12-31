@@ -31,7 +31,7 @@ gh pr checks release/windows-readiness --watch
 git diff --check origin/test/win-msix-packaging-verify...HEAD
 python3 -m venv /tmp/term-organize-release
 source /tmp/term-organize-release/bin/activate
-python -m pip install --only-binary=:all: -r scripts/packaging-requirements.txt ruff mypy
+python -m pip install --only-binary=:all: -r scripts/packaging-requirements.txt ruff==0.17.8 mypy==2.5.0
 python -B -m unittest discover -s scripts -p 'test_*.py'
 python -B scripts/check_dashes.py
 python -B scripts/prepare_release.py v1.1.0

@@ -583,7 +583,14 @@ public sealed class UserDataStore
     private FileStream LockFile()
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(_path));
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        try
+        {
+            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw AccessDenied(ex);
+        }
         var deadline = Environment.TickCount64 + (long)WriterLockWait.TotalMilliseconds;
         while (true)
         {
@@ -599,6 +606,9 @@ public sealed class UserDataStore
             Thread.Sleep(15);
         }
     }
+
+    private static IOException AccessDenied(UnauthorizedAccessException ex) =>
+        new("Could not save UserData.json. Check write permissions and try again.", ex);
 
     /// <summary>Merges a file another process saved into memory, without writing it back.</summary>
     private bool FoldInDisk()
@@ -651,6 +661,9 @@ public sealed class UserDataStore
                 if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
                 if (File.Exists(_path))
                 {
+                    // Copying a read-only file can leave a read-only backup that blocks the retry.
+                    if ((File.GetAttributes(_path) & FileAttributes.ReadOnly) != 0)
+                        throw new IOException("UserData.json is read-only. Allow writes and try again.");
                     try { File.Copy(_path, _path + ".bak", overwrite: true); }
                     catch (IOException) { }
                 }
@@ -676,6 +689,10 @@ public sealed class UserDataStore
             }
             throw new IOException("Could not verify the saved UserData.json.");
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            throw AccessDenied(ex);
+        }
         finally
         {
             _writing = false;
@@ -699,7 +716,7 @@ public sealed class UserDataStore
         {
             Adopt(new UserData(), Hash(File.ReadAllBytes(_path)));
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Adopt(new UserData(), "");
         }
@@ -776,11 +793,11 @@ public sealed class UserDataStore
         }
         byte[] bytes;
         try { bytes = File.ReadAllBytes(_path); }
-        catch (IOException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         hash = Hash(bytes);
         DateTime mtime;
         try { mtime = File.GetLastWriteTimeUtc(_path); }
-        catch (IOException) { mtime = default; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { mtime = default; }
         if (hash == _diskHash)
         {
             if (mtime != _diskWriteTimeUtc) _diskWriteTimeUtc = mtime;
@@ -798,7 +815,7 @@ public sealed class UserDataStore
         _baseline = UserDataMerge.Clone(data);
         _diskHash = hash;
         try { _diskWriteTimeUtc = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default; }
-        catch (IOException) { _diskWriteTimeUtc = default; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _diskWriteTimeUtc = default; }
     }
 
     private void AssignFrom(UserData data)

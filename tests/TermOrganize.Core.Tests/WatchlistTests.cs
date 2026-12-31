@@ -427,6 +427,47 @@ public class WatchlistTests
     }
 
     [Fact]
+    public void ReadOnlyUserFileRejectsAnAlertChangeUntilRetry()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        var saved = File.ReadAllBytes(path);
+        var changes = 0;
+        store.DidChange = () => changes++;
+        File.SetAttributes(path, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.Throws<IOException>(() => store.SetWaitlistAlert("202710|12345", true));
+            Assert.False(Assert.Single(store.Watchlist).NotifyOnWaitlist);
+            Assert.Equal(saved, File.ReadAllBytes(path));
+            Assert.Equal(0, changes);
+        }
+        finally
+        {
+            File.SetAttributes(path, FileAttributes.Normal);
+        }
+
+        store.SetWaitlistAlert("202710|12345", true);
+        Assert.True(Assert.Single(new UserDataStore(path).Watchlist).NotifyOnWaitlist);
+        Assert.Equal(1, changes);
+    }
+
+    [Fact]
+    public void AccessDeniedWritingTheTempFileIsReportedAsAnIoFailure()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        Directory.CreateDirectory(path + ".tmp");
+        var error = Assert.Throws<IOException>(() => store.Watch(Section("12345", 0), "A", "202710"));
+        Assert.IsType<UnauthorizedAccessException>(error.InnerException);
+        Assert.Empty(store.Watchlist);
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
     public async Task ACheckCannotRecreateAUserFileDeletedDuringFetch()
     {
         using var folder = new TemporaryFolder();

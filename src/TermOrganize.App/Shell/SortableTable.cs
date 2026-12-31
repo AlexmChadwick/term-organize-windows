@@ -5,12 +5,14 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using TermOrganize.Core;
 using Windows.Foundation;
+using Windows.System;
 using Windows.UI;
 
 namespace TermOrganize;
 
-/// <summary>A header row and text rows. Click a header to sort. Double-click a row to open it.</summary>
+/// <summary>A header row and text rows. Click a header to sort. Double-click a row, or press Enter on it, to open it.</summary>
 internal sealed class SortableTable : UserControl
 {
     public sealed class Column
@@ -73,8 +75,10 @@ internal sealed class SortableTable : UserControl
     public event Action<object>? RowChosen;
     public event Action<object>? RowOpened;
 
-    public SortableTable()
+    /// <summary><paramref name="name"/> is what a screen reader calls the list.</summary>
+    public SortableTable(string name)
     {
+        _list.Named(name);
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -103,6 +107,12 @@ internal sealed class SortableTable : UserControl
                 RowOpened?.Invoke(tag);
                 args.Handled = true;
             }
+        };
+        _list.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key != VirtualKey.Enter || _list.SelectedItem is not ListViewItem { Tag: { } tag }) return;
+            RowOpened?.Invoke(tag);
+            args.Handled = true;
         };
         _list.Loaded += (_, _) => AttachBodyScroll();
         Chrome.ClipToBounds(this);
@@ -152,6 +162,7 @@ internal sealed class SortableTable : UserControl
                 BorderThickness = new Thickness(0),
                 Padding = new Thickness(8, 4, 8, 4),
             };
+            button.Named(AccessibleText.ColumnHeader(column.Title, _sortColumn == i, _sortDescending));
             QuietButton(button);
             var index = i;
             button.Click += (_, _) =>
@@ -164,6 +175,8 @@ internal sealed class SortableTable : UserControl
                 }
                 PaintHeader();
                 PaintRows();
+                // The clicked header was just replaced. Keep keyboard focus on its column.
+                (_header.Children[index] as Button)?.Focus(FocusState.Programmatic);
             };
             Grid.SetColumn(button, i);
             _header.Children.Add(button);
@@ -184,6 +197,7 @@ internal sealed class SortableTable : UserControl
         }
         _painting = true;
         _list.Items.Clear();
+        var headers = _columns.Select(column => column.Title).ToList();
         foreach (var row in ordered)
         {
             var grid = new Grid { Width = _header.Width, MinHeight = 32 };
@@ -209,7 +223,7 @@ internal sealed class SortableTable : UserControl
                 Tag = row.Tag,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 Padding = new Thickness(0),
-            });
+            }.Named(AccessibleText.TableRow(headers, row.Cells)));
         }
         _empty.Visibility = _rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _painting = false;

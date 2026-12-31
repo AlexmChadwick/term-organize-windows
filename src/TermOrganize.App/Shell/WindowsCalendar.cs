@@ -8,22 +8,15 @@ namespace TermOrganize;
 
 /// <summary>
 /// Writes a schedule into an app calendar named Term Organize.
-/// If the Appointments API refuses, the caller still has the .ics export.
+/// Returns null if the Appointments API refuses, so the caller can export an .ics file.
 /// </summary>
 internal static class WindowsCalendar
 {
-    public sealed class Result
-    {
-        public int Added { get; init; }
-        public required string Message { get; init; }
-        public bool UsedIcsFallback { get; init; }
-    }
-
-    public static async Task<Result> AddAsync(Term term, IReadOnlyList<CourseSection> sections, Func<CourseKey, string?>? titleOf)
+    public static async Task<ShellStatus?> TryAddAsync(Term term, IReadOnlyList<CourseSection> sections, Func<CourseKey, string?>? titleOf)
     {
         var drafts = CalendarEventDrafts.FromSections(term, sections, titleOf);
         if (drafts.Count == 0)
-            return new Result { Message = "Those sections have no weekly meeting to put on the calendar." };
+            return new("Those sections have no weekly meeting to put on the calendar.");
         try
         {
             var store = await AppointmentManager.RequestStoreAsync(AppointmentStoreAccessType.AppCalendarsReadWrite);
@@ -56,15 +49,11 @@ internal static class WindowsCalendar
                 await calendar.SaveAppointmentAsync(appointment);
             }
             var noun = drafts.Count == 1 ? "event" : "events";
-            return new Result { Added = drafts.Count, Message = $"Added {drafts.Count} {noun} to the Term Organize calendar." };
+            return new($"Added {drafts.Count} {noun} to the Term Organize calendar.");
         }
-        catch (Exception ex)
+        catch (Exception)
         {
-            return new Result
-            {
-                UsedIcsFallback = true,
-                Message = "Windows Calendar didn\u2019t take the events (" + ex.Message + "). Export .ics and open that file in Calendar.",
-            };
+            return null;
         }
     }
 

@@ -4,6 +4,8 @@
 using H.NotifyIcon;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -69,7 +71,7 @@ public sealed partial class MainWindow : Window
             args.Cancel = true;
             AppWindow.Hide();
         };
-        Disclaimer.Text = LegalText.UnofficialNotice + "  Course information is © Northeastern University.";
+        SetStatus("");
         App.Session.Changed += () => DispatcherQueue.TryEnqueue(RefreshChrome);
         ApplySavedTheme();
         WireKeys();
@@ -149,10 +151,16 @@ public sealed partial class MainWindow : Window
 
     public void SetUpNext(string text) => _upNext.Text = text;
 
-    public void SetStatus(string text) =>
-        Disclaimer.Text = string.IsNullOrWhiteSpace(text)
+    public void SetStatus(string text) => SetStatus(new ShellStatus(text));
+
+    internal void SetStatus(ShellStatus status)
+    {
+        Disclaimer.Text = string.IsNullOrWhiteSpace(status.Text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
-            : text + "  " + LegalText.UnofficialNotice;
+            : status.Text + "  " + LegalText.UnofficialNotice;
+        if (status.ShouldAnnounce)
+            FrameworkElementAutomationPeer.CreatePeerForElement(Disclaimer)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+    }
 
     private void Show(string tag)
     {
@@ -227,15 +235,9 @@ public sealed partial class MainWindow : Window
     private async void TermChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_fillingTerms || TermPicker.SelectedItem is not TermChoice choice) return;
-        var generation = ++_termGeneration;
         App.Session.Store.ReplacePreferences(CopyPrefs(prefs => prefs.SelectedTermCode = choice.Term.Code));
-        await App.Session.SelectAsync(choice.Term, progress: text => DispatcherQueue.TryEnqueue(() =>
-        {
-            if (generation == _termGeneration) SetStatus(text);
-        }));
-        if (generation != _termGeneration) return;
         SetStatus("");
-        Show(_area);
+        await SelectTermAsync(choice.Term, force: false);
     }
 
     private async Task ReloadTermAsync()
@@ -245,14 +247,19 @@ public sealed partial class MainWindow : Window
             Show(_area);
             return;
         }
+        await SelectTermAsync(term, force: true);
+    }
+
+    private async Task SelectTermAsync(Term term, bool force)
+    {
         var generation = ++_termGeneration;
-        await App.Session.SelectAsync(term, force: true, progress: text => DispatcherQueue.TryEnqueue(() =>
+        // Queue the result with the progress updates so a late page cannot overwrite it.
+        await App.Session.SelectAsync(term, force, status: status => DispatcherQueue.TryEnqueue(() =>
         {
-            if (generation == _termGeneration) SetStatus(text);
+            if (generation == _termGeneration) SetStatus(status);
         }));
         if (generation != _termGeneration) return;
         // A failed reload keeps the current page and says why in the status line.
-        SetStatus(App.Session.Warning ?? "");
         if (App.Session.Warning is null) Show(_area);
     }
 
@@ -450,41 +457,52 @@ public sealed partial class MainWindow : Window
     private void WireKeys()
     {
         var root = (FrameworkElement)Content;
-        void Go(VirtualKey key, string tag, VirtualKeyModifiers mods = VirtualKeyModifiers.Control)
+        // The bindings sit on the window's root. Without this, hovering anywhere shows one of them as a tooltip.
+        root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
+        foreach (var shortcut in ShellShortcuts.All)
         {
-            var accel = new KeyboardAccelerator { Key = key, Modifiers = mods };
-            accel.Invoked += (_, args) => { args.Handled = true; Select(tag); };
+            var modifiers = VirtualKeyModifiers.Control;
+            if (shortcut.Shift) modifiers |= VirtualKeyModifiers.Shift;
+            if (shortcut.Alt) modifiers |= VirtualKeyModifiers.Menu;
+            var accel = new KeyboardAccelerator { Key = (VirtualKey)shortcut.VirtualKey, Modifiers = modifiers };
+            accel.Invoked += (_, args) =>
+            {
+                args.Handled = true;
+                if (!IsDialogOpen(root)) RunShortcut(shortcut);
+            };
             root.KeyboardAccelerators.Add(accel);
         }
-        Go(VirtualKey.Number1, "search");
-        Go(VirtualKey.Number2, "subjects");
-        Go(VirtualKey.Number3, "saved");
-        Go(VirtualKey.Number4, "professors");
-        Go(VirtualKey.Number5, "rooms");
-        Go(VirtualKey.Number6, "schedules");
-        Go(VirtualKey.Number7, "degree");
-        Go(VirtualKey.Number8, "watch");
-        // VK_OEM_COMMA. Windows.System.VirtualKey has no OemComma member.
-        var comma = new KeyboardAccelerator { Key = (VirtualKey)188, Modifiers = VirtualKeyModifiers.Control };
-        comma.Invoked += (_, args) => { args.Handled = true; Select("settings"); };
-        root.KeyboardAccelerators.Add(comma);
-        Command(VirtualKey.N, NewSchedule);
-        Command(VirtualKey.N, NewDegree, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
-        Command(VirtualKey.O, () => _ = ImportDegreeAsync());
-        Command(VirtualKey.E, async () => await ExportAsync());
-        Command(VirtualKey.P, Print);
-        Command(VirtualKey.R, () => _ = ReloadTermAsync());
-        var pane = new KeyboardAccelerator { Key = VirtualKey.Number0, Modifiers = VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu };
-        pane.Invoked += (_, args) => { args.Handled = true; Nav.IsPaneOpen = !Nav.IsPaneOpen; };
-        root.KeyboardAccelerators.Add(pane);
+        foreach (var item in Commands.Items.SelectMany(menu => menu.Items).OfType<MenuFlyoutItem>())
+        {
+            if (ShellShortcuts.For(item.Tag as string) is not ShellShortcut shortcut) continue;
+            item.KeyboardAcceleratorTextOverride = shortcut.Text;
+            AutomationProperties.SetAcceleratorKey(item, shortcut.Text);
+        }
     }
 
-    private void Command(VirtualKey key, Action action, VirtualKeyModifiers mods = VirtualKeyModifiers.Control)
+    private void RunShortcut(ShellShortcut shortcut)
     {
-        var accel = new KeyboardAccelerator { Key = key, Modifiers = mods };
-        accel.Invoked += (_, args) => { args.Handled = true; action(); };
-        ((FrameworkElement)Content).KeyboardAccelerators.Add(accel);
+        if (shortcut.IsPage)
+        {
+            Select(shortcut.Id);
+            return;
+        }
+        switch (shortcut.Id)
+        {
+            case ShellShortcuts.NewSchedule: NewSchedule(); break;
+            case ShellShortcuts.NewDegreePlan: NewDegree(); break;
+            case ShellShortcuts.Import: _ = ImportDegreeAsync(); break;
+            case ShellShortcuts.Export: MenuExport(this, new RoutedEventArgs()); break;
+            case ShellShortcuts.Print: Print(); break;
+            case ShellShortcuts.Reload: _ = ReloadTermAsync(); break;
+            case ShellShortcuts.Sidebar: Nav.IsPaneOpen = !Nav.IsPaneOpen; break;
+        }
     }
+
+    /// <summary>A shortcut must not replace the page or add a plan behind an open dialog.</summary>
+    private static bool IsDialogOpen(FrameworkElement root) =>
+        root.XamlRoot is XamlRoot xamlRoot
+        && VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot).Any(popup => popup.Child is ContentDialog);
 
     private void MenuNewSchedule(object sender, RoutedEventArgs e) => NewSchedule();
     private void MenuNewDegree(object sender, RoutedEventArgs e) => NewDegree();
@@ -516,14 +534,22 @@ public sealed partial class MainWindow : Window
         Select("degree");
     }
 
-    public async Task ImportDegreeAsync()
+    public Task ImportDegreeAsync() => PickImportAsync(ImportDegreePdf, ".pdf", ".txt");
+
+    internal async Task PickImportAsync(Action<string> import, params string[] extensions)
     {
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add(".pdf");
-        picker.FileTypeFilter.Add(".txt");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var file = await picker.PickSingleFileAsync();
-        if (file is not null) ImportDegreePdf(file.Path);
+        try
+        {
+            var picker = new FileOpenPicker();
+            foreach (var extension in extensions) picker.FileTypeFilter.Add(extension);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file is not null) import(file.Path);
+        }
+        catch (Exception error)
+        {
+            SetStatus(ShellFiles.ImportFailed(error));
+        }
     }
 
     public void ImportDegreePdf(string path)
@@ -533,10 +559,11 @@ public sealed partial class MainWindow : Window
             var result = DegreePlanImporter.Import(path);
             App.Session.Store.AddDegreePlan(result.Plan);
             Select("degree");
+            SetStatus("Imported the degree plan.");
         }
         catch (Exception ex)
         {
-            SetStatus(ex.Message);
+            SetStatus(ShellFiles.ImportFailed(ex));
         }
     }
 
@@ -547,12 +574,11 @@ public sealed partial class MainWindow : Window
         else if (_area == "degree" && Host.Children.FirstOrDefault() is DegreePage degree)
             await degree.ExportPdfAsync();
         else
-        {
-            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "term-organize-data.json");
-            App.Session.Store.ExportTo(path);
-            SetStatus("Exported your data to " + path);
-        }
+            ExportData();
     }
+
+    internal void ExportData() =>
+        SetStatus(ShellFiles.ExportToDesktop(DesktopExport.Data, "term-organize-data.json", App.Session.Store.ExportTo));
 
     private void Print()
     {

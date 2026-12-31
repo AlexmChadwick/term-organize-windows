@@ -68,6 +68,7 @@ internal sealed class WeekCalendarView : UserControl
         foreach (var section in sections)
             events.AddRange(CalendarEvent.Events(section, CourseColor.At(colorIndex(section)), title: section.CourseKey.ToString()));
         events = CalendarEvent.MarkingConflicts(events);
+        this.Named(AccessibleText.WeekCalendar(events.Count));
         var days = DaysToShow(events, showWeekends);
         startHour = Math.Clamp(startHour, 0, 22);
         endHour = Math.Clamp(Math.Max(endHour, startHour + 1), startHour + 1, 24);
@@ -125,7 +126,7 @@ internal sealed class WeekCalendarView : UserControl
                     Text = calendarEvent.Title + (calendarEvent.Subtitle is null ? "" : "\n" + calendarEvent.Subtitle),
                     FontSize = 11,
                     TextWrapping = TextWrapping.Wrap,
-                },
+                }.Named(AccessibleText.CalendarBlock(calendarEvent)),
             };
             Canvas.SetLeft(card, axis + dayIndex * dayWidth + 4 + lane * laneWidth);
             Canvas.SetTop(card, top);

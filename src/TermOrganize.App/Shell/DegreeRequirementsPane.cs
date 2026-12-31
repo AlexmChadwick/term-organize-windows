@@ -46,7 +46,7 @@ internal sealed class DegreeRequirementsPane : UserControl
 
     private async Task LoadAsync(DegreePlan plan, int generation)
     {
-        Paint(Chrome.Body("Loading catalog editions\u2026"), new ProgressRing { IsActive = true, Width = 24, Height = 24 });
+        Paint(Chrome.Body("Loading catalog editions\u2026"), new ProgressRing { IsActive = true, Width = 24, Height = 24 }.Named("Loading catalog editions"));
         CatalogEditions editions;
         try
         {
@@ -347,16 +347,17 @@ internal sealed class DegreeRequirementsPane : UserControl
     private UIElement RuleBlock(DegreeAudit.RuleResult result, DegreeRequirementsLookup lookup, ProgramRequirements requirements)
     {
         var panel = new StackPanel { Spacing = 4 };
+        var summary = $"{result.Rule.DisplayLabel} \u00b7 {DegreeRequirementText.Progress(result)} \u00b7 {result.Status.DegreeLabel()}";
         var open = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Left,
             Content = new TextBlock
             {
-                Text = $"{result.Rule.DisplayLabel} \u00b7 {DegreeRequirementText.Progress(result)} \u00b7 {result.Status.DegreeLabel()}",
+                Text = summary,
                 TextWrapping = TextWrapping.Wrap,
             },
-        };
+        }.Named(summary);
         open.Click += (_, _) =>
         {
             _selectedRule = _selectedRule == result.Rule.Id ? null : result.Rule.Id;
@@ -384,7 +385,8 @@ internal sealed class DegreeRequirementsPane : UserControl
         foreach (var range in ranges) panel.Children.Add(Chrome.Body(range.DescribedLabel()));
         if (isLong)
         {
-            var more = new Button { Content = expanded ? "Show fewer" : "Show the rest", HorizontalAlignment = HorizontalAlignment.Left };
+            var more = new Button { Content = expanded ? "Show fewer" : "Show the rest", HorizontalAlignment = HorizontalAlignment.Left }
+                .NamedFor(expanded ? "Show fewer" : "Show the rest", result.Rule.DisplayLabel);
             more.Click += (_, _) =>
             {
                 if (!_expanded.Add(result.Rule.Id)) _expanded.Remove(result.Rule.Id);
@@ -393,9 +395,9 @@ internal sealed class DegreeRequirementsPane : UserControl
             panel.Children.Add(more);
         }
         var actions = new WrapLayout { Spacing = 8 };
-        actions.Children.Add(Action("Count a course", () => _ = SubstitutionAsync(result, DegreeSubstitutionRequest.Kind.CountCourse)));
-        actions.Children.Add(Action("Petition", () => _ = SubstitutionAsync(result, DegreeSubstitutionRequest.Kind.Replace)));
-        actions.Children.Add(Action("Waive", () => _ = SubstitutionAsync(result, DegreeSubstitutionRequest.Kind.Waive)));
+        actions.Children.Add(Action("Count a course", () => _ = SubstitutionAsync(result, DegreeSubstitutionRequest.Kind.CountCourse)).NamedFor("Count a course", result.Rule.DisplayLabel));
+        actions.Children.Add(Action("Petition", () => _ = SubstitutionAsync(result, DegreeSubstitutionRequest.Kind.Replace)).NamedFor("Petition", result.Rule.DisplayLabel));
+        actions.Children.Add(Action("Waive", () => _ = SubstitutionAsync(result, DegreeSubstitutionRequest.Kind.Waive)).NamedFor("Waive", result.Rule.DisplayLabel));
         panel.Children.Add(actions);
         foreach (var substitution in result.Substitutions)
             panel.Children.Add(Chrome.Body(SubstitutionLabel(substitution, requirements)));
@@ -415,7 +417,7 @@ internal sealed class DegreeRequirementsPane : UserControl
         if (info.Caption is string caption) row.Children.Add(Chrome.Body(caption));
         if (info.AddKey is CourseKey add && !info.Status.IsInPlan)
         {
-            var button = new Button { Content = "Add to plan", HorizontalAlignment = HorizontalAlignment.Left };
+            var button = new Button { Content = "Add to plan", HorizontalAlignment = HorizontalAlignment.Left }.NamedFor("Add to plan", add.ToString());
             button.Click += (_, _) => AddToPlan(add, lookup.TitleOf(add) ?? title ?? "", lookup.CreditsOf(add) ?? 4);
             row.Children.Add(button);
         }
@@ -605,7 +607,7 @@ internal sealed class DegreeRequirementsPane : UserControl
                 Text = $"Same course, new number ({renumbering.Course} = {renumbering.CountsAs})",
                 TextWrapping = TextWrapping.Wrap,
             },
-        };
+        }.NamedFor("Same course, new number", $"{renumbering.Course} = {renumbering.CountsAs}");
         button.Click += (_, _) =>
         {
             if (_plan is null) return;
@@ -627,7 +629,7 @@ internal sealed class DegreeRequirementsPane : UserControl
             var row = new StackPanel { Spacing = 4 };
             row.Children.Add(Chrome.Body(SubstitutionLabel(substitution, requirements)));
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-            var delete = new Button { Content = "Delete" };
+            var delete = new Button { Content = "Delete" }.NamedFor("Delete", SubstitutionLabel(substitution, requirements));
             var id = substitution.Id;
             delete.Click += (_, _) =>
             {

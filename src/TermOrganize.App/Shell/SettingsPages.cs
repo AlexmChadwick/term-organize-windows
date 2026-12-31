@@ -4,7 +4,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using TermOrganize.Core;
-using Windows.Storage.Pickers;
 
 namespace TermOrganize;
 
@@ -124,12 +123,7 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(Chrome.Section("Your data"));
         var buttons = new WrapLayout { Spacing = 8 };
         var export = new Button { Content = "Export data" };
-        export.Click += (_, _) =>
-        {
-            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "term-organize-data.json");
-            session.Store.ExportTo(path);
-            window.SetStatus("Exported your data to " + path);
-        };
+        export.Click += (_, _) => window.ExportData();
         var import = new Button { Content = "Import data\u2026" };
         import.Click += async (_, _) => await ImportAsync();
         buttons.Children.Add(export);
@@ -194,16 +188,11 @@ public sealed class SettingsPage : UserControl
         return box;
     }
 
-    private async Task ImportAsync()
+    private Task ImportAsync() => _window.PickImportAsync(path =>
     {
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add(".json");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
-        var file = await picker.PickSingleFileAsync();
-        if (file is null) return;
-        _session.Store.ImportReplacing(file.Path);
-        _window.SetStatus("Imported " + file.Name);
-    }
+        _session.Store.ImportReplacing(path);
+        _window.SetStatus("Imported your data.");
+    }, ".json");
 
     private sealed record HourChoice(int Hour)
     {

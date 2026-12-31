@@ -35,6 +35,7 @@ internal sealed class PaneSplit : Grid
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
         };
+        _thumb.Named("Resize panes");
         _thumb.DragDelta += (_, args) =>
         {
             var next = Math.Clamp(_left.ActualWidth + args.HorizontalChange, _left.MinWidth, _left.MaxWidth);

@@ -36,6 +36,8 @@ public sealed class AppSession
     {
         Store = store;
         _download = download;
+        RefreshReadWarning();
+        Store.ExternalEditApplied += RefreshReadWarning;
     }
 
     public AppSession() : this(new UserDataStore(), (term, progress, token) =>
@@ -67,6 +69,8 @@ public sealed class AppSession
 
     public void RememberTerms(IReadOnlyList<Term> terms) => KnownTerms = terms;
 
+    private void RefreshReadWarning() => SetWarning("UserData.json", Store.ReadWarning);
+
     // Storage errors belong in the status line, including errors during a
     // catalog load. An unrelated automatic save must not clear the warning.
     internal bool TrySave(Action<UserDataStore> edit, string subject = "your changes")
@@ -77,18 +81,24 @@ public sealed class AppSession
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            SetSaveWarning(subject, ex.Message);
+            var detail = ex.Message == Store.ReadWarning ? "" : " " + ex.Message;
+            SetWarning(subject, $"Could not save {subject}.{detail}");
             return false;
         }
-        SetSaveWarning(subject, null);
+        RefreshReadWarning();
+        SetWarning(subject, null);
         return true;
     }
 
-    private void SetSaveWarning(string subject, string? error)
+    private void SetWarning(string subject, string? message)
     {
         lock (_saveWarnings)
         {
-            if (error is not null) _saveWarnings[subject] = $"Could not save {subject}. {error}";
+            if (message is not null)
+            {
+                if (_saveWarnings.GetValueOrDefault(subject) == message) return;
+                _saveWarnings[subject] = message;
+            }
             else if (!_saveWarnings.Remove(subject)) return;
         }
         SaveStatusChanged?.Invoke();
@@ -124,12 +134,12 @@ public sealed class AppSession
         {
             var outcome = await check(Store);
             if (outcome.UpdatedIds.Count > 0 || Store.Watchlist.Count == 0)
-                SetSaveWarning(subject, null);
+                SetWarning(subject, null);
             return outcome;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            SetSaveWarning(subject, "Please try again.");
+            SetWarning(subject, "Could not save the seat check. Please try again.");
             return null;
         }
     }

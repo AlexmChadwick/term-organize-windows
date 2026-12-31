@@ -93,11 +93,154 @@ public class UserDataMergeTests
         {
             File.WriteAllText(path, "{");
             var store = new UserDataStore(path);
-            Assert.Throws<IOException>(() => store.CreatePlan("Week", "202710"));
+            var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+            Assert.Contains("UserData.json.bak", session.SaveWarning);
+            Assert.Contains("move", session.SaveWarning);
+            Assert.DoesNotContain(path, session.SaveWarning);
+            var error = Assert.Throws<IOException>(() => store.CreatePlan("Week", "202710"));
+            Assert.Contains("UserData.json.bak", error.Message);
             Assert.Empty(store.Plans);
             Assert.Equal("{", File.ReadAllText(path));
         }
         finally { Delete(path); }
+    }
+
+    [Fact]
+    public void AFailedImportDoesNotExposeTheSourcePathOrReplaceValidData()
+    {
+        var path = TempFile();
+        try
+        {
+            var store = new UserDataStore(path);
+            store.RecordSearch("CS");
+            var before = File.ReadAllBytes(path);
+            var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+            Assert.False(session.TrySave(data => data.ImportReplacing(path + ".missing")));
+            Assert.DoesNotContain(path, session.SaveWarning);
+            Assert.Equal(before, File.ReadAllBytes(path));
+        }
+        finally { Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{"version":false,"plans":[]}""")]
+    public void InvalidDataRootsAreNotTreatedAsAnEmptyStore(string contents)
+    {
+        var path = TempFile();
+        try
+        {
+            File.WriteAllText(path, contents);
+            var store = new UserDataStore(path);
+            Assert.NotNull(store.ReadWarning);
+            Assert.Throws<IOException>(store.FlushNow);
+            Assert.Equal(contents, File.ReadAllText(path));
+        }
+        finally { Delete(path); }
+    }
+
+    [Fact]
+    public void ExplicitImportPreservesTheUnreadableFileAndTheRollingBackup()
+    {
+        var path = TempFile();
+        try
+        {
+            var backup = path + ".bak";
+            new UserDataStore(backup).CreatePlan("Restored", "202710");
+            var good = File.ReadAllBytes(backup);
+            File.WriteAllText(path, "{broken");
+            var store = new UserDataStore(path);
+            var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+            var notifications = 0;
+            session.SaveStatusChanged += () => notifications++;
+            Assert.True(session.TrySave(data => data.ImportReplacing(backup)));
+            Assert.Null(session.SaveWarning);
+            Assert.Equal(1, notifications);
+            Assert.Equal("Restored", Assert.Single(store.Plans).Name);
+            Assert.Equal("Restored", Assert.Single(new UserDataStore(path).Plans).Name);
+            Assert.Equal(good, File.ReadAllBytes(backup));
+            var copy = Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!, "UserData.json.unreadable.*"));
+            Assert.Equal("{broken", File.ReadAllText(copy));
+            store.RecordSearch("CS");
+            Assert.Equal("{broken", File.ReadAllText(copy));
+        }
+        finally { Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("""{"unrelated":true}""")]
+    public void InvalidImportLeavesRecoveryFilesIntact(string input)
+    {
+        var path = TempFile();
+        try
+        {
+            File.WriteAllText(path, "{broken");
+            File.WriteAllText(path + ".bak", """{"plans":[]}""");
+            File.WriteAllText(path + ".json", input);
+            var store = new UserDataStore(path);
+            var error = Assert.Throws<IOException>(() => store.ImportReplacing(path + ".json"));
+            Assert.Contains("import", error.Message);
+            Assert.DoesNotContain(path, error.Message);
+            Assert.Equal("{broken", File.ReadAllText(path));
+            Assert.Equal("""{"plans":[]}""", File.ReadAllText(path + ".bak"));
+            Assert.Empty(Directory.GetFiles(Path.GetDirectoryName(path)!, "UserData.json.unreadable.*"));
+        }
+        finally { Delete(path); }
+    }
+
+    [Fact]
+    public void FailedRecoveryWritePreservesBothFilesAndCanBeRetried()
+    {
+        var path = TempFile();
+        try
+        {
+            File.WriteAllText(path, "{broken");
+            const string backup = """{"searchHistory":["CS"]}""";
+            File.WriteAllText(path + ".bak", backup);
+            var store = new UserDataStore(path);
+            Directory.CreateDirectory(path + ".tmp");
+            Assert.Throws<IOException>(() => store.ImportReplacing(path + ".bak"));
+            Assert.Empty(store.SearchHistory);
+            Assert.Equal("{broken", File.ReadAllText(path));
+            Assert.Equal(backup, File.ReadAllText(path + ".bak"));
+            Directory.Delete(path + ".tmp");
+            store.ImportReplacing(path + ".bak");
+            Assert.Equal("CS", Assert.Single(new UserDataStore(path).SearchHistory));
+        }
+        finally { Delete(path); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RecoveryNoticeClearsWhenTheFileIsRestoredOrMovedAside(bool restore)
+    {
+        var path = TempFile();
+        File.WriteAllText(path, "{");
+        var store = new UserDataStore(path);
+        try
+        {
+            var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+            Assert.NotNull(session.SaveWarning);
+            var cleared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.SaveStatusChanged += () => { if (session.SaveWarning is null) cleared.TrySetResult(); };
+            store.WatchForExternalEdits(TimeSpan.FromMilliseconds(40));
+            if (restore) File.WriteAllText(path, """{"searchHistory":["CS"]}""");
+            else File.Move(path, path + ".old");
+            await cleared.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Null(session.SaveWarning);
+            Assert.Equal(restore, File.Exists(path));
+            if (restore) Assert.Equal("CS", Assert.Single(store.SearchHistory));
+        }
+        finally
+        {
+            store.StopWatching();
+            Delete(path);
+        }
     }
 
     [Fact]

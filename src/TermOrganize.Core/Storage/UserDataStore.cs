@@ -15,6 +15,7 @@ namespace TermOrganize.Core;
 /// </summary>
 public sealed class UserDataStore
 {
+    private const string RecoveryMessage = "Could not read UserData.json. Restore UserData.json.bak if available, move UserData.json aside, or use Import data in Settings.";
     private static readonly TimeSpan WriterLockWait = TimeSpan.FromSeconds(2);
 
     private readonly string _path;
@@ -56,6 +57,7 @@ public sealed class UserDataStore
     }
 
     public string FilePath => _path;
+    public string? ReadWarning { get; private set; }
 
     /// <summary>
     /// Reloads when another process writes this file. Events are debounced so a temp-file
@@ -460,8 +462,24 @@ public sealed class UserDataStore
 
     public void ImportReplacing(string path)
     {
-        var data = JsonSerializer.Deserialize<UserData>(File.ReadAllText(path), AppJson.UserData) ?? new UserData();
-        Apply(data, remote: false);
+        UserData data;
+        try
+        {
+            var root = JsonSerializer.Deserialize<JsonElement>(File.ReadAllText(path), AppJson.UserData);
+            if (root.ValueKind != JsonValueKind.Object || !root.EnumerateObject().Any(field => field.Name switch
+            {
+                "preferences" => field.Value.ValueKind == JsonValueKind.Object,
+                "saved" or "recents" or "plans" or "watchlist" or "searchHistory" or "degreePlans" =>
+                    field.Value.ValueKind == JsonValueKind.Array,
+                _ => false,
+            })) throw new JsonException();
+            data = root.Deserialize<UserData>(AppJson.UserData) ?? throw new JsonException();
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            throw new IOException("Could not import the selected file. Choose a readable Term Organize data file.", ex);
+        }
+        EditIfChanged(() => { AssignFrom(data); return true; }, importing: true);
     }
 
     public void FlushNow() => Edit(() => { });
@@ -492,7 +510,7 @@ public sealed class UserDataStore
 
     // Take both locks before touching live rows. A write can also merge other lists,
     // link schedule rows and stamp revisions, so rollback covers the whole store.
-    private void EditIfChanged(Func<bool> change, bool plansChanged = false, bool remote = false)
+    private void EditIfChanged(Func<bool> change, bool plansChanged = false, bool remote = false, bool importing = false)
     {
         bool merged;
         lock (_gate)
@@ -504,7 +522,7 @@ public sealed class UserDataStore
             {
                 if (!change()) return;
                 plansChanged |= !SamePlans(before.Plans, Plans);
-                merged = WriteHoldingLock();
+                merged = WriteHoldingLock(importing: importing);
             }
             catch
             {
@@ -581,7 +599,7 @@ public sealed class UserDataStore
         throw new IOException("The watchlist file could not be read.");
     }
 
-    private bool WriteHoldingLock(bool seatCheck = false)
+    private bool WriteHoldingLock(bool seatCheck = false, bool importing = false)
     {
         _writing = true;
         try
@@ -591,7 +609,7 @@ public sealed class UserDataStore
             {
                 if (!TryReadDisk(out _, out var diskData, out var changed, out var unreadable))
                     continue;
-                if (unreadable) throw new IOException("Could not read UserData.json to save changes.");
+                if (unreadable && !importing) throw new IOException(RecoveryMessage);
                 // An outside editor may ignore the lock. Never save or notify from a stale comparison.
                 if (seatCheck && changed) throw new IOException("UserData.json changed during the seat check.");
                 if (changed && diskData is not null)
@@ -609,15 +627,20 @@ public sealed class UserDataStore
                     // Copying a read-only file can leave a read-only backup that blocks the retry.
                     if ((File.GetAttributes(_path) & FileAttributes.ReadOnly) != 0)
                         throw new IOException("UserData.json is read-only. Allow writes and try again.");
-                    try { File.Copy(_path, _path + ".bak", overwrite: true); }
-                    catch (IOException) { }
+                    if (!unreadable)
+                    {
+                        try { File.Copy(_path, _path + ".bak", overwrite: true); }
+                        catch (IOException) { }
+                    }
                 }
                 var temp = _path + ".tmp";
                 File.WriteAllBytes(temp, payload);
+                // Recovery must keep the invalid bytes without touching a good rolling backup.
                 // A check of an existing file may only replace it, never create it.
-                if (seatCheck && _diskHash.Length > 0)
+                if (unreadable || (seatCheck && _diskHash.Length > 0))
                 {
-                    try { File.Replace(temp, _path, null); }
+                    var backup = unreadable ? _path + ".unreadable." + Guid.NewGuid().ToString("N") : null;
+                    try { File.Replace(temp, _path, backup); }
                     finally { File.Delete(temp); }
                 }
                 else File.Move(temp, _path, overwrite: true);
@@ -630,6 +653,7 @@ public sealed class UserDataStore
                 _diskWriteTimeUtc = File.GetLastWriteTimeUtc(_path);
                 _baseline = UserDataMerge.Clone(Data());
                 _diskHash = writtenHash;
+                ReadWarning = null;
                 return merged;
             }
             throw new IOException("Could not verify the saved UserData.json.");
@@ -654,17 +678,14 @@ public sealed class UserDataStore
         try
         {
             var bytes = File.ReadAllBytes(_path);
-            var data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData();
+            var data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? throw new JsonException();
             Adopt(data, Hash(bytes));
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
             // Keep the hash unknown so the next save must parse the file again.
             Adopt(new UserData(), "");
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Adopt(new UserData(), "");
+            ReadWarning = RecoveryMessage;
         }
     }
 
@@ -731,7 +752,7 @@ public sealed class UserDataStore
     /// <summary>
     /// False on a transient read error. <paramref name="changed"/> is true when the SHA-256
     /// no longer matches the last load. A newer write time with the same hash is not a change.
-    /// <paramref name="unreadable"/> means the bytes are not UserData JSON, so a save must not replace them.
+    /// Only an explicit import with a recovery copy may replace <paramref name="unreadable"/> JSON.
     /// </summary>
     private bool TryReadDisk(out string hash, out UserData? data, out bool changed, out bool unreadable)
     {
@@ -741,7 +762,7 @@ public sealed class UserDataStore
         unreadable = false;
         if (!File.Exists(_path))
         {
-            changed = _diskHash.Length > 0;
+            changed = _diskHash.Length > 0 || ReadWarning is not null;
             return true;
         }
         byte[] bytes;
@@ -757,7 +778,7 @@ public sealed class UserDataStore
             return true;
         }
         changed = true;
-        try { data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? new UserData(); }
+        try { data = JsonSerializer.Deserialize<UserData>(bytes, AppJson.UserData) ?? throw new JsonException(); }
         catch (JsonException) { unreadable = true; }
         return true;
     }
@@ -767,6 +788,7 @@ public sealed class UserDataStore
         AssignFrom(data);
         _baseline = UserDataMerge.Clone(data);
         _diskHash = hash;
+        ReadWarning = null;
         try { _diskWriteTimeUtc = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _diskWriteTimeUtc = default; }
     }

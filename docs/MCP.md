@@ -53,7 +53,9 @@ The MCP process is not inside the package, so it does not get that redirection a
 
 If none of those files exist yet and the package folder is present, the next write goes to the LocalCache path above, which is where the installed MSIX app will read it. Otherwise the next write goes to the portable path. `--data-file` or `TERM_ORGANIZE_DATA_FILE` skips this search.
 
-For an existing plan, the server compares `expected_revision` with the revision it reads before editing. A mismatch returns `revision_conflict` and the current integer revision. The store saves through a temporary file and rename. It attempts to copy the previous file to `UserData.json.bak` as a rolling backup.
+For an existing plan, the server compares `expected_revision` with the revision it reads before editing. A mismatch returns `revision_conflict` and the current integer revision. The store saves through a temporary file and rename. It attempts to copy the previous readable file to `UserData.json.bak` as a rolling backup.
+
+If the desktop app cannot read `UserData.json` at startup, it shows recovery instructions in the status line. Ordinary edits cannot overwrite invalid JSON. You can restore a good backup, move the damaged file aside, or choose **Settings > Import data** and select a Term Organize JSON file or backup. When replacing invalid JSON, Import data keeps the damaged file as `UserData.json.unreadable.<unique id>` alongside the new file and leaves the rolling backup in place.
 
 The desktop app reloads outside changes through a debounced file watcher. The app and the server hold `UserData.json.lock` while the store compares the file hash with its last load, merges changes and replaces the file. Plans only one side edited are merged. If both sides made different edits to one plan, the disk copy keeps its ID and the local copy is saved beside it as `<name> (edited in app)`.
 

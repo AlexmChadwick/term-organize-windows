@@ -206,11 +206,13 @@ public sealed class SettingsPage : UserControl
     {
         var picker = new FileOpenPicker();
         picker.FileTypeFilter.Add(".json");
+        picker.FileTypeFilter.Add(".bak");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
         var file = await picker.PickSingleFileAsync();
         if (file is null) return;
-        if (!_session.TrySave(store => store.ImportReplacing(file.Path))) return;
-        _window.SetStatus("Imported " + file.Name);
+        if (!_session.TrySave(store => store.ImportReplacing(file.Path), "the import")) return;
+        RefreshPreferences();
+        _window.SetStatus("Imported your data.");
     }
 
     private sealed record HourChoice(int Hour)

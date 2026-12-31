@@ -103,8 +103,13 @@ public sealed class UserDataConverter : JsonConverter<UserData>
         var root = doc.RootElement;
         var inner = DegreePlanConverter.Without<UserDataConverter>(options);
         var data = new UserData();
-        if (root.ValueKind != JsonValueKind.Object) return data;
-        if (root.TryGetProperty("version", out var version) && version.TryGetInt32(out var v)) data.Version = v;
+        if (root.ValueKind != JsonValueKind.Object) throw new JsonException("Expected a user data object.");
+        if (root.TryGetProperty("version", out var version))
+        {
+            if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var v))
+                throw new JsonException("Invalid user data version.");
+            data.Version = v;
+        }
         if (root.TryGetProperty("preferences", out var prefs))
         {
             try { data.Preferences = prefs.Deserialize<AppPreferences>(inner) ?? new AppPreferences(); }

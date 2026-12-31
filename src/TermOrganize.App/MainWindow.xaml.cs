@@ -63,11 +63,25 @@ public sealed partial class MainWindow : Window
         // Only the title text is the drag region. The term box and theme button stay real controls.
         SetTitleBar(DragRegion);
         Root.SizeChanged += (_, _) => SyncChromeMetrics();
-        Root.ActualThemeChanged += (_, _) =>
+        // A change between two contrast schemes need not change ActualTheme.
+        // Windows settings notifications can arrive off the UI thread.
+        var queue = DispatcherQueue;
+        var colors = new UISettings();
+        var accessibility = new AccessibilitySettings();
+        void Repaint()
         {
-            // High contrast can change while the app runs; repaint the chrome from the scheme then.
-            var theme = Root.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
-            PaintChrome(theme, ContrastScheme.Current);
+            var scheme = ContrastScheme.Current;
+            PaintChrome(Root.ActualTheme, scheme);
+            if (Host.Children.FirstOrDefault() is RoomsPage rooms) rooms.RefreshColors(scheme);
+        }
+        void ColorsChanged(object sender, object args) => queue.TryEnqueue(Repaint);
+        Root.ActualThemeChanged += (_, _) => Repaint();
+        colors.ColorValuesChanged += ColorsChanged;
+        accessibility.HighContrastChanged += ColorsChanged;
+        Closed += (_, _) =>
+        {
+            colors.ColorValuesChanged -= ColorsChanged;
+            accessibility.HighContrastChanged -= ColorsChanged;
         };
         Activated += (_, _) => SyncCaptionSpacer();
         AppWindow.Closing += (_, args) =>

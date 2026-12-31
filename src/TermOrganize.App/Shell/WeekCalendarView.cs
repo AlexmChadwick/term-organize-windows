@@ -30,10 +30,12 @@ internal sealed class WeekCalendarView : UserControl
         Content = _scroll;
         MinHeight = 280;
         Chrome.ClipToBounds(this);
-        ActualThemeChanged += (_, _) =>
-        {
-            if (_shown) Paint();
-        };
+        ActualThemeChanged += (_, _) => Refresh();
+    }
+
+    internal void Refresh()
+    {
+        if (_shown) Paint();
     }
 
     protected override Size MeasureOverride(Size availableSize)

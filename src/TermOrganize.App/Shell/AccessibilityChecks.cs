@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
 using TermOrganize.Core;
 using Windows.UI;
 
@@ -99,6 +100,11 @@ public sealed partial class RoomsPage
         if (!Focused(listed) || _mode.SelectedIndex != 1 || ((DayChoice)_day.SelectedItem).Day != weekday)
             throw new InvalidOperationException("The refresh lost a class button, weekday or week mode.");
 
+        _mode.SelectedIndex = 0;
+        _when.SelectedIndex = 3;
+        UpdateLayout();
+        CheckRoomColors(_cards[room.Id].Track, (RoomDayColumn)_calendar.Child);
+
         var evening = new CourseKey("TEST", "1900");
         var fixture = new RoomSchedule
         {
@@ -124,5 +130,32 @@ public sealed partial class RoomsPage
         Invoke(last);
         await Expect(() => opened == evening, "Evening block did not request the expected course.");
         ScreenshotSweep.Log("Room focus, refresh and evening course checks passed.");
+    }
+
+    private void CheckRoomColors(RoomTrack track, RoomDayColumn day)
+    {
+        var canvas = (Canvas)((ScrollViewer)day.Content).Content;
+        var grid = canvas.Children.OfType<Line>().First();
+        var card = canvas.Children.OfType<Button>().First();
+        var bars = ((Canvas)track.Content).Children;
+        static Color Read(Brush brush) => ((SolidColorBrush)brush).Color;
+        Color Marker() => Read(bars.OfType<Rectangle>().Single(bar => bar.Height == 26).Fill);
+        var original = (Marker(), Read(grid.Stroke), Read(card.Background), Read(card.BorderBrush));
+        var black = Color.FromArgb(255, 0, 0, 0);
+        var white = Color.FromArgb(255, 255, 255, 255);
+        var yellow = Color.FromArgb(255, 255, 255, 0);
+        var dark = new ContrastScheme(black, white, yellow, black, black, white, white);
+        var light = new ContrastScheme(white, black, black, white, white, black, black);
+        card.Focus(FocusState.Keyboard);
+        foreach (var scheme in new ContrastScheme?[] { dark, light, null })
+        {
+            RefreshColors(scheme);
+            var expected = scheme is null ? original : (scheme.Highlight, scheme.GrayText, scheme.ButtonFace, scheme.ButtonText);
+            if (_followNow || _calendar.Child != day || FocusManager.GetFocusedElement(XamlRoot) != card ||
+                (Marker(), Read(grid.Stroke), Read(card.Background), Read(card.BorderBrush)) != expected ||
+                (scheme is not null && Read(card.Foreground) != scheme.ButtonText))
+                throw new InvalidOperationException("Fixed-time graphics or focus did not follow a scheme change.");
+        }
+        ScreenshotSweep.Log("Fixed-time room colors and focus passed two simulated schemes and return to normal.");
     }
 }

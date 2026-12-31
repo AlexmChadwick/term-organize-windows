@@ -10,7 +10,6 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using TermOrganize.Core;
 using Windows.UI;
-using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
 
@@ -198,6 +197,7 @@ public sealed partial class RoomsPage : UserControl
             .ToDictionary(label => (string)label.Tag);
         var rows = new List<UIElement>();
         var visible = new HashSet<string>();
+        var scheme = ContrastScheme.Current;
         var focused = _cards.Values.FirstOrDefault(row => row.Button.FocusState != FocusState.Unfocused);
         foreach (var item in availability.Where(item => _buildingId == AllBuildings || item.Id == _buildingId))
         {
@@ -217,8 +217,9 @@ public sealed partial class RoomsPage : UserControl
                 if (!_cards.TryGetValue(entry.Id, out var row))
                     _cards[entry.Id] = row = CreateRow(entry.Room);
                 row.Status.Text = entry.Availability.Summary;
-                row.Status.Foreground = Chrome.StatusBrush(ActualTheme, entry.Availability.Tint(moment));
-                row.Track.Update(RoomAvailability.Bookings(entry.Room, moment.Weekday, moment.Date), moment.Minutes);
+                row.Tint = entry.Availability.Tint(moment);
+                row.Status.Foreground = Chrome.StatusBrush(ActualTheme, row.Tint);
+                row.Track.Update(RoomAvailability.Bookings(entry.Room, moment.Weekday, moment.Date), moment.Minutes, scheme);
                 AutomationProperties.SetName(row.Button, ShellSpeech.RoomRow(entry.Room.Label, entry.Availability.Summary));
                 ToolTipService.SetToolTip(row.Button, entry.Availability.DetailedSummary);
                 rows.Add(row.Button);
@@ -255,7 +256,10 @@ public sealed partial class RoomsPage : UserControl
         while (items.Count > next.Count) items.RemoveAt(items.Count - 1);
     }
 
-    private sealed record RoomRow(RoomSchedule Room, Button Button, TextBlock Status, RoomTrack Track);
+    private sealed record RoomRow(RoomSchedule Room, Button Button, TextBlock Status, RoomTrack Track)
+    {
+        public string Tint { get; set; } = "";
+    }
 
     private RoomRow CreateRow(RoomSchedule room)
     {
@@ -282,7 +286,12 @@ public sealed partial class RoomsPage : UserControl
             IsTabStop = true,
         };
         AutomationProperties.SetAutomationId(card, "a11y-room-row");
-        card.Loaded += (_, _) => PaintRow(card);
+        var row = new RoomRow(room, card, status, track);
+        card.Loaded += (_, _) =>
+        {
+            PaintRow(card);
+            status.Foreground = Chrome.StatusBrush(card.ActualTheme, row.Tint);
+        };
         card.ActualThemeChanged += (_, _) => PaintRow(card);
         card.Click += (_, _) =>
         {
@@ -293,7 +302,7 @@ public sealed partial class RoomsPage : UserControl
                 _mode.StartBringIntoView();
             }
         };
-        return new RoomRow(room, card, status, track);
+        return row;
     }
 
     private void PaintRow(Button card)
@@ -301,6 +310,19 @@ public sealed partial class RoomsPage : UserControl
         card.Background = card.Tag == _room
             ? Chrome.ThemedBrush(card.ActualTheme, "SubtleFillColorSecondaryBrush", Color.FromArgb(24, 128, 128, 128))
             : Chrome.ThemedBrush(card.ActualTheme, "SubtleFillColorTransparentBrush", Color.FromArgb(0, 0, 0, 0));
+    }
+
+    internal void RefreshColors(ContrastScheme? scheme)
+    {
+        foreach (var row in _cards.Values)
+        {
+            PaintRow(row.Button);
+            row.Status.Foreground = Chrome.StatusBrush(ActualTheme, row.Tint);
+            row.Track.Draw(scheme);
+        }
+        if (_calendar.Child is RoomDayColumn day) day.RefreshColors(scheme);
+        if (_calendar.Child is WeekCalendarView week) week.Refresh();
+        DrawAxis();
     }
 
     private void DrawAxis()
@@ -381,7 +403,11 @@ public sealed partial class RoomsPage : UserControl
 
         AutomationProperties.SetName(_mode, $"{room.Label} schedule view");
         if (previous != room) PaintMode();
-        else UpdateClasses();
+        else
+        {
+            if (_calendar.Child is WeekCalendarView week) week.Refresh();
+            UpdateClasses();
+        }
     }
 
     private void PaintMode()
@@ -486,17 +512,17 @@ internal sealed class RoomTrack : UserControl
     public RoomTrack()
     {
         Content = _canvas;
-        SizeChanged += (_, _) => Draw();
+        SizeChanged += (_, _) => Draw(ContrastScheme.Current);
     }
 
-    public void Update(IReadOnlyList<RoomBooking> bookings, int marker)
+    public void Update(IReadOnlyList<RoomBooking> bookings, int marker, ContrastScheme? scheme)
     {
         _bookings = bookings;
         _marker = marker;
-        if (ActualWidth > 0) Draw();
+        if (ActualWidth > 0) Draw(scheme);
     }
 
-    private void Draw()
+    internal void Draw(ContrastScheme? scheme)
     {
         var width = Math.Max(0, ActualWidth);
         _canvas.Children.Clear();
@@ -504,13 +530,12 @@ internal sealed class RoomTrack : UserControl
         var start = RoomAvailability.FirstClassMinute;
         var end = RoomAvailability.LastClassMinute;
         var span = end - start;
-        var highContrast = Chrome.HighContrast;
         double X(int minutes)
         {
             var clamped = Math.Clamp(minutes, start, end);
             return width * (clamped - start) / span;
         }
-        if (!highContrast)
+        if (scheme is null)
         {
             _canvas.Children.Add(new Rectangle
             {
@@ -552,13 +577,13 @@ internal sealed class RoomTrack : UserControl
             {
                 Width = blockWidth,
                 Height = 18,
-                Background = new SolidColorBrush(highContrast
-                    ? Chrome.SystemColor(UIElementType.GrayText, Color.FromArgb(255, 80, 80, 80))
-                    : Chrome.ToColor(ContrastPolicy.TrackBusy)),
+                Background = new SolidColorBrush(scheme?.ButtonFace ?? Chrome.ToColor(ContrastPolicy.TrackBusy)),
+                BorderBrush = scheme is null ? null : new SolidColorBrush(scheme.ButtonText),
+                BorderThickness = new Thickness(scheme is null ? 0 : 1),
             };
             if (blockWidth >= 46)
             {
-                block.Child = new TextBlock
+                var label = new TextBlock
                 {
                     Text = booking.Course.ToString(),
                     FontSize = 9,
@@ -566,6 +591,8 @@ internal sealed class RoomTrack : UserControl
                     TextTrimming = TextTrimming.CharacterEllipsis,
                     IsTextScaleFactorEnabled = false,
                 };
+                if (scheme is not null) label.Foreground = new SolidColorBrush(scheme.ButtonText);
+                block.Child = label;
             }
             Canvas.SetLeft(block, left);
             _canvas.Children.Add(block);
@@ -577,7 +604,7 @@ internal sealed class RoomTrack : UserControl
             {
                 Width = 2,
                 Height = 26,
-                Fill = new SolidColorBrush(Chrome.NowLine(ActualTheme, highContrast)),
+                Fill = new SolidColorBrush(scheme?.Highlight ?? Chrome.NowLine(ActualTheme, false)),
             };
             Canvas.SetLeft(line, X(_marker) - 1);
             Canvas.SetTop(line, -4);
@@ -589,11 +616,14 @@ internal sealed class RoomTrack : UserControl
 /// <summary>One day of a room, hour by hour, from the room's bookings.</summary>
 internal sealed class RoomDayColumn : UserControl
 {
+    private readonly SolidColorBrush _grid = new();
+    private readonly SolidColorBrush _labels = new();
+    private readonly List<(Button Card, Color Color)> _blocks = [];
+
     public RoomDayColumn(RoomSchedule room, int weekday, Action<CourseKey> openCourse)
     {
         var layout = new RoomDayLayout(room, weekday);
         const double axis = 52;
-        var highContrast = Chrome.HighContrast;
         var canvas = new Canvas { Width = axis + 220, Height = layout.Height };
         for (var hour = layout.StartHour; hour <= layout.EndHour; hour++)
         {
@@ -604,13 +634,11 @@ internal sealed class RoomDayColumn : UserControl
                 X2 = canvas.Width,
                 Y1 = y,
                 Y2 = y,
-                Stroke = new SolidColorBrush(highContrast
-                    ? Chrome.SystemColor(UIElementType.GrayText, Color.FromArgb(255, 128, 128, 128))
-                    : Color.FromArgb(40, 128, 128, 128)),
+                Stroke = _grid,
             });
             // Axis labels sit at computed pixel positions, so they stay out of text scaling.
             var label = new TextBlock { Text = TimeOfDay.Label(hour * 60), FontSize = 11, IsTextScaleFactorEnabled = false };
-            Chrome.Muted(label);
+            label.Foreground = _labels;
             Canvas.SetLeft(label, 0);
             Canvas.SetTop(label, y - 8);
             canvas.Children.Add(label);
@@ -623,12 +651,6 @@ internal sealed class RoomDayColumn : UserControl
             {
                 Width = 200,
                 Height = RoomDayLayout.BlockHeight(item),
-                Background = new SolidColorBrush(highContrast
-                    ? Chrome.SystemColor(UIElementType.ButtonFace, Color.FromArgb(255, 45, 45, 45))
-                    : Color.FromArgb(46, color.R, color.G, color.B)),
-                BorderBrush = new SolidColorBrush(highContrast
-                    ? Chrome.SystemColor(UIElementType.WindowText, color)
-                    : color),
                 BorderThickness = new Thickness(3, 1, 1, 1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(4, 2, 4, 2),
@@ -649,6 +671,7 @@ internal sealed class RoomDayColumn : UserControl
             Canvas.SetTop(card, layout.Top(item.Start));
             card.GotFocus += (_, _) => card.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
             card.Click += (_, _) => openCourse(item.Course);
+            _blocks.Add((card, color));
             canvas.Children.Add(card);
         }
         Content = new ScrollViewer
@@ -658,5 +681,21 @@ internal sealed class RoomDayColumn : UserControl
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
+        RefreshColors(ContrastScheme.Current);
+        ActualThemeChanged += (_, _) => RefreshColors(ContrastScheme.Current);
+    }
+
+    internal void RefreshColors(ContrastScheme? scheme)
+    {
+        _grid.Color = scheme?.GrayText ?? Color.FromArgb(40, 128, 128, 128);
+        _labels.Color = scheme?.WindowText ?? Chrome.ToColor(ContrastPolicy.Fallback(
+            ContrastRole.TextSecondary, ActualTheme == ElementTheme.Dark, false));
+        foreach (var (card, color) in _blocks)
+        {
+            card.Background = new SolidColorBrush(scheme?.ButtonFace ?? Color.FromArgb(46, color.R, color.G, color.B));
+            card.BorderBrush = new SolidColorBrush(scheme?.ButtonText ?? color);
+            if (scheme is null) card.ClearValue(Control.ForegroundProperty);
+            else card.Foreground = new SolidColorBrush(scheme.ButtonText);
+        }
     }
 }

@@ -2,7 +2,7 @@
 
 Term Organize is unofficial and is not affiliated with Northeastern University or Sandbox.
 
-**Current state**. The Windows code and drafts are prepared for review. No stable tag, signed production build, public release, WinGet submission or Store submission has been made. Only Alex should authorize distribution. No purchase is required to review or test the branch.
+**Current state**. No stable tag, signed production build, public release, WinGet submission or Store submission has been made. Only Alex should authorize distribution. No purchase is required to review or test the branch.
 
 | Step | Status | Evidence or next action |
 | --- | --- | --- |
@@ -156,13 +156,17 @@ Get-Content "$env:TEMP\TermOrganizeSmoke\selftest.log"
 
 Expect `TermOrganize_wmazyzrpc95f0`, version `1.1.0.0`, status `Ok` and `SELFTEST OK`. Launch the installed app from Start. Search, save a course, restart, review data, check the tray and quit. Test an upgrade on a disposable profile with a private backup. Older test builds may share this version or have a different signer. Check uninstall and recovery before advising users to remove an old build.
 
-If anything fails, keep the draft private and record the failing run. After all checks, Alex can open `gh release view v1.1.0 --web`, confirm the wording and files, and press **Publish release**. This is a manual decision.
+If anything fails, keep the draft private and record the failing run. After all checks, Alex can open `gh release view v1.1.0 --web`, confirm the wording and files, and press **Publish release**.
 
 ## 11. WinGet draft
 
-The checked-in template uses explicit hash tokens. The signed workflow fills them from each final MSIX and its embedded signature in a separate `winget-draft` artifact. It targets `AlexmChadwick.TermOrganize` and the matching [Windows App Runtime 1.8.12](https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Microsoft/WindowsAppRuntime/1/8/1.8.12). Alex must check identifier availability, both URLs and hashes after publication. In PowerShell set `RELEASE_RUN_ID` to the approved signed run number.
+The checked-in template uses explicit hash tokens. The signed workflow fills them from each final MSIX and its embedded signature in a separate `winget-draft` artifact. It targets `AlexmChadwick.TermOrganize` and the matching [Windows App Runtime 1.8.12](https://github.com/microsoft/winget-pkgs/tree/master/manifests/m/Microsoft/WindowsAppRuntime/1/8/1.8.12). Alex must check identifier availability, both URLs and hashes after publication.
+
+In the POSIX shell from steps 7 and 8, run `printf '%s\n' "$run"` to display the approved signed run's `databaseId`. Paste that value at the PowerShell prompt below.
 
 ```powershell
+$env:RELEASE_RUN_ID = Read-Host 'Paste the databaseId of the approved signed run'
+if ($env:RELEASE_RUN_ID -notmatch '^[1-9][0-9]*$') { throw 'Expected a numeric run ID.' }
 gh run download $env:RELEASE_RUN_ID -n winget-draft -D artifacts/winget
 $manifest = 'artifacts/winget/manifests/a/AlexmChadwick/TermOrganize/1.1.0'
 winget show --id AlexmChadwick.TermOrganize --exact --source winget

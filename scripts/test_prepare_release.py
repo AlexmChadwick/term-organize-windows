@@ -36,6 +36,14 @@ class ReleaseTests(unittest.TestCase):
             self.assertIn("unofficial", text.lower())
             self.assertIn("not affiliated with northeastern university or sandbox", text.lower())
 
+    def test_winget_download_uses_the_signed_run_database_id(self):
+        checklist = (release.ROOT / "docs/RELEASE_CHECKLIST.md").read_text(encoding="utf-8")
+        winget = checklist.split("## 11. WinGet draft", 1)[1].split("\n## ", 1)[0]
+        before, download, _ = winget.partition("gh run download $env:RELEASE_RUN_ID -n winget-draft")
+        self.assertTrue(download, "WinGet download must select the approved run")
+        self.assertNotIn("run number", before.lower())
+        self.assertRegex(before, r"(?m)^\$env:RELEASE_RUN_ID\s*=.*\bdatabaseId\b")
+
     def test_hashes_exactly_the_two_distributions_and_notices(self):
         release.stage_files(self.tag, self.folder)
         lines = (self.folder / "SHA256SUMS").read_text().splitlines()

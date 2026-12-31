@@ -239,6 +239,7 @@ internal static class CourseDetail
         var missingInstructors = sections.Where(s => s.Instructors is null).ToList();
         if (missingInstructors.Count > 0)
         {
+            var byCrn = new Dictionary<string, List<Instructor>>(StringComparer.Ordinal);
             var first = true;
             foreach (var section in missingInstructors)
             {
@@ -246,13 +247,11 @@ internal static class CourseDetail
                 first = false;
                 try
                 {
-                    var instructors = await BannerClient.Shared.FetchInstructorsAsync(term, section.Crn);
-                    foreach (var instructor in instructors) instructor.Email = InstructorEmail.Institutional(instructor.Email);
-                    section.Instructors = instructors;
-                    changed = true;
+                    byCrn[section.Crn] = await BannerClient.Shared.FetchInstructorsAsync(term, section.Crn);
                 }
                 catch (Exception) { }
             }
+            if (catalogs.FillInstructors(index, course.Key, byCrn)) changed = true;
         }
         if (await FillRestrictionsAsync(sections, term)) changed = true;
         // A full reload may have replaced this catalog while Banner was answering.

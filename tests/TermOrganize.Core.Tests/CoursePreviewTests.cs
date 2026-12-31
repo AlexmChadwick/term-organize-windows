@@ -264,6 +264,69 @@ public class CoursePreviewTests
         Assert.Equal("01234", Assert.Single(selected.Catalog.Sections).Crn);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void InstructorDetailsUpdateProfessorAndCourseSearch(bool refreshFirst, bool switchTerms)
+    {
+        var source = _catalogs.View.Index!;
+        if (refreshFirst)
+        {
+            source = _catalogs.RefreshCourse(Term, First, [new BannerSection
+            {
+                Term = Term, Subject = "CS", CourseNumber = "1000", CourseReferenceNumber = "02345",
+            }]).Index;
+        }
+        var crn = refreshFirst ? "02345" : "01234";
+        Assert.Null(source.Section(crn)!.Instructors);
+        var before = SearchEngine.Search("sample", source);
+        Assert.Empty(before.Instructors);
+        Assert.Empty(before.Results);
+
+        var spring = Index("202730", "56789");
+        if (switchTerms) _catalogs.Remember(spring);
+        Assert.True(_catalogs.FillInstructors(source, First, new Dictionary<string, List<Instructor>>
+        {
+            [crn] = [new Instructor { Name = "Sample, Robin", Email = "test@example.com" }],
+        }));
+
+        var fall = _catalogs.Find(Term)!;
+        Assert.Same(switchTerms ? spring : fall, _catalogs.View.Index);
+        Assert.Null(Assert.Single(fall.Section(crn)!.Instructors!).Email);
+        var after = SearchEngine.Search("sample", fall);
+        var hit = Assert.Single(after.Instructors);
+        Assert.Same(fall.Instructor("Sample, Robin"), hit);
+        Assert.Equal(crn, Assert.Single(hit.Crns));
+        var result = Assert.Single(after.Results);
+        Assert.Equal(First, result.Id);
+        Assert.Equal("Robin Sample", Assert.Single(result.Stats.InstructorNames));
+        Assert.Equal("Taught by Robin Sample", result.MatchNote);
+        Assert.Empty(SearchEngine.Search("sample", spring).Instructors);
+    }
+
+    [Fact]
+    public void LateInstructorDetailsRespectReloadsAndNewerFacultyForTheSameCrn()
+    {
+        var old = _catalogs.View.Index!;
+        var replacement = Index(Term, "01234");
+        _catalogs.Remember(replacement);
+        var late = new Dictionary<string, List<Instructor>> { ["01234"] = [new Instructor { Name = "Sample, Robin" }] };
+        Assert.False(_catalogs.FillInstructors(old, First, late));
+        Assert.Same(replacement, _catalogs.View.Index);
+        Assert.Null(replacement.Section("01234")!.Instructors);
+
+        var refreshed = _catalogs.RefreshCourse(Term, First, [new BannerSection
+        {
+            Term = Term, Subject = "CS", CourseNumber = "1000", CourseReferenceNumber = "01234",
+            MeetingsFaculty = [new BannerMeetingFaculty { Faculty = [new BannerFaculty { DisplayName = "Current, Pat" }] }],
+        }]).Index;
+        Assert.False(_catalogs.FillInstructors(replacement, First, late));
+        Assert.Same(refreshed, _catalogs.View.Index);
+        Assert.Equal("Current, Pat", Assert.Single(refreshed.Instructors).Id);
+    }
+
     [Fact]
     public void RefreshRebuildsTheSelectedIndexAndKeepsSectionsOnAnEmptyAnswer()
     {

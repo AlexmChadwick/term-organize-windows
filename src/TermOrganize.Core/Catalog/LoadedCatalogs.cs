@@ -51,11 +51,42 @@ public sealed class LoadedCatalogs
         {
             var index = _indexes[term];
             if (!CatalogBuilder.ApplyCourseRefresh(index.Catalog, key, sections)) return (index, false);
-            var rebuilt = CatalogIndex.Build(index.Catalog);
-            _indexes[term] = rebuilt;
-            if (_view.Index?.Term.Code == term)
-                _view = _view with { Index = rebuilt, Term = rebuilt.Term };
-            return (rebuilt, true);
+            return (Rebuild(index.Catalog), true);
         }
+    }
+
+    /// <summary>Apply a batch of faculty lookups only to sections still missing instructors.</summary>
+    public bool FillInstructors(CatalogIndex source, CourseKey key, IReadOnlyDictionary<string, List<Instructor>> byCrn)
+    {
+        lock (_indexes)
+        {
+            if (!_indexes.TryGetValue(source.Term.Code, out var current) ||
+                !ReferenceEquals(current.Catalog, source.Catalog)) return false;
+
+            // A seat refresh may have replaced the section objects while keeping this catalog.
+            var changed = false;
+            var addedNames = false;
+            foreach (var section in current.Sections(key))
+            {
+                if (section.Instructors is not null || !byCrn.TryGetValue(section.Crn, out var instructors)) continue;
+                foreach (var instructor in instructors) instructor.Email = InstructorEmail.Institutional(instructor.Email);
+                section.Instructors = instructors;
+                changed = true;
+                addedNames |= instructors.Count > 0;
+            }
+            if (addedNames) Rebuild(current.Catalog);
+            return changed;
+        }
+    }
+
+    // Caller holds the index lock so the directory, stats and search documents
+    // change together without switching the main window to another term.
+    private CatalogIndex Rebuild(TermCatalog catalog)
+    {
+        var rebuilt = CatalogIndex.Build(catalog);
+        _indexes[catalog.Term.Code] = rebuilt;
+        if (_view.Index?.Term.Code == catalog.Term.Code)
+            _view = _view with { Index = rebuilt, Term = rebuilt.Term };
+        return rebuilt;
     }
 }

@@ -314,10 +314,15 @@ public class UpNextMenuTests
         Assert.False(blocks[0].TryGetProperty("maxLines", out _));
         Assert.Equal(model.Header, text[1]);
         Assert.Equal("Small", blocks[1].GetProperty("size").GetString());
-        Assert.Equal("Default", blocks[2].GetProperty("size").GetString());
         Assert.Contains(model.Lines[3], text);
         if (medium)
         {
+            Assert.Equal("Up next \u00b7 in 1h", text[2]);
+            Assert.Equal("Small", blocks[2].GetProperty("size").GetString());
+            Assert.Equal("Default", blocks[2].GetProperty("weight").GetString());
+            Assert.Equal("CS 3000", text[3]);
+            Assert.Equal("Default", blocks[3].GetProperty("size").GetString());
+            Assert.Equal("Bolder", blocks[3].GetProperty("weight").GetString());
             Assert.Contains("Algorithms and Data", text);
             Assert.Contains("Today", text);
             Assert.Equal(model.Today[0].DisplayText, text[^1]);
@@ -326,6 +331,8 @@ public class UpNextMenuTests
         {
             Assert.All(blocks.Skip(1), block => Assert.Equal(1, block.GetProperty("maxLines").GetInt32()));
             Assert.Equal("CS 3000 \u00b7 Up next \u00b7 in 1h", text[2]);
+            Assert.Equal("Default", blocks[2].GetProperty("size").GetString());
+            Assert.Equal("Bolder", blocks[2].GetProperty("weight").GetString());
             Assert.Equal(4, blocks.Length);
         }
     }
@@ -355,7 +362,24 @@ public class UpNextMenuTests
     {
         var model = UpNextMenu.Build(null, null, null, MondayNine);
         using var card = JsonDocument.Parse(UpNextCard.Template(model, medium));
-        var blocks = card.RootElement.GetProperty("body").EnumerateArray();
+        var blocks = card.RootElement.GetProperty("body").EnumerateArray().ToArray();
         Assert.Equal(model.Lines, blocks.Skip(1).Select(block => block.GetProperty("text").GetString()));
+        Assert.True(blocks[2].GetProperty("wrap").GetBoolean());
+        Assert.True(blocks[2].GetProperty("maxLines").GetInt32() > 1);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WidgetWrapsTheDownloadInstructionWhenCourseDataIsUnavailable(bool medium)
+    {
+        var model = UpNextMenu.Build(Plan("12345"), null, "Fall 2026", MondayNine);
+        using var card = JsonDocument.Parse(UpNextCard.Template(model, medium));
+        var blocks = card.RootElement.GetProperty("body").EnumerateArray().ToArray();
+        Assert.Equal("Course Data Unavailable", blocks[2].GetProperty("text").GetString());
+        Assert.Equal("Bolder", blocks[2].GetProperty("weight").GetString());
+        Assert.Contains("Open Term Organize to download it.", blocks[3].GetProperty("text").GetString());
+        Assert.True(blocks[3].GetProperty("wrap").GetBoolean());
+        Assert.True(blocks[3].GetProperty("maxLines").GetInt32() > 1);
     }
 }

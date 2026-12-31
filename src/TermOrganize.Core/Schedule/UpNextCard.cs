@@ -33,8 +33,10 @@ public static class UpNextCard
         Add("Unofficial. Not affiliated with Northeastern University or Sandbox.", maxLines: 0);
         if (model.Header.Length > 0) Add(model.Header, subtle: true);
         var lines = medium ? model.Lines : model.CompactLines;
+        var isClass = model.Kind == UpNextMenu.Kind.Class;
+        var headingIndex = medium && isClass ? 1 : 0;
         for (var i = 0; i < lines.Count; i++)
-            Add(lines[i], heading: i == 0, maxLines: medium && model.Kind != UpNextMenu.Kind.Class ? 3 : 1);
+            Add(lines[i], heading: i == headingIndex, maxLines: isClass ? 1 : 3);
 
         if (medium)
         {

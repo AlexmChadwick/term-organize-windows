@@ -93,13 +93,21 @@ Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers 
 
 No release has been published yet.
 
-On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check, the MCP tests, and an x64 compile check on Linux. On Windows it runs the MCP tests and the Core tests except `LiveBanner`, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
+On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check, the MCP tests, and an x64 compile check on Linux. On Windows it runs the MCP tests and the Core tests except `LiveBanner`, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search.
+
+The separate `.github/workflows/smoke.yml` checks that the unpackaged x64 publish contains `Catalog/term-202730.json.gz`. It copies the publish to the runner's temporary directory and runs the offline smoke suite there, outside the checkout. The `release-smoke` artifact includes only `smoke.log`, `stdout.txt` and `stderr.txt` from the explicit-directory run.
+
+For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
 
 On `v*` tag pushes, `.github/workflows/release.yml` creates a draft release. Verify the files you receive against the SHA-256 hashes in `SHA256SUMS`. The draft zip is unsigned. The `TermOrganize.App.exe` inside it is signed with the test certificate. Extract the zip and run the executable. Windows SmartScreen may warn when you run it.
 
 To sideload the draft MSIX, Windows must allow sideloading and trust the test certificate. Put `TermOrganize-Test.cer`, the matching Windows App Runtime and app MSIX packages, and `install-test-cert.ps1` in one folder. Run the script in PowerShell as Administrator to trust the test certificate and install both packages.
 
-To run the app checks locally on Windows, pass `--selftest <dir>` to `TermOrganize.App.exe` for the smoke test or `--screenshot-sweep <dir>` to capture UI screenshots.
+To run app checks locally on Windows, pass one of these options to `TermOrganize.App.exe`.
+
+- `--smoke <dir>` runs the offline suite with bundled course data and a synthetic plan. It checks first launch, cache selection, search, adding a course, schedule generation, ICS and JSON export, and local folder sync. Each run creates a fresh GUID subdirectory for its data and replaces `smoke.log` at the root. Omitting the directory or passing an empty value uses `%TEMP%\term-organize-smoke`. A successful run ends the log with `SMOKE OK` and exits with code 0.
+- `--selftest <dir>` runs the live self-test. It needs network access to Banner class search and writes `selftest.log`.
+- `--screenshot-sweep <dir>` captures UI screenshots.
 
 ### Compile check on Linux
 

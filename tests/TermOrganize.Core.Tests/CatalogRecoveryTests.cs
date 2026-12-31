@@ -147,6 +147,27 @@ public sealed class CatalogRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void OnlyFailedPlanEditsRequestAPlanRefresh()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        var degree = store.AddDegreePlan(new DegreePlan { Name = "Original" });
+        var refreshes = 0;
+        session.PlanSaveFailed += () => refreshes++;
+        Directory.CreateDirectory(store.FilePath + ".tmp");
+        session.RecordView(Cs3000, Code);
+        Assert.Contains("recent courses", session.SaveWarning);
+        Assert.Equal(0, refreshes);
+        Assert.False(session.TryUpdateDegreePlan(degree.Id, p => p.Name = "New"));
+        Assert.Equal(1, refreshes);
+        Assert.Equal("Original", store.DegreePlan(degree.Id)!.Name);
+        Directory.Delete(store.FilePath + ".tmp");
+        session.RecordView(Cs3000, Code);
+        Assert.Contains("plan", session.SaveWarning);
+        Assert.Equal(1, refreshes);
+    }
+
+    [Fact]
     public async Task AFailedCreditClampDoesNotTurnADownloadIntoACatalogFailure()
     {
         var store = new UserDataStore(Path.Combine(_root, "UserData.json"));

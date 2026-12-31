@@ -70,7 +70,8 @@ public sealed partial class MainWindow : Window
             args.Cancel = true;
             AppWindow.Hide();
         };
-        App.Session.SaveStatusChanged += () => DispatcherQueue.TryEnqueue(RefreshSaveStatus);
+        App.Session.SaveStatusChanged += () => DispatcherQueue.TryEnqueue(() => SetStatus(_status));
+        App.Session.PlanSaveFailed += () => DispatcherQueue.TryEnqueue(RestorePlanControls);
         SetStatus("");
         App.Session.Changed += () => DispatcherQueue.TryEnqueue(RefreshChrome);
         ApplySavedTheme();
@@ -162,16 +163,13 @@ public sealed partial class MainWindow : Window
             : text + "  " + LegalText.UnofficialNotice;
     }
 
-    private void RefreshSaveStatus()
+    private void RestorePlanControls()
     {
-        SetStatus(_status);
-        if (App.Session.SaveWarning is null) return;
         // A rollback replaces the edited rows. Rebind controls to the restored data.
         switch (Host.Children.FirstOrDefault())
         {
             case SchedulesPage schedules: schedules.ShowPlan(); break;
             case DegreePage degree: degree.ShowPlan(); break;
-            case SettingsPage: Show("settings"); break;
         }
     }
 
@@ -728,7 +726,27 @@ public sealed partial class MainWindow : Window
         await Task.Yield();
         if (!host.Children.OfType<ListView>().Any() || !Disclaimer.Text.Contains("recent courses"))
             throw new InvalidOperationException("The course should open with a recent courses warning.");
-        ScreenshotSweep.Log("blocked saves ok (checkbox restored, course rendered, both warnings shown)");
+
+        Select("settings");
+        await Task.Delay(100);
+        var page = (SettingsPage)Host.Children.Single();
+        var scroll = (ScrollViewer)page.Content;
+        var panel = (StackPanel)scroll.Content;
+        var box = panel.Children.OfType<CheckBox>().Single(b => b.Content as string == "Show a toast when a seat opens");
+        var top = box.TransformToVisual(panel).TransformPoint(new Windows.Foundation.Point()).Y;
+        scroll.ChangeView(null, Math.Max(0, top - 100), null, true);
+        if (!box.Focus(FocusState.Programmatic))
+            throw new InvalidOperationException("The settings checkbox could not take focus.");
+        await Task.Delay(300);
+        var offset = scroll.VerticalOffset;
+        var before = App.Session.Store.Preferences.NotifyOnSeats;
+        box.IsChecked = !before;
+        await Task.Delay(100);
+        if (box.IsChecked != before || App.Session.Store.Preferences.NotifyOnSeats != before
+            || !ReferenceEquals(page, Host.Children.Single()) || !SortableTable.ContainsFocus(box)
+            || Math.Abs(scroll.VerticalOffset - offset) > 1 || !Disclaimer.Text.Contains("save settings"))
+            throw new InvalidOperationException("The blocked settings edit lost its value, focus, scroll position or warning.");
+        ScreenshotSweep.Log("blocked saves ok (watch and settings restored, settings focus and scroll kept, course rendered)");
     }
 
     public void ApplyCaptureTheme(ElementTheme theme) => ApplyTheme(theme);

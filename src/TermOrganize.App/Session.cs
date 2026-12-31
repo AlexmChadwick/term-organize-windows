@@ -19,6 +19,7 @@ public sealed class AppSession
     public IReadOnlyList<Term> KnownTerms { get; private set; } = [];
     public event Action? Changed;
     public event Action? SaveStatusChanged;
+    internal event Action? PlanSaveFailed;
     private readonly Dictionary<string, string> _saveWarnings = new();
     public string? SaveWarning
     {
@@ -93,11 +94,18 @@ public sealed class AppSession
         SaveStatusChanged?.Invoke();
     }
 
+    private bool TrySavePlan(Action<UserDataStore> edit)
+    {
+        if (TrySave(edit, "the plan")) return true;
+        PlanSaveFailed?.Invoke();
+        return false;
+    }
+
     internal bool TryUpdatePlan(Guid id, Action<SchedulePlan> change) =>
-        TrySave(store => store.UpdatePlan(id, change));
+        TrySavePlan(store => store.UpdatePlan(id, change));
 
     internal bool TryUpdateDegreePlan(Guid id, Action<DegreePlan> change) =>
-        TrySave(store => store.UpdateDegreePlan(id, change));
+        TrySavePlan(store => store.UpdateDegreePlan(id, change));
 
     internal void RecordView(CourseKey key, string termCode) =>
         TrySave(store => store.RecordView(key, termCode), "recent courses");

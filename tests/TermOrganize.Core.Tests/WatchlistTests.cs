@@ -18,6 +18,7 @@ public class WatchlistTests
             CourseKey = new CourseKey("CS", "3000"),
             CourseTitle = "Algorithms and Data",
             NotifyOnWaitlist = true,
+            LastCheckedAt = now.AddHours(-1),
         };
         var section = new CourseSection
         {

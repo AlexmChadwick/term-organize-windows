@@ -28,6 +28,8 @@ public sealed partial class MainWindow
     internal MenuBar Commands = null!;
     internal NavigationView Nav = null!;
     internal Grid Host = null!;
+    internal StackPanel Footer = null!;
+    internal TextBlock ResultStatus = null!;
     internal TextBlock Disclaimer = null!;
     internal Grid CaptureLayer = null!;
 

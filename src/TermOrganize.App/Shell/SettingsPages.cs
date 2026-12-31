@@ -201,8 +201,35 @@ public sealed class SettingsPage : UserControl
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
         var file = await picker.PickSingleFileAsync();
         if (file is null) return;
-        _session.Store.ImportReplacing(file.Path);
-        _window.SetStatus("Imported " + file.Name);
+        try
+        {
+            var result = _session.Store.ImportReplacing(file.Path);
+            if (result.Commit == UserDataCommit.NeedsConfirmation && await ConfirmImportAsync(result))
+                result = _session.Store.ImportReplacing(file.Path, allowPartial: true);
+            _window.AnnounceResult(result.Message(file.Name), result.Imported);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            _window.AnnounceResult("Could not import this file. Choose a Term Organize JSON export.", succeeded: false);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            _window.AnnounceResult("Nothing was imported. The selected file could not be read, or your data could not be saved.", succeeded: false);
+        }
+    }
+
+    private async Task<bool> ConfirmImportAsync(UserDataImportResult result)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = result.ConfirmationTitle,
+            Content = new TextBlock { Text = result.Warning, TextWrapping = TextWrapping.Wrap },
+            PrimaryButtonText = "Import",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = _window.Content.XamlRoot,
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
     private sealed record HourChoice(int Hour)

@@ -90,7 +90,8 @@ public static class WatchlistComparison
 
     /// <summary>
     /// Compares the watchlist with freshly fetched sections. Terms absent from live
-    /// (a failed request, for example) leave their items untouched.
+    /// (a failed request, for example) leave their items untouched. The first check of a watch that
+    /// arrived by sync only records the numbers: with nothing to compare, no opening was seen.
     /// </summary>
     public static Outcome Compare(
         IReadOnlyList<WatchItem> items,
@@ -108,14 +109,17 @@ public static class WatchlistComparison
             CourseSection? section = null;
             if (termSections.TryGetValue(item.CourseKey, out var courseSections))
                 section = courseSections.FirstOrDefault(candidate => candidate.Crn == item.Crn);
+            var hadCheck = item.HasSeatCheck;
+            item.MissingFromLastCheck = section is null;
             if (section is null)
             {
                 missing.Add(item.Id);
                 item.LastCheckedAt = moment;
                 continue;
             }
-            var seatsOpened = item.OpenSeats <= 0 && section.IsOpen;
-            var waitlistOpened = item.NotifyOnWaitlist
+            var seatsOpened = hadCheck && item.OpenSeats <= 0 && section.IsOpen;
+            var waitlistOpened = hadCheck
+                && item.NotifyOnWaitlist
                 && !seatsOpened
                 && !section.IsOpen
                 && item.LastWaitlistRemaining <= 0
@@ -173,5 +177,6 @@ public static class WatchlistComparison
         LastCheckedAt = item.LastCheckedAt,
         NotifyOnWaitlist = item.NotifyOnWaitlist,
         LastNotifiedAt = item.LastNotifiedAt,
+        MissingFromLastCheck = item.MissingFromLastCheck,
     };
 }

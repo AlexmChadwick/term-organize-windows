@@ -116,6 +116,7 @@ public static class CloudSync
                 copy.SeatCapacity = current.SeatCapacity;
                 copy.LastCheckedAt = current.LastCheckedAt;
                 copy.LastNotifiedAt = current.LastNotifiedAt;
+                copy.MissingFromLastCheck = current.MissingFromLastCheck;
             }
             else
             {
@@ -125,6 +126,7 @@ public static class CloudSync
                 copy.SeatCapacity = 0;
                 copy.LastCheckedAt = null;
                 copy.LastNotifiedAt = null;
+                copy.MissingFromLastCheck = null;
             }
             merged[item.Id] = copy;
         }

@@ -11,13 +11,20 @@ public enum WatchlistStatus
     Full,
     /// <summary>Banner no longer lists the section.</summary>
     Missing,
+    /// <summary>This device has not checked the section yet.</summary>
+    NotChecked,
 }
 
 public static class WatchlistStatusInfo
 {
+    /// <summary>
+    /// <paramref name="isMissing"/> means the loaded catalog does not list the section. A catalog can be
+    /// older than the section, so that alone does not decide the status of a watch never checked here.
+    /// </summary>
     public static WatchlistStatus For(WatchItem item, bool isMissing)
     {
-        if (isMissing) return WatchlistStatus.Missing;
+        if (!item.HasSeatCheck) return WatchlistStatus.NotChecked;
+        if (isMissing || item.MissingFromLastCheck == true) return WatchlistStatus.Missing;
         if (item.OpenSeats > 0) return WatchlistStatus.Open;
         if (item.LastSeatsRemaining > 0 || item.LastWaitlistRemaining > 0) return WatchlistStatus.Waitlist;
         return WatchlistStatus.Full;
@@ -29,6 +36,7 @@ public static class WatchlistStatusInfo
         WatchlistStatus.Waitlist => "hourglass.circle.fill",
         WatchlistStatus.Full => "xmark.circle.fill",
         WatchlistStatus.Missing => "questionmark.circle.fill",
+        WatchlistStatus.NotChecked => "clock",
         _ => "",
     };
 
@@ -38,6 +46,7 @@ public static class WatchlistStatusInfo
         WatchlistStatus.Waitlist => "orange",
         WatchlistStatus.Full => "red",
         WatchlistStatus.Missing => "secondary",
+        WatchlistStatus.NotChecked => "secondary",
         _ => "",
     };
 
@@ -52,11 +61,12 @@ public static class WatchlistStatusInfo
             : $"{(item.LastSeatsRemaining > 0 ? "" : "Full · ")}{item.LastWaitlistRemaining} waitlist {(item.LastWaitlistRemaining == 1 ? "spot" : "spots")} open",
         WatchlistStatus.Full => "Full",
         WatchlistStatus.Missing => "No longer listed",
+        WatchlistStatus.NotChecked => "Not checked",
         _ => "",
     };
 
     /// <summary>
-    /// Numeric seat-column key. Open is 300000, waitlist 200000, full 100000, and missing 0, plus the open-seat count.
+    /// Numeric seat-column key. Open is 300000, waitlist 200000, full 100000, missing 0, plus the open-seat count. Not checked is -100000.
     /// </summary>
     public static int SeatSortKey(this WatchlistStatus status, WatchItem item)
     {
@@ -66,6 +76,7 @@ public static class WatchlistStatusInfo
             WatchlistStatus.Waitlist => 2,
             WatchlistStatus.Full => 1,
             WatchlistStatus.Missing => 0,
+            WatchlistStatus.NotChecked => -1,
             _ => 0,
         };
         return rank * 100_000 + item.OpenSeats;

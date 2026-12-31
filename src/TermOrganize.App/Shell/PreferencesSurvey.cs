@@ -227,8 +227,8 @@ internal sealed class PreferencesSurvey : StackPanel
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(Chrome.Body("Classes won\u2019t be scheduled over these. Think club meetings, work, a commute, or practice."));
         _blocks = new StackPanel { Spacing = 6 };
-        foreach (var block in _draft.BlockedTimes)
-            _blocks.Children.Add(BlockRow(block));
+        for (var i = 0; i < _draft.BlockedTimes.Count; i++)
+            _blocks.Children.Add(BlockRow(_draft.BlockedTimes[i], i));
         panel.Children.Add(_blocks);
         var add = new Button { Content = "Add blocked time", HorizontalAlignment = HorizontalAlignment.Left };
         add.Click += (_, _) =>
@@ -241,7 +241,7 @@ internal sealed class PreferencesSurvey : StackPanel
         return panel;
     }
 
-    private StackPanel BlockRow(BlockedTime block)
+    private StackPanel BlockRow(BlockedTime block, int rowIndex)
     {
         var panel = new StackPanel { Spacing = 4 };
         var label = new TextBox { Header = "Label", Text = block.Label, Tag = block };
@@ -256,12 +256,13 @@ internal sealed class PreferencesSurvey : StackPanel
         // The label is editable, so the names of the controls under it follow what is typed.
         void NameControls()
         {
+            var subject = AccessibleText.BlockedTimeSubject(rowIndex, label.Text);
             for (var day = 0; day < days.Children.Count; day++)
-                days.Children[day].NamedFor(DaySet.FullNames[day], label.Text);
-            start.NamedFor("Starts", label.Text);
-            end.NamedFor("Ends", label.Text);
-            strength.NamedFor("How strict", label.Text);
-            remove.NamedFor("Delete", label.Text);
+                days.Children[day].NamedFor(DaySet.FullNames[day], subject);
+            start.NamedFor("Starts", subject);
+            end.NamedFor("Ends", subject);
+            strength.NamedFor("How strict", subject);
+            remove.NamedFor("Delete", subject);
         }
         NameControls();
         label.TextChanged += (_, _) => NameControls();

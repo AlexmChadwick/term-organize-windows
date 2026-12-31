@@ -16,6 +16,21 @@ public class AccessibleTextTests
     }
 
     [Fact]
+    public void BlockedTimeDeleteButtonsFollowEditsAndRowOrder()
+    {
+        var labels = new List<string> { "Blocked time", "Blocked time", " Work " };
+        string[] Names() => labels.Select((label, index) =>
+            AccessibleText.Action("Delete", AccessibleText.BlockedTimeSubject(index, label))).ToArray();
+
+        Assert.Equal(new[] { "Delete, Blocked time, row 1", "Delete, Blocked time, row 2", "Delete, Work, row 3" }, Names());
+        labels[0] = "";
+        labels[1] = "  ";
+        Assert.Equal(new[] { "Delete, Blocked time, row 1", "Delete, Blocked time, row 2", "Delete, Work, row 3" }, Names());
+        labels.RemoveAt(0);
+        Assert.Equal(new[] { "Delete, Blocked time, row 1", "Delete, Work, row 2" }, Names());
+    }
+
+    [Fact]
     public void HeadersSayTheSortDirectionInWords()
     {
         Assert.Equal("Seats", AccessibleText.ColumnHeader("Seats", sorted: false, descending: true));

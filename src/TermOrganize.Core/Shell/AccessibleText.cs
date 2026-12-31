@@ -10,6 +10,9 @@ public static class AccessibleText
     public static string Action(string label, string? subject) =>
         string.IsNullOrWhiteSpace(subject) ? label : $"{label}, {subject.Trim()}";
 
+    public static string BlockedTimeSubject(int rowIndex, string? label) =>
+        $"{(string.IsNullOrWhiteSpace(label) ? "Blocked time" : label.Trim())}, row {rowIndex + 1}";
+
     /// <summary>A sortable column header, without the arrow glyph.</summary>
     public static string ColumnHeader(string title, bool sorted, bool descending) =>
         !sorted ? title : title + (descending ? ", sorted descending" : ", sorted ascending");

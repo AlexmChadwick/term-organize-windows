@@ -123,9 +123,8 @@ class ManifestTests(unittest.TestCase):
             "Microsoft.Web.WebView2/1.0.0": {"type": "package"},
             "New.Transitive/2.0.0": {"type": "package"},
         }
-        with self.dependency_archive(libraries) as archive:
-            with self.assertRaisesRegex(ValueError, "New.Transitive"):
-                package.check_dependency_notices(archive)
+        with self.dependency_archive(libraries) as archive, self.assertRaisesRegex(ValueError, "New.Transitive"):
+            package.check_dependency_notices(archive)
 
     def test_dependency_notices_reject_each_missing_transitive_notice(self):
         libraries = {
@@ -135,14 +134,16 @@ class ManifestTests(unittest.TestCase):
             "System.Drawing.Common/9.0.1": {"type": "package"},
         }
         for omitted in package.TRANSITIVE_NOTICES:
-            with self.subTest(omitted=omitted), self.dependency_archive(libraries, {omitted}) as archive:
-                with self.assertRaisesRegex(ValueError, omitted):
-                    package.check_dependency_notices(archive)
+            with (
+                self.subTest(omitted=omitted),
+                self.dependency_archive(libraries, {omitted}) as archive,
+                self.assertRaisesRegex(ValueError, omitted),
+            ):
+                package.check_dependency_notices(archive)
 
     def test_dependency_notices_require_the_deps_file(self):
-        with ZipFile(BytesIO(), "w") as archive:
-            with self.assertRaisesRegex(ValueError, "TermOrganize.App.deps.json"):
-                package.check_dependency_notices(archive)
+        with ZipFile(BytesIO(), "w") as archive, self.assertRaisesRegex(ValueError, "TermOrganize.App.deps.json"):
+            package.check_dependency_notices(archive)
 
     def test_transitive_notices_are_resolved_from_restored_assets(self):
         project = ET.parse(package.APP / "TermOrganize.App.csproj").getroot()

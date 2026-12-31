@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.12.0.schema.json
+PackageIdentifier: AlexmChadwick.TermOrganize
+PackageVersion: 1.1.0
+PackageLocale: en-US
+Publisher: Term Organize contributors
+PublisherUrl: https://github.com/AlexmChadwick/term-organize-windows
+PublisherSupportUrl: https://github.com/AlexmChadwick/term-organize-windows/issues
+PrivacyUrl: https://github.com/AlexmChadwick/term-organize-windows#instructor-emails-and-privacy
+PackageName: Term Organize
+PackageUrl: https://github.com/AlexmChadwick/term-organize-windows
+License: AGPL-3.0-only
+LicenseUrl: https://github.com/AlexmChadwick/term-organize-windows/blob/v1.1.0/LICENSE
+Copyright: Copyright (C) 2026 Term Organize contributors.
+CopyrightUrl: https://github.com/AlexmChadwick/term-organize-windows/blob/v1.1.0/NOTICE.md
+ShortDescription: Unofficial course and schedule planner for Windows. Not affiliated with Northeastern University or Sandbox.
+Description: |-
+  Term Organize is unofficial and is not affiliated with Northeastern University or Sandbox.
+  Search public course listings, compare schedules, plan a degree and watch sections for open seats.
+  Course information is copyright Northeastern University. Confirm requirements and enrollment with the university.
+Tags:
+- courses
+- education
+- planning
+- schedule
+ReleaseNotesUrl: https://github.com/AlexmChadwick/term-organize-windows/releases/tag/v1.1.0
+ManifestType: defaultLocale
+ManifestVersion: 1.12.0

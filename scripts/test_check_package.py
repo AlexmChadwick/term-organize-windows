@@ -12,6 +12,27 @@ from PIL import Image
 
 
 class ManifestTests(unittest.TestCase):
+    def test_release_versions_match_across_projects_and_manifests(self):
+        self.assertRegex(package.APP_VERSION, r"^\d+\.\d+\.\d+$")
+        for project in (package.ROOT / "src").glob("*/*.csproj"):
+            self.assertEqual(package.APP_VERSION, ET.parse(project).findtext(".//Version"), project)
+        win32 = ET.parse(package.APP / "app.manifest")
+        identity = package.element(win32, "{urn:schemas-microsoft-com:asm.v1}assemblyIdentity")
+        self.assertEqual(package.VERSION, identity.get("version"))
+        self.assertEqual(package.VERSION, self.identity.get("Version"))
+
+    def test_unsigned_mode_is_explicit_and_rejects_pre_signed_input(self):
+        with ZipFile(BytesIO(), "w") as archive:
+            archive.writestr("AppxManifest.xml", "fixture")
+            archive.writestr("AppxBlockMap.xml", "fixture")
+            package.check_msix_files(archive, unsigned=True)
+            with self.assertRaisesRegex(ValueError, "AppxSignature"):
+                package.check_msix_files(archive)
+            archive.writestr("AppxSignature.p7x", "fixture")
+            package.check_msix_files(archive)
+            with self.assertRaisesRegex(ValueError, "unsigned"):
+                package.check_msix_files(archive, unsigned=True)
+
     def setUp(self):
         self.manifest = ET.parse(package.APP / "Package.appxmanifest").getroot()
         self.identity = package.element(self.manifest, "Identity")

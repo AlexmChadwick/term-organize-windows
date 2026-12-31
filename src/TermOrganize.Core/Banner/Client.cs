@@ -106,6 +106,7 @@ public sealed class BannerClient : IDisposable
             Timeout = requestTimeout * 4,
         };
         _http.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/json, text/html;q=0.9, */*;q=0.8");
+        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("TermOrganize", LegalText.AppVersion));
         _attemptTimeout = requestTimeout;
         _maxAttempts = Math.Max(1, maxAttempts);
     }

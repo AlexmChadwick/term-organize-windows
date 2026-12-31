@@ -90,7 +90,7 @@ internal sealed class PreferencesSurvey : StackPanel
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
             MinHeight = 72,
-        };
+        }.Named("Describe your ideal schedule");
         var fill = new Button { Content = "Fill in the survey", HorizontalAlignment = HorizontalAlignment.Left };
         _fillStatus = Chrome.Body("");
         fill.Click += (_, _) =>
@@ -142,7 +142,7 @@ internal sealed class PreferencesSurvey : StackPanel
                 IsChecked = preset.IsApplied(_draft),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
-            };
+            }.Named($"{preset.Title()}, {preset.Detail()}");
             toggle.Click += (_, _) =>
             {
                 Capture();
@@ -169,7 +169,7 @@ internal sealed class PreferencesSurvey : StackPanel
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = TextWrapping.Wrap,
             });
-            var box = EnumBox(_draft[band], value => value.Title());
+            var box = EnumBox(_draft[band], value => value.Title()).Named($"{band.Title()}, {band.Detail()}");
             _bands[band] = box;
             Grid.SetColumn(box, 1);
             row.Children.Add(box);
@@ -191,8 +191,8 @@ internal sealed class PreferencesSurvey : StackPanel
     {
         var row = new WrapLayout { Spacing = 8 };
         var on = new CheckBox { Content = label, IsChecked = limit is not null, VerticalAlignment = VerticalAlignment.Center };
-        var time = TimeBox(limit?.Minutes ?? from, from, to);
-        var strength = EnumBox(limit?.Strength ?? PreferenceStrength.Preferred, value => value.Title());
+        var time = TimeBox(limit?.Minutes ?? from, from, to).NamedFor(label, "time");
+        var strength = EnumBox(limit?.Strength ?? PreferenceStrength.Preferred, value => value.Title()).NamedFor(label, "how strict");
         row.Children.Add(on);
         row.Children.Add(time);
         row.Children.Add(strength);
@@ -208,7 +208,7 @@ internal sealed class PreferencesSurvey : StackPanel
         var row = new WrapLayout { Spacing = 8 };
         for (var day = 0; day < 7; day++)
         {
-            var box = new CheckBox { Content = names[day][..3], IsChecked = _draft.DaysOff.Contains(day) };
+            var box = new CheckBox { Content = names[day][..3], IsChecked = _draft.DaysOff.Contains(day) }.NamedFor(names[day], "day off");
             _daysOff[day] = box;
             row.Children.Add(box);
         }
@@ -227,8 +227,8 @@ internal sealed class PreferencesSurvey : StackPanel
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(Chrome.Body("Classes won\u2019t be scheduled over these. Think club meetings, work, a commute, or practice."));
         _blocks = new StackPanel { Spacing = 6 };
-        foreach (var block in _draft.BlockedTimes)
-            _blocks.Children.Add(BlockRow(block));
+        for (var i = 0; i < _draft.BlockedTimes.Count; i++)
+            _blocks.Children.Add(BlockRow(_draft.BlockedTimes[i], i));
         panel.Children.Add(_blocks);
         var add = new Button { Content = "Add blocked time", HorizontalAlignment = HorizontalAlignment.Left };
         add.Click += (_, _) =>
@@ -241,7 +241,7 @@ internal sealed class PreferencesSurvey : StackPanel
         return panel;
     }
 
-    private StackPanel BlockRow(BlockedTime block)
+    private StackPanel BlockRow(BlockedTime block, int rowIndex)
     {
         var panel = new StackPanel { Spacing = 4 };
         var label = new TextBox { Header = "Label", Text = block.Label, Tag = block };
@@ -253,6 +253,19 @@ internal sealed class PreferencesSurvey : StackPanel
         var end = TimeBox(block.End, 7 * 60, 23 * 60);
         var strength = EnumBox(block.Strength, value => value.Title());
         var remove = new Button { Content = "Delete", HorizontalAlignment = HorizontalAlignment.Left };
+        // The label is editable, so the names of the controls under it follow what is typed.
+        void NameControls()
+        {
+            var subject = AccessibleText.BlockedTimeSubject(rowIndex, label.Text);
+            for (var day = 0; day < days.Children.Count; day++)
+                days.Children[day].NamedFor(DaySet.FullNames[day], subject);
+            start.NamedFor("Starts", subject);
+            end.NamedFor("Ends", subject);
+            strength.NamedFor("How strict", subject);
+            remove.NamedFor("Delete", subject);
+        }
+        NameControls();
+        label.TextChanged += (_, _) => NameControls();
         remove.Click += (_, _) =>
         {
             Capture();
@@ -281,7 +294,7 @@ internal sealed class PreferencesSurvey : StackPanel
         panel.Children.Add(_breaks);
         panel.Children.Add(_breakMinutes);
         panel.Children.Add(Sub("Gaps"));
-        _gaps = EnumBox(_draft.Gaps, value => value.Title());
+        _gaps = EnumBox(_draft.Gaps, value => value.Title()).Named("Gaps");
         panel.Children.Add(_gaps);
         _lunch = new CheckBox { Content = "Keep a lunch break", IsChecked = _draft.Lunch is not null };
         panel.Children.Add(_lunch);
@@ -302,7 +315,7 @@ internal sealed class PreferencesSurvey : StackPanel
         panel.Children.Add(_format);
         panel.Children.Add(_campus);
         panel.Children.Add(Sub("Seats"));
-        _seats = EnumBox(_draft.Seats, value => value.Title());
+        _seats = EnumBox(_draft.Seats, value => value.Title()).Named("Seats");
         panel.Children.Add(_seats);
         _preferredInstructors = new TextBox { Header = "Prefer instructors", Text = string.Join(", ", _draft.PreferredInstructors), PlaceholderText = "Last names, separated by commas" };
         _avoidedInstructors = new TextBox { Header = "Avoid instructors", Text = string.Join(", ", _draft.AvoidedInstructors), PlaceholderText = "Last names, separated by commas" };

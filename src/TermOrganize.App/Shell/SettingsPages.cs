@@ -4,7 +4,6 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using TermOrganize.Core;
-using Windows.Storage.Pickers;
 
 namespace TermOrganize;
 
@@ -124,12 +123,7 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(Chrome.Section("Your data"));
         var buttons = new WrapLayout { Spacing = 8 };
         var export = new Button { Content = "Export data" };
-        export.Click += (_, _) =>
-        {
-            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "term-organize-data.json");
-            session.Store.ExportTo(path);
-            window.SetStatus("Exported your data to " + path);
-        };
+        export.Click += (_, _) => window.ExportData();
         var import = new Button { Content = "Import data\u2026" };
         import.Click += async (_, _) => await ImportAsync();
         buttons.Children.Add(export);
@@ -194,27 +188,21 @@ public sealed class SettingsPage : UserControl
         return box;
     }
 
-    private async Task ImportAsync()
+    private Task ImportAsync() => _window.PickImportAsync(ImportUserDataAsync, ".json");
+
+    private async Task ImportUserDataAsync(string path)
     {
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add(".json");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
-        var file = await picker.PickSingleFileAsync();
-        if (file is null) return;
         try
         {
-            var result = _session.Store.ImportReplacing(file.Path);
+            var result = _session.Store.ImportReplacing(path);
             if (result.Commit == UserDataCommit.NeedsConfirmation && await ConfirmImportAsync(result))
-                result = _session.Store.ImportReplacing(file.Path, allowPartial: true);
-            _window.AnnounceResult(result.Message(file.Name), result.Imported);
+                result = _session.Store.ImportReplacing(path, allowPartial: true);
+            var text = result.Imported ? "Imported your data." : result.Message("");
+            _window.AnnounceResult(text, result.Imported);
         }
-        catch (System.Text.Json.JsonException)
+        catch (Exception error)
         {
-            _window.AnnounceResult("Could not import this file. Choose a Term Organize JSON export.", succeeded: false);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            _window.AnnounceResult("Nothing was imported. The selected file could not be read, or your data could not be saved.", succeeded: false);
+            _window.AnnounceResult(ShellFiles.ImportFailed(error).Text, succeeded: false);
         }
     }
 

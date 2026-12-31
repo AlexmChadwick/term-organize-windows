@@ -12,7 +12,7 @@ public sealed class WatchPage : UserControl
 {
     private readonly AppSession _session;
     private readonly MainWindow _window;
-    private readonly SortableTable _table = new();
+    private readonly SortableTable _table = new("Watched sections");
     private readonly StackPanel _detail = new() { Spacing = 8 };
     private readonly WeekCalendarView _week = new();
     private WatchItem? _selected;
@@ -23,7 +23,7 @@ public sealed class WatchPage : UserControl
         _window = window;
         var bar = new WrapLayout { Spacing = 8 };
         bar.Children.Add(Chrome.Heading("Watchlist"));
-        var check = new Button { Content = "Check now", VerticalAlignment = VerticalAlignment.Center };
+        var check = new Button { Content = "Check now", VerticalAlignment = VerticalAlignment.Center }.NamedFor("Check now", "seats in watched sections");
         check.Click += (_, _) =>
         {
             PlatformServices.CheckSeats(session, window);

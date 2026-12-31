@@ -24,7 +24,7 @@ public sealed class SearchPage : UserControl
     private readonly RadioButton _divisionAll = new() { Content = "All", IsChecked = true };
     private readonly RadioButton _divisionUndergrad = new() { Content = "Undergrad" };
     private readonly RadioButton _divisionGrad = new() { Content = "Grad" };
-    private readonly SortableTable _results = new();
+    private readonly SortableTable _results = new("Search results");
     private readonly Grid _detail = new() { Padding = new Thickness(24, 0, 24, 0) };
     private SearchFilters _filters = new();
     private readonly string _divisionGroup = "CourseDivision" + Guid.NewGuid().ToString("N");
@@ -34,6 +34,15 @@ public sealed class SearchPage : UserControl
     public SearchPage(AppSession session)
     {
         _session = session;
+        _query.Named("Search courses");
+        _divisionAll.Named("All courses");
+        _divisionUndergrad.Named("Undergrad courses");
+        _divisionGrad.Named("Grad courses");
+        _subjects.Named("Subject filter");
+        _nupath.Named("NUpath filter");
+        _level.Named("Level filter");
+        _campus.Named("Campus filter");
+        _clear.Named("Clear filters");
         _divisionAll.GroupName = _divisionGroup;
         _divisionUndergrad.GroupName = _divisionGroup;
         _divisionGrad.GroupName = _divisionGroup;
@@ -213,7 +222,7 @@ public sealed class SearchPage : UserControl
             {
                 Content = new TextBlock { Text = label, TextWrapping = TextWrapping.Wrap, MaxWidth = 320 },
                 IsChecked = isOn(id),
-            };
+            }.Named(label);
             var captured = id;
             box.Checked += (_, _) => { set(captured, true); Apply(); };
             box.Unchecked += (_, _) => { set(captured, false); Apply(); };
@@ -306,7 +315,7 @@ public sealed class SearchPage : UserControl
         foreach (var day in new[] { 1, 2, 3, 4, 5, 6, 0 })
         {
             var box = new CheckBox { Content = DaySet.ShortNames[day], MinWidth = 0 };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(box, DaySet.FullNames[day]);
+            box.Named(DaySet.FullNames[day]);
             dayBoxes.Add((day, box));
             days.Children.Add(box);
         }

@@ -23,35 +23,35 @@
             <Grid x:Name="DragRegion" Background="Transparent" MinWidth="132">
                 <TextBlock Text="Term Organize" VerticalAlignment="Center" FontSize="12" />
             </Grid>
-            <ComboBox x:Name="TermPicker" Grid.Column="1" MinWidth="160" MaxWidth="320" Margin="12,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" PlaceholderText="Term" SelectionChanged="TermChanged" />
-            <Button x:Name="ThemeButton" Grid.Column="2" Click="ToggleTheme" VerticalAlignment="Center" Margin="0,0,8,0" AutomationProperties.Name="Theme">
+            <ComboBox x:Name="TermPicker" Grid.Column="1" MinWidth="160" MaxWidth="320" Margin="12,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center" PlaceholderText="Term" AutomationProperties.Name="Term" SelectionChanged="TermChanged" />
+            <Button x:Name="ThemeButton" Grid.Column="2" Click="ToggleTheme" VerticalAlignment="Center" Margin="0,0,8,0" AutomationProperties.Name="Switch light or dark theme">
                 <FontIcon Glyph="&#xE706;" FontSize="16" />
             </Button>
         </Grid>
 
         <MenuBar x:Name="Commands" Grid.Row="1" VerticalAlignment="Top" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
             <MenuBarItem Title="File">
-                <MenuFlyoutItem Text="New Schedule" Click="MenuNewSchedule" />
-                <MenuFlyoutItem Text="New Degree Plan" Click="MenuNewDegree" />
-                <MenuFlyoutItem Text="Import Degree Plan…" Click="MenuImport" />
-                <MenuFlyoutItem Text="Export" Click="MenuExport" />
-                <MenuFlyoutItem Text="Print…" Click="MenuPrint" />
+                <MenuFlyoutItem Text="New Schedule" Tag="new-schedule" Click="MenuNewSchedule" />
+                <MenuFlyoutItem Text="New Degree Plan" Tag="new-degree" Click="MenuNewDegree" />
+                <MenuFlyoutItem Text="Import Degree Plan…" Tag="import" Click="MenuImport" />
+                <MenuFlyoutItem Text="Export" Tag="export" Click="MenuExport" />
+                <MenuFlyoutItem Text="Print…" Tag="print" Click="MenuPrint" />
             </MenuBarItem>
             <MenuBarItem Title="View">
-                <MenuFlyoutItem Text="Search" Click="MenuSearch" />
-                <MenuFlyoutItem Text="Subjects" Click="MenuSubjects" />
-                <MenuFlyoutItem Text="Saved" Click="MenuSaved" />
-                <MenuFlyoutItem Text="Professors" Click="MenuProfessors" />
-                <MenuFlyoutItem Text="Free Rooms" Click="MenuRooms" />
-                <MenuFlyoutItem Text="Schedules" Click="MenuSchedules" />
-                <MenuFlyoutItem Text="Degree Plans" Click="MenuDegree" />
-                <MenuFlyoutItem Text="Watchlist" Click="MenuWatch" />
+                <MenuFlyoutItem Text="Search" Tag="search" Click="MenuSearch" />
+                <MenuFlyoutItem Text="Subjects" Tag="subjects" Click="MenuSubjects" />
+                <MenuFlyoutItem Text="Saved" Tag="saved" Click="MenuSaved" />
+                <MenuFlyoutItem Text="Professors" Tag="professors" Click="MenuProfessors" />
+                <MenuFlyoutItem Text="Free Rooms" Tag="rooms" Click="MenuRooms" />
+                <MenuFlyoutItem Text="Schedules" Tag="schedules" Click="MenuSchedules" />
+                <MenuFlyoutItem Text="Degree Plans" Tag="degree" Click="MenuDegree" />
+                <MenuFlyoutItem Text="Watchlist" Tag="watch" Click="MenuWatch" />
                 <MenuFlyoutSeparator />
-                <MenuFlyoutItem Text="Reload" Click="MenuReload" />
-                <MenuFlyoutItem Text="Show or Hide Sidebar" Click="MenuPane" />
+                <MenuFlyoutItem Text="Reload" Tag="reload" Click="MenuReload" />
+                <MenuFlyoutItem Text="Show or Hide Sidebar" Tag="sidebar" Click="MenuPane" />
             </MenuBarItem>
             <MenuBarItem Title="Help">
-                <MenuFlyoutItem Text="Settings" Click="MenuSettings" />
+                <MenuFlyoutItem Text="Settings" Tag="settings" Click="MenuSettings" />
             </MenuBarItem>
         </MenuBar>
 
@@ -155,7 +155,7 @@
 
         <StackPanel x:Name="Footer" Grid.Row="3" Margin="24,12,24,16" Spacing="4">
             <TextBlock x:Name="ResultStatus" AutomationProperties.AutomationId="ResultStatus" TextWrapping="Wrap" Visibility="Collapsed" />
-            <TextBlock x:Name="Disclaimer" TextWrapping="Wrap" Opacity="0.75" FontSize="12" />
+            <TextBlock x:Name="Disclaimer" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Opacity="0.75" FontSize="12" />
         </StackPanel>
         <Grid x:Name="CaptureLayer" Grid.RowSpan="4" Visibility="Collapsed" />
     </Grid>

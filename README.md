@@ -28,7 +28,7 @@ A watch row's detail says "N of M open" or "N open" for Open status, "Full" for 
 
 ## Instructor emails and privacy
 
-Instructor emails are kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The check is case-insensitive, and the value has to be one whole ASCII address. Anything else is dropped, not trimmed into a different address.
+Instructor emails are kept only when the domain is exactly `northeastern.edu` or `neu.edu`. The check is case-insensitive. The filter rejects fields with leading or trailing whitespace. If Banner supplies several addresses together, it checks each whole ASCII address separately.
 
 That drops subdomains (`husky.neu.edu`, `coe.neu.edu`, `ece.northeastern.edu`), lookalikes (`northeastern.edu.example.org`, `neu.edu.evil.com`, a fullwidth character, a trailing dot), and obfuscated or malformed text (`mailto:`, a zero-width character, a string that is not an address). The same filter runs when a live Banner response is read, when a catalog file is loaded or saved, and when the MCP server returns an instructor.
 
@@ -87,7 +87,7 @@ Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers 
 
 No release has been published yet.
 
-On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check and the core tests, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search. It does not run the MCP tests, so run those locally. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
+On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check, Core tests (except the opt-in Banner term list test) and MCP tests, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search. Manual runs also check the public Banner term list. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
 
 On `v*` tag pushes, `.github/workflows/release.yml` creates a draft release. Verify the files you receive against the SHA-256 hashes in `SHA256SUMS`. The draft zip is unsigned. The `TermOrganize.App.exe` inside it is signed with the test certificate. Extract the zip and run the executable. Windows SmartScreen may warn when you run it.
 

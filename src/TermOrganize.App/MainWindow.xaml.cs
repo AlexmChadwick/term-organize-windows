@@ -153,7 +153,7 @@ public sealed partial class MainWindow : Window
 
     public void SetStatus(string text) => SetStatus(new ShellStatus(text));
 
-    private void SetStatus(ShellStatus status)
+    internal void SetStatus(ShellStatus status)
     {
         Disclaimer.Text = string.IsNullOrWhiteSpace(status.Text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
@@ -534,14 +534,22 @@ public sealed partial class MainWindow : Window
         Select("degree");
     }
 
-    public async Task ImportDegreeAsync()
+    public Task ImportDegreeAsync() => PickImportAsync(ImportDegreePdf, ".pdf", ".txt");
+
+    internal async Task PickImportAsync(Action<string> import, params string[] extensions)
     {
-        var picker = new FileOpenPicker();
-        picker.FileTypeFilter.Add(".pdf");
-        picker.FileTypeFilter.Add(".txt");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var file = await picker.PickSingleFileAsync();
-        if (file is not null) ImportDegreePdf(file.Path);
+        try
+        {
+            var picker = new FileOpenPicker();
+            foreach (var extension in extensions) picker.FileTypeFilter.Add(extension);
+            WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+            var file = await picker.PickSingleFileAsync();
+            if (file is not null) import(file.Path);
+        }
+        catch (Exception error)
+        {
+            SetStatus(ShellFiles.ImportFailed(error));
+        }
     }
 
     public void ImportDegreePdf(string path)
@@ -551,10 +559,11 @@ public sealed partial class MainWindow : Window
             var result = DegreePlanImporter.Import(path);
             App.Session.Store.AddDegreePlan(result.Plan);
             Select("degree");
+            SetStatus("Imported the degree plan.");
         }
         catch (Exception ex)
         {
-            SetStatus(ex.Message);
+            SetStatus(ShellFiles.ImportFailed(ex));
         }
     }
 
@@ -565,12 +574,11 @@ public sealed partial class MainWindow : Window
         else if (_area == "degree" && Host.Children.FirstOrDefault() is DegreePage degree)
             await degree.ExportPdfAsync();
         else
-        {
-            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "term-organize-data.json");
-            App.Session.Store.ExportTo(path);
-            SetStatus("Exported your data to " + path);
-        }
+            ExportData();
     }
+
+    internal void ExportData() =>
+        SetStatus(ShellFiles.ExportToDesktop(DesktopExport.Data, "term-organize-data.json", App.Session.Store.ExportTo));
 
     private void Print()
     {

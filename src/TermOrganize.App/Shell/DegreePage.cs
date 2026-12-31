@@ -82,9 +82,8 @@ public sealed class DegreePage : UserControl
             }
         }
 
-        var desktop = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "degree-plan.pdf");
-        File.WriteAllBytes(desktop, DegreeExportOptions.RenderPdf(plan, includeStudent));
-        _window.SetStatus("Wrote " + desktop);
+        _window.SetStatus(ShellFiles.ExportToDesktop(DesktopExport.DegreePdf, "degree-plan.pdf",
+            path => File.WriteAllBytes(path, DegreeExportOptions.RenderPdf(plan, includeStudent))));
     }
 
     public void Print(nint owner)
@@ -497,7 +496,7 @@ public sealed class DegreePage : UserControl
         }
         catch (Exception ex)
         {
-            _window.SetStatus("Couldn\u2019t check offering history. " + ex.Message);
+            _window.SetStatus(ShellStatus.OfferingHistoryFailed(ex));
         }
         PaintTerms();
         if (_plan is not null) _requirements.Show(_plan, _history);
@@ -543,8 +542,8 @@ public sealed class DegreePage : UserControl
         _window.SetStatus(added == 0 && pins == 0
             ? "Those courses are already on the schedule."
             : pins > 0 && added == 0
-                ? $"Added the selected sections to {schedule.Name}."
-                : $"Added {added} courses to {schedule.Name}.");
+                ? "Added the selected sections to the schedule."
+                : $"Added {added} courses to the schedule.");
     }
 
     private static void AcceptDegreeDrag(object sender, DragEventArgs args)

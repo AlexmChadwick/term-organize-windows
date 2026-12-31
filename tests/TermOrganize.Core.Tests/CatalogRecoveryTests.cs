@@ -367,7 +367,7 @@ public sealed class CatalogRecoveryTests : IDisposable
         var failed = view.AfterFailedDownload(new Term(Code, "Summer"), BannerException.InvalidResponse());
         Assert.Same(view.Index, failed.Index);
         Assert.Null(failed.Error);
-        Assert.Contains(BannerException.InvalidResponse().Message, failed.Warning);
+        Assert.Equal("Couldn\u2019t refresh Summer. Showing the last loaded courses. Try again later.", failed.Warning);
     }
 
     [Fact]
@@ -378,7 +378,7 @@ public sealed class CatalogRecoveryTests : IDisposable
         Assert.Null(failed.Index);
         Assert.Null(failed.Warning);
         Assert.Equal("202730", failed.Term?.Code);
-        Assert.Contains(BannerException.InvalidResponse().Message, failed.Error);
+        Assert.Equal("Couldn\u2019t download Spring. Try again later.", failed.Error);
     }
 
     [Theory]

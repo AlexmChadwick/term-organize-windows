@@ -16,5 +16,8 @@ public sealed record ShellStatus(string Text, bool IsProgress = false)
             IsProgress: true);
 
     public static ShellStatus DownloadResult(Term term, bool reload, CatalogView view) =>
-        new(view.Warning ?? view.Error ?? (reload ? $"Reloaded {term.Name}." : $"Loaded {term.Name}."));
+        new(view.Failure ?? (reload ? $"Reloaded {term.Name}." : $"Loaded {term.Name}."));
+
+    public static ShellStatus OfferingHistoryFailed(Exception error) =>
+        new($"Couldn\u2019t check offering history. {CatalogView.Advice(error)}");
 }

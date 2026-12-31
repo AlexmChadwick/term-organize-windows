@@ -79,7 +79,7 @@ public sealed class SchedulesPage : UserControl
         else _window.SetStatus("Print was canceled.");
     }
 
-    public void ExportIcs()
+    public void ExportIcs(bool calendarFallback = false)
     {
         if (_plan is null || _session.Term is null) return;
         var calendarName = ScheduleExporter.CalendarName(_plan.Name, _session.Term.Name);
@@ -94,9 +94,9 @@ public sealed class SchedulesPage : UserControl
             var sections = SelectedSections().ToList();
             text = IcsWriter.Write(calendarName, _session.Term, sections, planId: _plan.Id, titleOf: key => _session.Index?.Course(key)?.Title);
         }
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), ScheduleExporter.FileName(calendarName, "ics"));
-        File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        _window.SetStatus("Wrote " + path);
+        var kind = calendarFallback ? DesktopExport.CalendarFallback : DesktopExport.Schedule;
+        _window.SetStatus(ShellFiles.ExportToDesktop(kind, ScheduleExporter.FileName(calendarName, "ics"),
+            path => File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false))));
     }
 
     private async Task AddToCalendarAsync()
@@ -104,9 +104,9 @@ public sealed class SchedulesPage : UserControl
         if (_plan is null || _session.Term is null || _session.Index is null) return;
         var term = _session.Term;
         var sections = SelectedSections().ToList();
-        var result = await WindowsCalendar.AddAsync(term, sections, key => _session.Index?.Course(key)?.Title);
-        if (result.UsedIcsFallback) ExportIcs();
-        _window.SetStatus(result.Message);
+        var result = await WindowsCalendar.TryAddAsync(term, sections, key => _session.Index?.Course(key)?.Title);
+        if (result is null) ExportIcs(calendarFallback: true);
+        else _window.SetStatus(result);
     }
 
     private async Task SurveyAsync()
@@ -434,9 +434,8 @@ public sealed class SchedulesPage : UserControl
     private void ExportImage()
     {
         if (_plan is null || _session.Index is null) return;
-        var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Sanitize(_plan.Name) + ".png");
-        File.WriteAllBytes(path, ScheduleExporter.PngBytes(_plan, _session.Index));
-        _window.SetStatus("Wrote " + path);
+        _window.SetStatus(ShellFiles.ExportToDesktop(DesktopExport.ScheduleImage, Sanitize(_plan.Name) + ".png",
+            path => File.WriteAllBytes(path, ScheduleExporter.PngBytes(_plan, _session.Index))));
     }
 
     private IEnumerable<CourseSection> SelectedSections()

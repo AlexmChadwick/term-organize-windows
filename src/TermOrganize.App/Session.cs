@@ -44,7 +44,7 @@ public sealed class AppSession
         }
         catch (Exception ex)
         {
-            _view = _view with { Error = ex.Message };
+            _view = _view.AfterFailedOpen(ex);
         }
         Changed?.Invoke();
     }

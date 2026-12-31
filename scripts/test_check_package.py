@@ -166,6 +166,38 @@ class ManifestTests(unittest.TestCase):
         with ZipFile(BytesIO(), "w") as archive, self.assertRaisesRegex(ValueError, "TermOrganize.App.deps.json"):
             package.check_dependency_notices(archive)
 
+    def payload_archive(self, libraries):
+        stream = BytesIO()
+        with ZipFile(stream, "w") as archive:
+            for name in (
+                "TermOrganize.App.exe",
+                "TermOrganize.App.dll",
+                "TermOrganize.Core.dll",
+                "resources.pri",
+                "coreclr.dll",
+                "hostfxr.dll",
+                "System.Private.CoreLib.dll",
+                *package.GENERATED_NOTICES,
+            ):
+                archive.writestr(name, b"payload")
+            archive.writestr(
+                "TermOrganize.App.runtimeconfig.json",
+                json.dumps({"runtimeOptions": {"includedFrameworks": [{"name": "Microsoft.NETCore.App"}]}}),
+            )
+            for name in package.SOURCE_NOTICES:
+                source = (package.APP if name.startswith("Licenses/") else package.ROOT) / name
+                archive.writestr(name, source.read_bytes())
+            archive.writestr("TermOrganize.App.deps.json", json.dumps({"libraries": libraries}))
+        return ZipFile(stream)
+
+    def test_check_payload_rejects_an_unknown_deps_library(self):
+        libraries = {"New.Transitive/2.0.0": {"type": "package"}}
+        with (
+            self.payload_archive(libraries) as archive,
+            self.assertRaisesRegex(ValueError, "No reviewed notice set"),
+        ):
+            package.check_payload(archive, "x64")
+
     def test_transitive_notices_are_resolved_from_restored_assets(self):
         project = ET.parse(package.APP / "TermOrganize.App.csproj").getroot()
         target = next(node for node in project.findall("Target") if node.get("Name") == "IncludeTransitiveNotices")

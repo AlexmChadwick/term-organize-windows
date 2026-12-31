@@ -122,7 +122,9 @@ public sealed partial class RoomsPage
         var scroll = (ScrollViewer)column.Content;
         var buttons = ((Canvas)scroll.Content).Children.OfType<Button>().ToArray();
         buttons[0].Focus(FocusState.Keyboard);
-        await FocusManager.TryMoveFocusAsync(FocusNavigationDirection.Next, new FindNextElementOptions { SearchRoot = column });
+        // FindNextElementOptions supports directional navigation only, not tab order.
+        if (!Focused(buttons[0]) || !(await FocusManager.TryMoveFocusAsync(FocusNavigationDirection.Next)).Succeeded)
+            throw new InvalidOperationException("Could not advance focus from the early class.");
         var last = buttons[1];
         await Expect(() => Focused(last) && scroll.VerticalOffset <= Canvas.GetTop(last)
             && scroll.VerticalOffset + scroll.ViewportHeight >= Canvas.GetTop(last) + last.ActualHeight - 1,

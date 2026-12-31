@@ -2,9 +2,11 @@
 
 **Term Organize** is an unofficial iPhone, iPad, Mac, and Windows app for searching Northeastern
 University courses, building class schedules, planning degrees, and getting seat alerts.
+It is not affiliated with, endorsed by, or sponsored by Northeastern University or Sandbox.
 
-Copyright (C) 2026 Term Organize contributors. Source code:
-<https://github.com/AlexmChadwick/Northeastern-Term-Organize>.
+Copyright (C) 2026 Term Organize contributors.
+[Windows source](https://github.com/AlexmChadwick/term-organize-windows) and
+[Apple source](https://github.com/AlexmChadwick/Northeastern-Term-Organize).
 
 This program is free software: you can redistribute it and/or modify it under the terms
 of the GNU Affero General Public License as published by the Free Software Foundation,
@@ -112,7 +114,9 @@ On Windows, degree-plan PDFs are drawn by this project's own PDF writer (the tex
 Northeastern's *View Plan* export). [PdfPig](https://github.com/UglyToad/PdfPig) (Apache-2.0)
 is used only to read text back out of imported and exported PDFs. The Windows App SDK and
 [H.NotifyIcon.WinUI](https://github.com/HavenDV/H.NotifyIcon) (MIT) provide the window, toasts,
-and tray icon. None of Northeastern's degree-audit code, templates, or PDF library is included.
+and tray icon. The Windows app icon adapts the original schedule and lens drawing from the
+Apple app. Both Windows distributions include dependency licenses and notices in `Licenses`.
+None of Northeastern's degree-audit code, templates, or PDF library is included.
 
 The preference sentence is parsed on the device by a deterministic parser. Nothing typed into
 it is sent to a model. iCloud is not used; schedules and plans stay in a local JSON file that
@@ -133,7 +137,16 @@ anywhere. SF Symbols are used in the Apple interface under Apple's terms; the ap
 original vector drawing and does not use SF Symbols.
 
 The Windows build adds PdfPig (Apache-2.0, PDF text extraction), the Windows App SDK, and
-H.NotifyIcon.WinUI (MIT). The MCP server (`src/TermOrganize.Mcp`) uses the ModelContextProtocol
+H.NotifyIcon.WinUI (MIT). The `Licenses` folder includes the System.Drawing.Common license
+and third-party notices, including the Ookii.Dialogs notice (Copyright © Sven Groot, 2009).
+It also includes the license from the Windows App SDK Widgets package.
+
+The Windows SDK projection (`Microsoft.Windows.SDK.NET.Ref`) supplies `Microsoft.Windows.SDK.NET.dll`
+and `WinRT.Runtime.dll`. See `Licenses/WindowsSDK-LICENSE.txt` for the
+[Windows SDK terms](https://aka.ms/WinSDKLicenseURL) and `Licenses/CsWinRT-LICENSE.txt` for the
+[C#/WinRT](https://github.com/microsoft/CsWinRT) runtime's MIT license.
+
+The MCP server (`src/TermOrganize.Mcp`) uses the ModelContextProtocol
 C# SDK (Apache-2.0) and Microsoft.Extensions.Hosting (MIT). The SearchNEU-derived code listed
 above is the only SearchNEU code.
 The managed LZFSE decoder in `src/TermOrganize.Core/Catalog/LzfseDecoder.cs` follows the

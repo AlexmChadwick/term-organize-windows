@@ -16,5 +16,4 @@
 3 src/TermOrganize.Core/Rooms/Presentation.cs
 2 src/TermOrganize.Core/Schedule/NaturalLanguage.cs
 4 src/TermOrganize.Core/Schedule/Preferences.cs
-2 src/TermOrganize.Core/Settings/LegalText.cs
 1 src/TermOrganize.Core/Sync/CloudSync.cs

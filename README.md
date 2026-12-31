@@ -57,6 +57,8 @@ dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj
 dotnet test tests/TermOrganize.Mcp.Tests/TermOrganize.Mcp.Tests.csproj
 ```
 
+[Windows CI](.github/workflows/windows.yml) runs both projects with the live Banner test enabled. It also builds the app on Linux against the Windows references. Pull requests run Ruff, mypy, ShellCheck and actionlint.
+
 ### Dash check
 
 ```bash
@@ -87,13 +89,31 @@ Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers 
 
 No release has been published yet.
 
-On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check and the core tests, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search. It does not run the MCP tests, so run those locally. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
+Download `term-organize-windows` for x64 or `term-organize-windows-arm64` for ARM64. Each artifact includes an app MSIX, a matching Windows App Runtime MSIX and a portable ZIP. Extract the ZIP and run `TermOrganize.App.exe`. Both formats include .NET. The portable build also includes the Windows App Runtime.
+
+CI uses a temporary self-signed test certificate and leaves it out of the downloads. On x64 the runner tests the installer and checks the registered package family. The screenshot sweep and live class search self-test run on the portable x64 build. The ARM64 job checks the files without running the app.
 
 On `v*` tag pushes, `.github/workflows/release.yml` creates a draft release. Verify the files you receive against the SHA-256 hashes in `SHA256SUMS`. The draft zip is unsigned. The `TermOrganize.App.exe` inside it is signed with the test certificate. Extract the zip and run the executable. Windows SmartScreen may warn when you run it.
 
-To sideload the draft MSIX, Windows must allow sideloading and trust the test certificate. Put `TermOrganize-Test.cer`, the matching Windows App Runtime and app MSIX packages, and `install-test-cert.ps1` in one folder. Run the script in PowerShell as Administrator to trust the test certificate and install both packages.
+To sideload a draft MSIX, Windows must allow sideloading. Put `TermOrganize-Test.cer`, the matching Windows App Runtime and app MSIX packages, and `install-test-cert.ps1` from one build in an empty folder. Run the script in PowerShell as Administrator. It checks the package signers before adding the test certificate to `LocalMachine\TrustedPeople` and installing both packages.
 
 To run the app checks locally on Windows, pass `--selftest <dir>` to `TermOrganize.App.exe` for the smoke test or `--screenshot-sweep <dir>` to capture UI screenshots.
+
+### Verify a Windows build
+
+Extract the CI artifact into `artifacts/installer`, leaving the portable ZIP intact. From the same source revision, use a Python 3.12 virtual environment and run the following commands. Substitute `arm64` for an ARM64 download.
+
+```bash
+python -m pip install --only-binary=:all: -r scripts/packaging-requirements.txt
+python -B -m unittest discover -s scripts -p "test_*.py"
+python -B scripts/check_package.py x64 artifacts/installer
+```
+
+The checker reads both archives without installing anything. It compares the generated MSIX and executable identities, architecture, framework dependency, icon resources, license files and unofficial notice. The package name `TermOrganize` and publisher `CN=Term Organize` determine the [data path used by the MCP server](docs/MCP.md). Keep the version in `TermOrganize.App.csproj`, `Package.appxmanifest` and `app.manifest` in sync.
+
+Both formats include `LICENSE`, `NOTICE.md` and the `Licenses` folder. MSBuild copies notices from the selected .NET, Windows App SDK, WebView2 and System.Drawing.Common packages. When updating PdfPig or H.NotifyIcon, refresh the checked-in notices from the source revision recorded in the NuGet package. When the Windows SDK projection changes, check the [SDK terms](https://aka.ms/WinSDKLicenseURL) and the MIT license from the Microsoft.Windows.CsWinRT package matching `WinRT.Runtime.dll`.
+
+The Windows icons use the original schedule and lens drawing in `Assets/TermOrganize.svg`. To rebuild the PNGs and ICO, run `scripts/render-icons.sh` with FFmpeg and librsvg.
 
 ### Compile check on Linux
 

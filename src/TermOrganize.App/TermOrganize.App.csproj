@@ -12,16 +12,24 @@
     <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
     <RootNamespace>TermOrganize</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\TermOrganize.ico</ApplicationIcon>
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
     <WinUISDKReferences>false</WinUISDKReferences>
     <EnableMsixTooling>true</EnableMsixTooling>
     <WindowsPackageType>MSIX</WindowsPackageType>
+    <!-- Ship .NET with both distributions. The MSIX installer supplies the
+         separate Windows App Runtime framework, which does not include .NET. -->
+    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationTitle>Term Organize</ApplicationTitle>
-    <Description>Unofficial Northeastern course search, schedules, and degree plans.</Description>
+    <AssemblyTitle>$(ApplicationTitle)</AssemblyTitle>
+    <Product>$(ApplicationTitle)</Product>
+    <Copyright>Copyright (C) 2026 Term Organize contributors.</Copyright>
+    <Description>Unofficial Northeastern course search, schedules, and degree plans. Not affiliated with Northeastern University or Sandbox.</Description>
+    <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
     <Version>1.1.0</Version>
     <Authors>Term Organize contributors</Authors>
     <AssemblyName>TermOrganize.App</AssemblyName>
@@ -68,7 +76,6 @@
   <PropertyGroup Condition="'$(WindowsPackageType)' == 'None' and $([MSBuild]::IsOSPlatform('Windows')) and '$(RuntimeIdentifier)' != ''">
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <WindowsAppSdkBootstrapInitialize>false</WindowsAppSdkBootstrapInitialize>
-    <SelfContained>true</SelfContained>
     <EnableMsixTooling>true</EnableMsixTooling>
     <GenerateAppxPackageOnBuild>false</GenerateAppxPackageOnBuild>
     <AppxPackageSigningEnabled>false</AppxPackageSigningEnabled>
@@ -88,7 +95,7 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(IsWindowsBuild)' == 'true'">
-    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" GeneratePathProperty="true" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.7705" />
     <PackageReference Include="H.NotifyIcon.WinUI" Version="2.3.2" />
     <ProjectReference Include="..\TermOrganize.Core\TermOrganize.Core.csproj" />
@@ -96,9 +103,86 @@
     <Content Include="..\TermOrganize.Core\Catalog\term-202710.catalog" Link="Catalog\term-202710.catalog" CopyToOutputDirectory="PreserveNewest" />
     <!-- Spring 2027 is gzip only. Load() never opens term-202730.catalog while this file is present. -->
     <Content Include="..\TermOrganize.Core\Catalog\term-202730.json.gz" Link="Catalog\term-202730.json.gz" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="Assets\*.png" />
+    <Content Include="Assets\*.png" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="..\..\LICENSE;..\..\NOTICE.md" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Licenses\*.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(PkgMicrosoft_WindowsAppSDK)\license.txt;$(PkgMicrosoft_WindowsAppSDK)\NOTICE.txt"
+             Link="Licenses\WindowsAppSDK-%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
+
+  <!-- Use the license files from the exact runtime pack selected by the SDK. -->
+  <Target Name="IncludeDotNetNotices" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveFrameworkReferences"
+          Condition="'$(IsWindowsBuild)' == 'true' and '$(SelfContained)' == 'true'">
+    <PropertyGroup>
+      <_DotNetPack>@(ResolvedRuntimePack->WithMetadataValue('NuGetPackageId', 'Microsoft.NETCore.App.Runtime.$(RuntimeIdentifier)')->'%(PackageDirectory)')</_DotNetPack>
+    </PropertyGroup>
+    <Error Condition="'$(_DotNetPack)' == ''" Text="Could not locate the .NET runtime notices for $(RuntimeIdentifier)." />
+    <ItemGroup>
+      <Content Include="$(_DotNetPack)\LICENSE.TXT"
+               Link="Licenses\dotnet-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <Content Include="$(_DotNetPack)\THIRD-PARTY-NOTICES.TXT"
+               Link="Licenses\dotnet-THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
+  <!-- Resolve transitive notice files from the restored assets. Direct PackageReference
+       Pkg* properties do not include these packages. -->
+  <Target Name="IncludeTransitiveNotices" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolvePackageAssets"
+          Condition="'$(IsWindowsBuild)' == 'true'">
+    <ResolvePackageDependencies
+      ProjectPath="$(MSBuildProjectFullPath)"
+      ProjectAssetsFile="$(ProjectAssetsFile)"
+      ProjectLanguage="$(Language)"
+      TargetFramework="$(TargetFramework)">
+      <Output TaskParameter="FileDefinitions" ItemName="_RestoredPackageFile" />
+    </ResolvePackageDependencies>
+    <ItemGroup>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.Web.WebView2' and '%(_RestoredPackageFile.Path)' == 'LICENSE.txt'">
+        <NoticeName>WebView2-LICENSE.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.Web.WebView2' and '%(_RestoredPackageFile.Path)' == 'NOTICE.txt'">
+        <NoticeName>WebView2-NOTICE.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.WindowsAppSDK.ML' and '%(_RestoredPackageFile.Path)' == 'license.txt'">
+        <NoticeName>WindowsAppSDK-ML-license.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.WindowsAppSDK.ML' and '%(_RestoredPackageFile.Path)' == 'ThirdPartyNotices.txt'">
+        <NoticeName>WindowsAppSDK-ML-ThirdPartyNotices.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'Microsoft.WindowsAppSDK.Widgets' and '%(_RestoredPackageFile.Path)' == 'license.txt'">
+        <NoticeName>WindowsAppSDK-Widgets-license.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'System.Drawing.Common' and '%(_RestoredPackageFile.Path)' == 'LICENSE.TXT'">
+        <NoticeName>SystemDrawingCommon-LICENSE.txt</NoticeName>
+      </_TransitiveNotice>
+      <_TransitiveNotice Include="@(_RestoredPackageFile->'%(ResolvedPath)')"
+        Condition="'%(_RestoredPackageFile.NuGetPackageId)' == 'System.Drawing.Common' and '%(_RestoredPackageFile.Path)' == 'THIRD-PARTY-NOTICES.TXT'">
+        <NoticeName>SystemDrawingCommon-THIRD-PARTY-NOTICES.txt</NoticeName>
+      </_TransitiveNotice>
+    </ItemGroup>
+    <ItemGroup>
+      <_MissingTransitiveNotice Include="WebView2-LICENSE.txt;WebView2-NOTICE.txt" />
+      <_MissingTransitiveNotice Include="WindowsAppSDK-ML-license.txt;WindowsAppSDK-ML-ThirdPartyNotices.txt" />
+      <_MissingTransitiveNotice Include="WindowsAppSDK-Widgets-license.txt" />
+      <_MissingTransitiveNotice Include="SystemDrawingCommon-LICENSE.txt;SystemDrawingCommon-THIRD-PARTY-NOTICES.txt" />
+      <_MissingTransitiveNotice Remove="@(_TransitiveNotice->'%(NoticeName)')" />
+    </ItemGroup>
+    <Error Condition="'@(_MissingTransitiveNotice)' != ''"
+           Text="Could not resolve required transitive notices from '$(ProjectAssetsFile)': @(_MissingTransitiveNotice)" />
+    <Error Condition="!Exists('%(_TransitiveNotice.Identity)')"
+           Text="Resolved transitive notice '%(_TransitiveNotice.Identity)' does not exist." />
+    <ItemGroup>
+      <Content Include="@(_TransitiveNotice)" Link="Licenses\%(_TransitiveNotice.NoticeName)"
+               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 
   <!-- C++ copies this DLL from the native targets. The managed SDK does not,
        and MakeAppx requires the manifest Path to exist at the package root.

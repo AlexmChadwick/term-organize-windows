@@ -141,12 +141,7 @@ public sealed class DegreePage : UserControl
         if (Chrome.StyleOf("AccentButtonStyle") is Style accent) create.Style = accent;
         create.Click += (_, _) =>
         {
-            _session.Store.AddDegreePlan(new DegreePlan
-            {
-                Name = "Degree Plan",
-                CreatedAt = DateTimeOffset.UtcNow,
-                UpdatedAt = DateTimeOffset.UtcNow,
-            });
+            if (!_session.TrySave(store => store.AddDegreePlan(new DegreePlan { Name = "Degree Plan" }))) return;
             Reload();
         };
         var import = new Button { Content = "Import degree audit\u2026", HorizontalAlignment = HorizontalAlignment.Center };
@@ -174,9 +169,9 @@ public sealed class DegreePage : UserControl
         _host.Children.Add(_split);
     }
 
-    private void ShowPlan()
+    internal void ShowPlan()
     {
-        _plan = (_plans.SelectedItem as PlanChoice)?.Plan;
+        _plan = _plans.SelectedItem is PlanChoice choice ? _session.Store.DegreePlan(choice.Plan.Id) : null;
         _terms.Children.Clear();
         if (_plan is null) return;
         var cached = OfferingHistoryBuilder.TryLoad(HistoryPath, _plan.AllCourseKeys());
@@ -251,7 +246,7 @@ public sealed class DegreePage : UserControl
                 var captured = suggestion;
                 apply.Click += (_, _) =>
                 {
-                    _session.Store.UpdateDegreePlan(_plan.Id, plan => DegreePlanReordering.Apply(captured, plan));
+                    if (!_session.TryUpdateDegreePlan(_plan.Id, plan => DegreePlanReordering.Apply(captured, plan))) return;
                     ShowPlan();
                 };
                 row.Children.Add(apply);
@@ -276,7 +271,7 @@ public sealed class DegreePage : UserControl
         remove.Click += (_, _) =>
         {
             if (_plan is null) return;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan => DegreePlanEditing.RemoveTerm(termId, plan));
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan => DegreePlanEditing.RemoveTerm(termId, plan))) return;
             ShowPlan();
         };
         block.Children.Add(remove);
@@ -329,7 +324,7 @@ public sealed class DegreePage : UserControl
             mark.Click += (_, _) =>
             {
                 if (_plan is null) return;
-                _session.Store.UpdateDegreePlan(_plan.Id, plan => DegreePlanEditing.MarkCompleted(id, plan));
+                if (!_session.TryUpdateDegreePlan(_plan.Id, plan => DegreePlanEditing.MarkCompleted(id, plan))) return;
                 ShowPlan();
             };
             buttons.Children.Add(mark);
@@ -338,11 +333,11 @@ public sealed class DegreePage : UserControl
         remove.Click += (_, _) =>
         {
             if (_plan is null) return;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan =>
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan =>
             {
                 if (completed) DegreePlanEditing.RemoveCompletedCourse(id, plan);
                 else DegreePlanEditing.RemovePlannedCourse(id, plan);
-            });
+            })) return;
             ShowPlan();
         };
         buttons.Children.Add(remove);
@@ -354,7 +349,7 @@ public sealed class DegreePage : UserControl
             save.Click += (_, _) =>
             {
                 if (_plan is null || CourseKey.Parse(counts.Text) is not CourseKey countsAs) return;
-                DegreeEquivalenceEditing.Declare(_session.Store, _plan.Id, key, countsAs, "Renumbered");
+                if (!_session.TrySave(store => DegreeEquivalenceEditing.Declare(store, _plan.Id, key, countsAs, "Renumbered"))) return;
                 ShowPlan();
             };
             var pair = new WrapLayout { Spacing = 8 };
@@ -382,18 +377,18 @@ public sealed class DegreePage : UserControl
                 ? $"{line}  {course.Title}  ({next:0.#})"
                 : $"{line}  {course.Title}  ({next:0.#})  CRN {pin}";
             updating = false;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan =>
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan =>
             {
                 var row = plan.Completed.Concat(plan.Terms.SelectMany(term => term.Courses)).FirstOrDefault(item => item.Id == id);
                 if (row is not null) row.Credits = next;
-            });
+            })) return;
             foreach (var schedule in _session.Store.Plans.Where(item => item.Courses.Any(row => row.DegreeRowId == id)).ToList())
             {
-                _session.Store.UpdatePlan(schedule.Id, plan =>
+                if (!_session.TryUpdatePlan(schedule.Id, plan =>
                 {
                     var row = plan.Courses.FirstOrDefault(item => item.DegreeRowId == id);
                     if (row is not null) row.Credits = next;
-                });
+                })) return;
             }
         };
         return box;
@@ -435,13 +430,13 @@ public sealed class DegreePage : UserControl
             var credits = listedCourse?.StartingCredits ?? 4;
             var added = false;
             string? note = null;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan =>
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan =>
             {
                 var destination = plan.Terms.FirstOrDefault(item => item.Id == choice.Term.Id);
                 if (destination is not null)
                     note = DegreePlanAnalysis.AddRepeatNote(plan, key, destination);
                 added = DegreePlanEditing.Add(new DegreePlanCourse(key, title, credits), choice.Term.Id, plan);
-            });
+            })) return;
             if (!added) _window.SetStatus($"{key} was not added. That semester is not on this plan.");
             else if (note is not null) _window.SetStatus(note);
             ShowPlan();
@@ -463,8 +458,8 @@ public sealed class DegreePage : UserControl
         button.Click += (_, _) =>
         {
             if (_plan is null || season.SelectedItem is not SeasonChoice choice || double.IsNaN(year.Value)) return;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan =>
-                DegreePlanEditing.AddTerm(new DegreePlanTerm { Season = choice.Season, Year = (int)year.Value }, plan));
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan =>
+                DegreePlanEditing.AddTerm(new DegreePlanTerm { Season = choice.Season, Year = (int)year.Value }, plan))) return;
             ShowPlan();
         };
         var row = new WrapLayout { Spacing = 8 };
@@ -534,10 +529,12 @@ public sealed class DegreePage : UserControl
             _window.SetStatus($"This plan has no {_session.Term.Name} semester to fill.");
             return;
         }
-        var schedule = _session.Store.PrimaryPlan(_session.Term.Code) ?? _session.Store.CreatePlan(_plan.Name, _session.Term.Code);
+        var term = _session.Term.Code;
+        var schedule = _session.Store.PrimaryPlan(term);
+        if (schedule is null && !_session.TrySave(store => schedule = store.CreatePlan(_plan.Name, term))) return;
         var added = 0;
         var pins = 0;
-        _session.Store.UpdatePlan(schedule.Id, plan => (added, pins) = DegreePlanSchedule.SyncRows(plan, match.Courses));
+        if (!_session.TryUpdatePlan(schedule!.Id, plan => (added, pins) = DegreePlanSchedule.SyncRows(plan, match.Courses))) return;
         _window.SetStatus(added == 0 && pins == 0
             ? "Those courses are already on the schedule."
             : pins > 0 && added == 0
@@ -563,7 +560,7 @@ public sealed class DegreePage : UserControl
             const string prefix = "termorganize-course:";
             if (!text.StartsWith(prefix, StringComparison.Ordinal)) return;
             if (!Guid.TryParse(text[prefix.Length..], out var courseId)) return;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan => DegreePlanEditing.Move(courseId, termId, position, plan));
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan => DegreePlanEditing.Move(courseId, termId, position, plan))) return;
             ShowPlan();
         }
         finally

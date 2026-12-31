@@ -124,7 +124,7 @@ public sealed class SchedulesPage : UserControl
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         var preferences = survey.Read();
-        _session.Store.UpdatePlan(_plan.Id, plan => plan.Preferences = preferences.IsDefault ? null : preferences);
+        if (!_session.TryUpdatePlan(_plan.Id, plan => plan.Preferences = preferences.IsDefault ? null : preferences)) return;
         ShowPlan();
     }
 
@@ -146,7 +146,7 @@ public sealed class SchedulesPage : UserControl
         void Save()
         {
             if (_filling || _plan is null) return;
-            _session.Store.UpdatePlan(_plan.Id, plan =>
+            _session.TryUpdatePlan(_plan.Id, plan =>
             {
                 plan.Filters.HideFullSections = full.IsChecked == true;
                 plan.Filters.IncludeHonors = honors.IsChecked == true;
@@ -182,18 +182,23 @@ public sealed class SchedulesPage : UserControl
         foreach (var plan in _session.Store.PlansIn(term))
             _plans.Items.Add(new PlanChoice(plan));
         if (_plans.Items.Count == 0)
-            _plans.Items.Add(new PlanChoice(_session.Store.CreatePlan("Schedule", term)));
-        _plans.SelectedIndex = 0;
+            _session.TrySave(store => _plans.Items.Add(new PlanChoice(store.CreatePlan("Schedule", term))));
+        if (_plans.Items.Count > 0) _plans.SelectedIndex = 0;
         _filling = false;
         ShowPlan();
     }
 
-    private void ShowPlan()
+    internal void ShowPlan()
     {
         _plan = _plans.SelectedItem is PlanChoice choice ? _session.Store.Plan(choice.Plan.Id) : null;
         _courses.Children.Clear();
         _results.Children.Clear();
-        if (_plan is null || _session.Index is null)
+        if (_plan is null)
+        {
+            _courses.Children.Add(Button("Retry creating schedule", (_, _) => ReloadPlans()));
+            return;
+        }
+        if (_session.Index is null)
         {
             _courses.Children.Add(Chrome.Body(_session.Error ?? "The catalog is still loading."));
             return;
@@ -247,7 +252,7 @@ public sealed class SchedulesPage : UserControl
         var key = course.Key;
         var rowId = course.RowId;
         var planId = _plan!.Id;
-        void EditRow(Action<PlanCourse> edit) => _session.Store.UpdatePlan(planId, plan =>
+        void EditRow(Action<PlanCourse> edit) => _session.TryUpdatePlan(planId, plan =>
         {
             if (plan.CourseRow(rowId) is PlanCourse row) edit(row);
         });
@@ -265,7 +270,7 @@ public sealed class SchedulesPage : UserControl
         var remove = new Button { Content = "Remove" };
         remove.Click += (_, _) =>
         {
-            _session.Store.RemoveCourseRow(rowId, planId, index.Sections(key).Select(section => section.Crn));
+            if (!_session.TrySave(store => store.RemoveCourseRow(rowId, planId, index.Sections(key).Select(section => section.Crn)))) return;
             ShowPlan();
         };
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -299,7 +304,7 @@ public sealed class SchedulesPage : UserControl
             };
             void SelectSection(bool selected)
             {
-                _session.Store.UpdatePlan(planId, plan => PlanEditing.SetRowSection(rowId, crn, crns, plan, selected, topics));
+                if (!_session.TryUpdatePlan(planId, plan => PlanEditing.SetRowSection(rowId, crn, crns, plan, selected, topics))) return;
                 ShowPlan();
             }
             onCalendar.Checked += (_, _) => SelectSection(true);
@@ -340,21 +345,21 @@ public sealed class SchedulesPage : UserControl
             box.Header = VariableCredits.Caption(next, span);
             updating = false;
             Guid? degreeRowId = null;
-            _session.Store.UpdatePlan(planId, plan =>
+            if (!_session.TryUpdatePlan(planId, plan =>
             {
                 if (plan.CourseRow(scheduleRowId) is not PlanCourse row) return;
                 row.Credits = next;
                 degreeRowId = row.DegreeRowId;
-            });
+            })) return;
             if (degreeRowId is not Guid rowId) return;
             foreach (var degree in _session.Store.DegreePlans.ToList())
             {
                 if (degree.Terms.SelectMany(term => term.Courses).All(item => item.Id != rowId)) continue;
-                _session.Store.UpdateDegreePlan(degree.Id, plan =>
+                if (!_session.TryUpdateDegreePlan(degree.Id, plan =>
                 {
                     var match = plan.Terms.SelectMany(term => term.Courses).FirstOrDefault(item => item.Id == rowId);
                     if (match is not null) match.Credits = next;
-                });
+                })) return;
                 break;
             }
         };
@@ -404,7 +409,7 @@ public sealed class SchedulesPage : UserControl
             var crns = schedule.Crns.ToList();
             use.Click += (_, _) =>
             {
-                _session.Store.UpdatePlan(_plan.Id, plan => PlanEditing.ApplyGeneratedSchedule(crns, index, plan));
+                if (!_session.TryUpdatePlan(_plan.Id, plan => PlanEditing.ApplyGeneratedSchedule(crns, index, plan))) return;
                 _window.RefreshUpNext();
                 ShowPlan();
             };
@@ -414,7 +419,7 @@ public sealed class SchedulesPage : UserControl
         if (applyFirst && result.Schedules.Count > 0)
         {
             var crns = result.Schedules[0].Crns.ToList();
-            _session.Store.UpdatePlan(_plan.Id, plan => PlanEditing.ApplyGeneratedSchedule(crns, index, plan));
+            if (!_session.TryUpdatePlan(_plan.Id, plan => PlanEditing.ApplyGeneratedSchedule(crns, index, plan))) return;
             var selected = SelectedSections().ToList();
             _week.ShowSections(selected, section => (_plan.PinnedRow(section.Crn) ?? _plan.Course(section.CourseKey))?.ColorIndex ?? 0, _session.Store.Preferences.CalendarStartHour, _session.Store.Preferences.CalendarEndHour, _session.Store.Preferences.ShowWeekends);
         }

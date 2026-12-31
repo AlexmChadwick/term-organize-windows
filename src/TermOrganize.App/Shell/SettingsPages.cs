@@ -127,7 +127,7 @@ public sealed class SettingsPage : UserControl
         export.Click += (_, _) =>
         {
             var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "term-organize-data.json");
-            session.Store.ExportTo(path);
+            if (!session.TrySave(store => store.ExportTo(path))) return;
             window.SetStatus("Exported your data to " + path);
         };
         var import = new Button { Content = "Import data\u2026" };
@@ -149,18 +149,12 @@ public sealed class SettingsPage : UserControl
         _filling = false;
     }
 
-    private void SavePrefs(Action<AppPreferences> change)
-    {
-        var prefs = _session.Store.Preferences;
-        change(prefs);
-        _session.Store.ReplacePreferences(prefs);
-    }
+    private bool SavePrefs(Action<AppPreferences> change) =>
+        !_filling && _session.TrySave(store => store.UpdatePreferences(change));
 
     private void SaveSeat(Action<AppPreferences> change)
     {
-        if (_filling) return;
-        SavePrefs(change);
-        PlatformServices.ApplyBackground(_session);
+        if (SavePrefs(change)) PlatformServices.ApplyBackground(_session);
     }
 
     private static void SelectMinutes(ComboBox box, int minutes)
@@ -201,7 +195,7 @@ public sealed class SettingsPage : UserControl
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
         var file = await picker.PickSingleFileAsync();
         if (file is null) return;
-        _session.Store.ImportReplacing(file.Path);
+        if (!_session.TrySave(store => store.ImportReplacing(file.Path))) return;
         _window.SetStatus("Imported " + file.Name);
     }
 

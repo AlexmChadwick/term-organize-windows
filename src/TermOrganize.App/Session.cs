@@ -18,6 +18,9 @@ public sealed class AppSession
     public string? Warning => _catalogs.Warning;
     public IReadOnlyList<Term> KnownTerms { get; private set; } = [];
     public event Action? Changed;
+    public event Action? SaveStatusChanged;
+    public string? SaveWarning { get; private set; }
+    private string? _failedSave;
     /// <summary>Increments when UserData.json is reloaded after another process writes it.</summary>
     public int ExternalDataRevision { get; private set; }
 
@@ -56,6 +59,39 @@ public sealed class AppSession
 
     public void RememberTerms(IReadOnlyList<Term> terms) => KnownTerms = terms;
 
+    // Storage errors belong in the status line, including errors during a
+    // catalog load. An unrelated automatic save must not clear the warning.
+    internal bool TrySave(Action<UserDataStore> edit, string subject = "your changes")
+    {
+        try
+        {
+            edit(Store);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _failedSave = subject;
+            SaveWarning = $"Could not save {subject}. {ex.Message}";
+            SaveStatusChanged?.Invoke();
+            return false;
+        }
+        if (_failedSave == subject)
+        {
+            _failedSave = null;
+            SaveWarning = null;
+            SaveStatusChanged?.Invoke();
+        }
+        return true;
+    }
+
+    internal bool TryUpdatePlan(Guid id, Action<SchedulePlan> change) =>
+        TrySave(store => store.UpdatePlan(id, change));
+
+    internal bool TryUpdateDegreePlan(Guid id, Action<DegreePlan> change) =>
+        TrySave(store => store.UpdateDegreePlan(id, change));
+
+    internal void RecordView(CourseKey key, string termCode) =>
+        TrySave(store => store.RecordView(key, termCode), "recent courses");
+
     internal async Task OpenWatchAsync(WatchItem item, Func<string, Task<bool>> selectTerm, Action open)
     {
         if (!_catalogs.IsSelected(item.TermCode) && !await selectTerm(item.TermCode)) return;
@@ -71,10 +107,7 @@ public sealed class AppSession
     {
         var selection = _catalogs.Begin(term.Code);
         if (!force && Store.Preferences.SelectedTermCode != term.Code)
-        {
-            Store.Preferences.SelectedTermCode = term.Code;
-            Store.ReplacePreferences(Store.Preferences);
-        }
+            TrySave(store => store.UpdatePreferences(p => p.SelectedTermCode = term.Code), "the selected term");
         if (!force && _catalogs.IndexFor(term.Code) is CatalogIndex loaded) return Publish(selection, loaded);
         if (!force)
         {
@@ -168,12 +201,12 @@ public sealed class AppSession
 
     private void ClampCredits()
     {
-        VariableCredits.ClampStored(Store, key =>
+        TrySave(store => VariableCredits.ClampStored(store, key =>
         {
             if (Index?.Course(key) is Course current) return current;
             foreach (var index in IndexesNewestFirst())
                 if (index.Course(key) is Course course) return course;
             return null;
-        });
+        }), "updated credits");
     }
 }

@@ -55,7 +55,7 @@ internal static class CourseDetail
             _ = LoadMissingCourseAsync(host, session, key, index, inWindow);
             return;
         }
-        session.Store.RecordView(key, index.Term.Code);
+        session.RecordView(key, index.Term.Code);
         var stats = index.Stats(key);
         var header = new StackPanel { Spacing = 8 };
         header.Children.Add(Chrome.Heading($"{course.Code}  {course.Title}"));
@@ -76,15 +76,15 @@ internal static class CourseDetail
         var save = new Button { Content = session.Store.IsSaved(key, index.Term.Code) ? "Saved" : "Save" };
         save.Click += (_, _) =>
         {
-            session.Store.ToggleSaved(key, index.Term.Code);
+            session.TrySave(store => store.ToggleSaved(key, index.Term.Code));
             save.Content = session.Store.IsSaved(key, index.Term.Code) ? "Saved" : "Save";
         };
         var add = new Button { Content = "Add to schedule" };
-        add.Click += (_, _) =>
+        add.Click += (_, _) => session.TrySave(store =>
         {
-            var plan = session.Store.PrimaryPlan(index.Term.Code) ?? session.Store.CreatePlan("Schedule", index.Term.Code);
-            session.Store.AddCourse(key, plan.Id, credits: course.IsVariableCredit ? course.StartingCredits : null);
-        };
+            var plan = store.PrimaryPlan(index.Term.Code) ?? store.CreatePlan("Schedule", index.Term.Code);
+            store.AddCourse(key, plan.Id, credits: course.IsVariableCredit ? course.StartingCredits : null);
+        });
         var refresh = new Button { Content = "Refresh seats" };
         refresh.Click += async (_, _) => await RefreshAsync(host, session, course, index.Term.Code, inWindow);
         actions.Children.Add(save);
@@ -461,12 +461,7 @@ internal static class CourseDetail
         var watch = new Button { Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats", HorizontalAlignment = HorizontalAlignment.Left };
         watch.Click += (_, _) =>
         {
-            try { session.Store.ToggleWatch(section, title, term); }
-            catch (IOException ex)
-            {
-                App.Window?.SetStatus(ex.Message);
-                return;
-            }
+            session.TrySave(store => store.ToggleWatch(section, title, term));
             watch.Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats";
         };
         panel.Children.Add(watch);

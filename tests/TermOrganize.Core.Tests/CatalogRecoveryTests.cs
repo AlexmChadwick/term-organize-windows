@@ -65,6 +65,81 @@ public sealed class CatalogRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task AContendedPreferenceSaveStillSwitchesTheDisplayedTerm()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (term, _, _) => Task.FromResult(Snapshot(term.Code, "10001")));
+        var previous = Snapshot("202730", "20001");
+        TermCatalogCache.Save(previous);
+        Assert.True(await session.SelectAsync(previous.Term));
+        var next = new Term(Code, "Summer");
+        using (new FileStream(store.FilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            Assert.True(await session.SelectAsync(next));
+
+        Assert.Equal(Code, session.Index!.Term.Code);
+        Assert.Null(session.Error);
+        Assert.Contains("selected term", session.SaveWarning);
+        Assert.Equal(previous.Term.Code, store.Preferences.SelectedTermCode);
+        Assert.Equal(previous.Term.Code, new UserDataStore(store.FilePath).Preferences.SelectedTermCode);
+        Assert.True(await session.SelectAsync(next));
+        Assert.Equal(Code, new UserDataStore(store.FilePath).Preferences.SelectedTermCode);
+        Assert.Null(session.SaveWarning);
+    }
+
+    [Fact]
+    public async Task AFailedCreditClampDoesNotTurnADownloadIntoACatalogFailure()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var schedule = store.CreatePlan("Week", Code);
+        store.AddCourse(Cs3000, schedule.Id, credits: 6);
+        var catalog = Snapshot(Code, "10001");
+        catalog.Courses.Add(new Course { Subject = "CS", Number = "3000", MinCredits = 1, MaxCredits = 4 });
+        var session = new AppSession(store, (_, _, _) => Task.FromResult(catalog));
+        Directory.CreateDirectory(store.FilePath + ".tmp");
+        Assert.True(await session.SelectAsync(catalog.Term, force: true));
+        Assert.Null(session.Error);
+        Assert.Null(session.Warning);
+        Assert.Contains("credits", session.SaveWarning);
+        Assert.Equal(Code, session.Index!.Term.Code);
+        Assert.Equal(6, store.Plan(schedule.Id)!.Course(Cs3000)!.Credits);
+        Assert.Equal(6, new UserDataStore(store.FilePath).Plan(schedule.Id)!.Course(Cs3000)!.Credits);
+    }
+
+    [Fact]
+    public async Task OpeningACourseReportsAFailedRecentViewAndContinues()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => Task.FromResult(Snapshot(Code, "10001")));
+        Assert.True(await session.SelectAsync(new Term(Code, "Summer")));
+        var messages = new List<string?>();
+        session.SaveStatusChanged += () => messages.Add(session.SaveWarning);
+        File.SetAttributes(store.FilePath, FileAttributes.ReadOnly);
+        var opened = false;
+        try
+        {
+            await session.OpenWatchAsync(new WatchItem { TermCode = Code, CourseKey = Cs3000 },
+                _ => Task.FromResult(false), () =>
+                {
+                    session.RecordView(Cs3000, Code);
+                    opened = true;
+                });
+            Assert.True(opened);
+            Assert.Contains("recent courses", Assert.Single(messages));
+            Assert.Empty(store.Recents);
+            Assert.False(session.TrySave(data => data.ToggleSaved(Cs3000, Code)));
+            Assert.Contains("read-only", messages.Last());
+            Assert.False(store.IsSaved(Cs3000, Code));
+        }
+        finally
+        {
+            File.SetAttributes(store.FilePath, FileAttributes.Normal);
+        }
+        Assert.True(session.TrySave(data => data.ToggleSaved(Cs3000, Code)));
+        Assert.True(new UserDataStore(store.FilePath).IsSaved(Cs3000, Code));
+        Assert.Null(messages.Last());
+    }
+
+    [Fact]
     public async Task OlderDownloadOfTheSameTermCannotReplaceTheIndexLookupOrCache()
     {
         var older = new TaskCompletionSource<TermCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);

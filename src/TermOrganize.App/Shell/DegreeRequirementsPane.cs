@@ -202,14 +202,14 @@ internal sealed class DegreeRequirementsPane : UserControl
                 ShowFailure("That program page didn\u2019t include a requirements list.");
                 return;
             }
-            _session.Store.UpdateDegreePlan(_plan.Id, stored =>
+            if (!_session.TryUpdateDegreePlan(_plan.Id, stored =>
             {
                 if (stored.Program is null || stored.Program == stored.CatalogProgramTitle)
                     stored.Program = program.Program.TitleWithoutCampus;
                 stored.CatalogYear = year.Year.StartYear;
                 stored.CatalogProgramPath = program.Program.Path;
                 stored.CatalogProgramTitle = program.Program.Title;
-            });
+            })) return;
             _requirements = requirements;
             PaintAudit();
             _ = LoadAttributesAsync(_generation);
@@ -306,7 +306,7 @@ internal sealed class DegreeRequirementsPane : UserControl
         concentration.SelectionChanged += (_, _) =>
         {
             if (_filling || _plan is null || concentration.SelectedItem is not ConcentrationChoice choice) return;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan => plan.ConcentrationID = choice.Id);
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan => plan.ConcentrationID = choice.Id)) return;
             PaintAudit();
         };
         filter.SelectionChanged += (_, _) =>
@@ -331,14 +331,14 @@ internal sealed class DegreeRequirementsPane : UserControl
         if (_plan is null || _editions is null) return;
         var requirements = await ProgramCatalogClient.RequirementsAsync(_editions, year, program);
         if (requirements is null) return;
-        _session.Store.UpdateDegreePlan(_plan.Id, stored =>
+        if (!_session.TryUpdateDegreePlan(_plan.Id, stored =>
         {
             stored.CatalogYear = year.StartYear;
             stored.CatalogProgramPath = program.Path;
             stored.CatalogProgramTitle = program.Title;
             if (stored.Program is null || stored.Program == stored.CatalogProgramTitle) stored.Program = program.TitleWithoutCampus;
             stored.ConcentrationID = null;
-        });
+        })) return;
         _requirements = requirements;
         PaintAudit();
         _ = LoadAttributesAsync(_generation);
@@ -430,12 +430,12 @@ internal sealed class DegreeRequirementsPane : UserControl
         var term = targets[0];
         var added = false;
         string? note = null;
-        _session.Store.UpdateDegreePlan(_plan.Id, plan =>
+        if (!_session.TryUpdateDegreePlan(_plan.Id, plan =>
         {
             var destination = plan.Terms.FirstOrDefault(item => item.Season == term.Season && item.Year == term.Year) ?? term;
             note = DegreePlanAnalysis.AddRepeatNote(plan, key, destination);
             added = DegreePlanEditing.AddCourse(new DegreePlanCourse(key, title, credits), destination, plan);
-        });
+        })) return;
         _window.SetStatus(!added
             ? $"{key} was not added. That semester is not on this plan."
             : note ?? $"Added {key} to {term.Name}.");
@@ -562,7 +562,7 @@ internal sealed class DegreeRequirementsPane : UserControl
             selectedCourse?.RowId);
         if (change is null) return;
         var substitution = DegreeSubstitutionEditing.Substitution(request, change, note.Text, approved.Date);
-        _session.Store.UpdateDegreePlan(_plan.Id, stored => DegreeSubstitutionEditing.Store(substitution, stored));
+        if (!_session.TryUpdateDegreePlan(_plan.Id, stored => DegreeSubstitutionEditing.Store(substitution, stored))) return;
         PaintAudit();
     }
 
@@ -581,7 +581,7 @@ internal sealed class DegreeRequirementsPane : UserControl
             {
                 if (_plan is null) return;
                 var floor = (int)box.Value;
-                _session.Store.UpdateDegreePlan(_plan.Id, plan => plan.SetCourseNumbers(captured.ToLimit(floor), question.Id));
+                if (!_session.TryUpdateDegreePlan(_plan.Id, plan => plan.SetCourseNumbers(captured.ToLimit(floor), question.Id))) return;
                 PaintAudit();
             };
             panel.Children.Add(button);
@@ -609,7 +609,7 @@ internal sealed class DegreeRequirementsPane : UserControl
         button.Click += (_, _) =>
         {
             if (_plan is null) return;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan => DegreeSubstitutionEditing.ConvertToEquivalence(renumbering.Substitution, _requirements, plan));
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan => DegreeSubstitutionEditing.ConvertToEquivalence(renumbering.Substitution, _requirements, plan))) return;
             PaintAudit();
         };
         panel.Children.Add(button);
@@ -631,7 +631,7 @@ internal sealed class DegreeRequirementsPane : UserControl
             var id = substitution.Id;
             delete.Click += (_, _) =>
             {
-                _session.Store.UpdateDegreePlan(plan.Id, stored => stored.Substitutions.RemoveAll(item => item.Id == id));
+                if (!_session.TryUpdateDegreePlan(plan.Id, stored => stored.Substitutions.RemoveAll(item => item.Id == id))) return;
                 PaintAudit();
             };
             buttons.Children.Add(delete);

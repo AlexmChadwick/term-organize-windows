@@ -31,6 +31,7 @@ public sealed partial class MainWindow : Window
     private CatalogIndex? _shownIndex;
     private string? _shownError;
     private int _shownDataRevision;
+    private string _status = "";
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
     private TaskbarIcon? _tray;
@@ -69,7 +70,8 @@ public sealed partial class MainWindow : Window
             args.Cancel = true;
             AppWindow.Hide();
         };
-        Disclaimer.Text = LegalText.UnofficialNotice + "  Course information is © Northeastern University.";
+        App.Session.SaveStatusChanged += () => DispatcherQueue.TryEnqueue(RefreshSaveStatus);
+        SetStatus("");
         App.Session.Changed += () => DispatcherQueue.TryEnqueue(RefreshChrome);
         ApplySavedTheme();
         WireKeys();
@@ -149,10 +151,29 @@ public sealed partial class MainWindow : Window
 
     public void SetUpNext(string text) => _upNext.Text = text;
 
-    public void SetStatus(string text) =>
+    public void SetStatus(string text)
+    {
+        _status = text;
+        // Download progress and completion must not erase a failed preference save.
+        var warning = App.Session.SaveWarning;
+        if (warning is not null) text = (warning + "  " + text).TrimEnd();
         Disclaimer.Text = string.IsNullOrWhiteSpace(text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
             : text + "  " + LegalText.UnofficialNotice;
+    }
+
+    private void RefreshSaveStatus()
+    {
+        SetStatus(_status);
+        if (App.Session.SaveWarning is null) return;
+        // A rollback replaces the edited rows. Rebind controls to the restored data.
+        switch (Host.Children.FirstOrDefault())
+        {
+            case SchedulesPage schedules: schedules.ShowPlan(); break;
+            case DegreePage degree: degree.ShowPlan(); break;
+            case SettingsPage: Show("settings"); break;
+        }
+    }
 
     private void Show(string tag)
     {
@@ -538,13 +559,13 @@ public sealed partial class MainWindow : Window
     private void NewSchedule()
     {
         var term = App.Session.Term?.Code ?? BundledCatalog.DefaultTerm;
-        App.Session.Store.CreatePlan("Schedule", term);
+        if (!App.Session.TrySave(store => store.CreatePlan("Schedule", term))) return;
         Select("schedules");
     }
 
     private void NewDegree()
     {
-        App.Session.Store.AddDegreePlan(new DegreePlan { Name = "Degree Plan", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+        if (!App.Session.TrySave(store => store.AddDegreePlan(new DegreePlan { Name = "Degree Plan" }))) return;
         Select("degree");
     }
 
@@ -563,7 +584,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var result = DegreePlanImporter.Import(path);
-            App.Session.Store.AddDegreePlan(result.Plan);
+            if (!App.Session.TrySave(store => store.AddDegreePlan(result.Plan))) return;
             Select("degree");
         }
         catch (Exception ex)
@@ -581,7 +602,7 @@ public sealed partial class MainWindow : Window
         else
         {
             var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "term-organize-data.json");
-            App.Session.Store.ExportTo(path);
+            if (!App.Session.TrySave(store => store.ExportTo(path))) return;
             SetStatus("Exported your data to " + path);
         }
     }
@@ -933,11 +954,12 @@ public sealed partial class MainWindow : Window
             _welcomeOpen = false;
             return;
         }
-        var prefs = App.Session.Store.Preferences;
-        prefs.HasCompletedOnboarding = true;
-        if (campus?.SelectedItem is string chosen && chosen != "No preference")
-            prefs.PreferredCampus = chosen;
-        App.Session.Store.ReplacePreferences(prefs);
+        App.Session.TrySave(store => store.UpdatePreferences(prefs =>
+        {
+            prefs.HasCompletedOnboarding = true;
+            if (campus?.SelectedItem is string chosen && chosen != "No preference")
+                prefs.PreferredCampus = chosen;
+        }));
     }
 
     private static ScrollViewer WelcomeScroll(StackPanel panel)

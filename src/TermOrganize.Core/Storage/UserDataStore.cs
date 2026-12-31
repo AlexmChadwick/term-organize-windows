@@ -113,11 +113,9 @@ public sealed class UserDataStore
         DegreePlans = DegreePlans,
     };
 
-    public void ReplacePreferences(AppPreferences preferences)
-    {
-        Preferences = preferences;
-        Save();
-    }
+    public void ReplacePreferences(AppPreferences preferences) => Edit(() => Preferences = preferences);
+
+    public void UpdatePreferences(Action<AppPreferences> change) => Edit(() => change(Preferences));
 
     public List<SavedCourse> SavedCourses(string termCode) =>
         Saved.Where(s => s.TermCode == termCode).OrderByDescending(s => s.SavedAt).ToList();
@@ -125,45 +123,37 @@ public sealed class UserDataStore
     public bool IsSaved(CourseKey key, string termCode) =>
         Saved.Any(s => s.Key == key && s.TermCode == termCode);
 
-    public void ToggleSaved(CourseKey key, string termCode)
+    public void ToggleSaved(CourseKey key, string termCode) => Edit(() =>
     {
         var index = Saved.FindIndex(s => s.Key == key && s.TermCode == termCode);
         if (index >= 0) Saved.RemoveAt(index);
         else Saved.Insert(0, new SavedCourse { TermCode = termCode, Key = key, SavedAt = DateTimeOffset.UtcNow });
-        Save();
-    }
+    });
 
     public List<RecentCourse> RecentsIn(string termCode) => Recents.Where(r => r.TermCode == termCode).ToList();
 
-    public void RecordView(CourseKey key, string termCode)
+    public void RecordView(CourseKey key, string termCode) => Edit(() =>
     {
         Recents.RemoveAll(r => r.Key == key && r.TermCode == termCode);
         Recents.Insert(0, new RecentCourse { TermCode = termCode, Key = key, ViewedAt = DateTimeOffset.UtcNow });
         if (Recents.Count > 30) Recents.RemoveRange(30, Recents.Count - 30);
-        Save();
-    }
+    });
 
-    public void ClearRecents()
-    {
-        Recents.Clear();
-        Save();
-    }
+    public void ClearRecents() => Edit(() => Recents.Clear());
 
     public void RecordSearch(string text)
     {
         var trimmed = text.Trim();
         if (trimmed.Length < 2) return;
-        SearchHistory.RemoveAll(s => s.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
-        SearchHistory.Insert(0, trimmed);
-        if (SearchHistory.Count > 12) SearchHistory.RemoveRange(12, SearchHistory.Count - 12);
-        Save();
+        Edit(() =>
+        {
+            SearchHistory.RemoveAll(s => s.Equals(trimmed, StringComparison.OrdinalIgnoreCase));
+            SearchHistory.Insert(0, trimmed);
+            if (SearchHistory.Count > 12) SearchHistory.RemoveRange(12, SearchHistory.Count - 12);
+        });
     }
 
-    public void ClearSearchHistory()
-    {
-        SearchHistory.Clear();
-        Save();
-    }
+    public void ClearSearchHistory() => Edit(() => SearchHistory.Clear());
 
     public List<SchedulePlan> PlansIn(string termCode) =>
         Plans.Where(p => p.TermCode == termCode)
@@ -182,69 +172,74 @@ public sealed class UserDataStore
         {
             Name = name,
             TermCode = termCode,
-            IsPrimary = !Plans.Any(p => p.TermCode == termCode),
             CreatedAt = DateTimeOffset.UtcNow,
             UpdatedAt = DateTimeOffset.UtcNow,
         };
-        Plans.Add(plan);
-        PlansChanged();
+        Edit(() =>
+        {
+            plan.IsPrimary = !Plans.Any(p => p.TermCode == termCode);
+            Plans.Add(plan);
+        }, plansChanged: true);
         return plan;
     }
 
-    public void Update(SchedulePlan plan)
+    public void Update(SchedulePlan plan) => EditIfChanged(() =>
     {
         var index = Plans.FindIndex(p => p.Id == plan.Id);
-        if (index < 0) return;
+        if (index < 0) return false;
         plan.UpdatedAt = DateTimeOffset.UtcNow;
         Plans[index] = plan;
-        PlansChanged();
-    }
+        return true;
+    }, plansChanged: true);
 
-    public void UpdatePlan(Guid id, Action<SchedulePlan> change)
+    public void UpdatePlan(Guid id, Action<SchedulePlan> change) => EditIfChanged(() =>
     {
         var plan = Plan(id);
-        if (plan is null) return;
+        if (plan is null) return false;
         change(plan);
         plan.UpdatedAt = DateTimeOffset.UtcNow;
-        PlansChanged();
-    }
+        return true;
+    }, plansChanged: true);
 
-    public void DeletePlan(Guid id)
+    public void DeletePlan(Guid id) => EditIfChanged(() =>
     {
         var plan = Plan(id);
-        if (plan is null) return;
+        if (plan is null) return false;
         Plans.RemoveAll(p => p.Id == id);
         if (plan.IsPrimary)
         {
             var next = Plans.FirstOrDefault(p => p.TermCode == plan.TermCode);
             if (next is not null) next.IsPrimary = true;
         }
-        PlansChanged();
-    }
+        return true;
+    }, plansChanged: true);
 
     public SchedulePlan? DuplicatePlan(Guid id)
     {
-        var plan = Plan(id);
-        if (plan is null) return null;
-        var copy = JsonSerializer.Deserialize<SchedulePlan>(JsonSerializer.Serialize(plan, AppJson.UserData), AppJson.UserData)!;
-        copy.Id = Guid.NewGuid();
-        copy.Name = plan.Name + " Copy";
-        copy.IsPrimary = false;
-        copy.CreatedAt = DateTimeOffset.UtcNow;
-        copy.UpdatedAt = DateTimeOffset.UtcNow;
-        Plans.Add(copy);
-        PlansChanged();
+        SchedulePlan? copy = null;
+        EditIfChanged(() =>
+        {
+            if (Plan(id) is not SchedulePlan plan) return false;
+            copy = UserDataMerge.Clone(plan);
+            copy.Id = Guid.NewGuid();
+            copy.Name = plan.Name + " Copy";
+            copy.IsPrimary = false;
+            copy.CreatedAt = DateTimeOffset.UtcNow;
+            copy.UpdatedAt = DateTimeOffset.UtcNow;
+            Plans.Add(copy);
+            return true;
+        }, plansChanged: true);
         return copy;
     }
 
-    public void SetPrimary(Guid id)
+    public void SetPrimary(Guid id) => EditIfChanged(() =>
     {
         var target = Plan(id);
-        if (target is null) return;
+        if (target is null) return false;
         foreach (var plan in Plans.Where(p => p.TermCode == target.TermCode))
             plan.IsPrimary = plan.Id == id;
-        PlansChanged();
-    }
+        return true;
+    }, plansChanged: true);
 
     public bool AddCourse(CourseKey key, Guid planId, bool required = true, double? credits = null)
     {
@@ -282,7 +277,7 @@ public sealed class UserDataStore
 
     public void Watch(CourseSection section, string courseTitle, string termCode)
     {
-        EditWatchlist(() =>
+        EditIfChanged(() =>
         {
             if (IsWatching(section.Crn, termCode)) return false;
             Watchlist.Insert(0, new WatchItem
@@ -302,14 +297,8 @@ public sealed class UserDataStore
         });
     }
 
-    public void Unwatch(string crn, string termCode)
-    {
-        EditWatchlist(() =>
-        {
-            Watchlist.RemoveAll(w => w.Crn == crn && w.TermCode == termCode);
-            return true;
-        });
-    }
+    public void Unwatch(string crn, string termCode) =>
+        Edit(() => Watchlist.RemoveAll(w => w.Crn == crn && w.TermCode == termCode));
 
     public void ToggleWatch(CourseSection section, string courseTitle, string termCode)
     {
@@ -319,7 +308,7 @@ public sealed class UserDataStore
 
     public void UpdateWatchItem(WatchItem item)
     {
-        EditWatchlist(() =>
+        EditIfChanged(() =>
         {
             var index = Watchlist.FindIndex(w => w.Id == item.Id);
             if (index < 0) return false;
@@ -329,7 +318,7 @@ public sealed class UserDataStore
     }
 
     /// <summary>Changes only the alert choice, so a check that finished meanwhile keeps its counts.</summary>
-    public void SetWaitlistAlert(string id, bool enabled) => EditWatchlist(() =>
+    public void SetWaitlistAlert(string id, bool enabled) => EditIfChanged(() =>
     {
         var item = Watchlist.FirstOrDefault(w => w.Id == id);
         if (item is null || item.NotifyOnWaitlist == enabled) return false;
@@ -337,14 +326,7 @@ public sealed class UserDataStore
         return true;
     });
 
-    public void ReplaceWatchlist(IReadOnlyList<WatchItem> items)
-    {
-        EditWatchlist(() =>
-        {
-            Watchlist = items.ToList();
-            return true;
-        });
-    }
+    public void ReplaceWatchlist(IReadOnlyList<WatchItem> items) => Edit(() => Watchlist = items.ToList());
 
     internal List<WatchItem> WatchlistCopy()
     {
@@ -388,26 +370,6 @@ public sealed class UserDataStore
         return outcome;
     }
 
-    private void EditWatchlist(Func<bool> change)
-    {
-        bool merged;
-        lock (_gate)
-        {
-            if (_applyingRemote) return;
-            using var writer = LockFile();
-            var before = WatchlistCopy();
-            if (!change()) return;
-            try { merged = WriteHoldingLock(); }
-            catch
-            {
-                Watchlist = before;
-                throw;
-            }
-        }
-        DidChange?.Invoke();
-        if (merged) ExternalEditApplied?.Invoke();
-    }
-
     public DegreePlan? DegreePlan(Guid id) => DegreePlans.FirstOrDefault(p => p.Id == id);
 
     public DegreePlan? PrimaryDegreePlan =>
@@ -418,39 +380,39 @@ public sealed class UserDataStore
 
     public DegreePlan AddDegreePlan(DegreePlan plan)
     {
-        plan.SortTerms();
-        if (DegreePlans.Count == 0) plan.IsPrimary = true;
-        if (plan.IsPrimary)
-            foreach (var existing in DegreePlans) existing.IsPrimary = false;
-        DegreePlans.Add(plan);
-        Save();
+        Edit(() =>
+        {
+            plan.SortTerms();
+            if (DegreePlans.Count == 0) plan.IsPrimary = true;
+            if (plan.IsPrimary)
+                foreach (var existing in DegreePlans) existing.IsPrimary = false;
+            DegreePlans.Add(plan);
+        });
         return plan;
     }
 
-    public void UpdateDegreePlan(Guid id, Action<DegreePlan> change)
+    public void UpdateDegreePlan(Guid id, Action<DegreePlan> change) => EditIfChanged(() =>
     {
         var plan = DegreePlan(id);
-        if (plan is null) return;
+        if (plan is null) return false;
         change(plan);
         plan.SortTerms();
         plan.UpdatedAt = DateTimeOffset.UtcNow;
-        Save();
-    }
+        return true;
+    });
 
-    public void DeleteDegreePlan(Guid id)
+    public void DeleteDegreePlan(Guid id) => Edit(() =>
     {
         var wasPrimary = DegreePlan(id)?.IsPrimary ?? false;
         DegreePlans.RemoveAll(p => p.Id == id);
         if (wasPrimary && DegreePlans.Count > 0)
             DegreePlans.MaxBy(p => p.UpdatedAt)!.IsPrimary = true;
-        Save();
-    }
+    });
 
-    public void SetPrimaryDegreePlan(Guid id)
+    public void SetPrimaryDegreePlan(Guid id) => Edit(() =>
     {
         foreach (var plan in DegreePlans) plan.IsPrimary = plan.Id == id;
-        Save();
-    }
+    });
 
     /// <summary>Replaces a stored plan's contents, keeping its id, primary flag and created time.</summary>
     public void ReplaceDegreePlan(Guid id, DegreePlan plan)
@@ -474,7 +436,7 @@ public sealed class UserDataStore
     public DegreePlanTerm? PlannedTerm(CourseKey key) =>
         PrimaryDegreePlan?.Terms.FirstOrDefault(term => term.Courses.Any(course => course.Key == key));
 
-    public void ResetAll(bool keepingPreferences = false)
+    public void ResetAll(bool keepingPreferences = false) => Edit(() =>
     {
         if (!keepingPreferences) Preferences = new AppPreferences();
         Saved.Clear();
@@ -483,8 +445,7 @@ public sealed class UserDataStore
         Watchlist.Clear();
         SearchHistory.Clear();
         DegreePlans.Clear();
-        PlansChanged();
-    }
+    }, plansChanged: true);
 
     public void ExportTo(string path)
     {
@@ -503,7 +464,7 @@ public sealed class UserDataStore
         Apply(data, remote: false);
     }
 
-    public void FlushNow() => Save(report: true);
+    public void FlushNow() => Edit(() => { });
 
     /// <summary>
     /// Applies values from another device. Each save replaces the value with the same id
@@ -513,67 +474,51 @@ public sealed class UserDataStore
     public void ApplyRemoteChanges(IReadOnlyList<CloudSyncEntity> saves, IReadOnlyList<CloudSyncKey> deletes)
     {
         if (saves.Count == 0 && deletes.Count == 0) return;
-        var updated = Data().ApplyingCloudChanges(saves, deletes);
-        var plansChanged = !SamePlans(updated.Plans, Plans);
-        _applyingRemote = true;
-        Preferences = updated.Preferences;
-        Saved = updated.Saved;
-        Watchlist = updated.Watchlist;
-        DegreePlans = updated.DegreePlans;
-        if (plansChanged) Plans = updated.Plans;
-        _applyingRemote = false;
-        var merged = WriteFile();
-        if (merged) ExternalEditApplied?.Invoke();
-        if (plansChanged) OnPlansChanged?.Invoke();
+        Edit(() =>
+        {
+            var updated = Data().ApplyingCloudChanges(saves, deletes);
+            Preferences = updated.Preferences;
+            Saved = updated.Saved;
+            Watchlist = updated.Watchlist;
+            DegreePlans = updated.DegreePlans;
+            if (!SamePlans(updated.Plans, Plans)) Plans = updated.Plans;
+        }, remote: true);
     }
 
-    public void Apply(UserData data, bool remote)
+    public void Apply(UserData data, bool remote) => Edit(() => AssignFrom(data), remote: remote);
+
+    private void Edit(Action change, bool plansChanged = false, bool remote = false) =>
+        EditIfChanged(() => { change(); return true; }, plansChanged, remote);
+
+    // Take both locks before touching live rows. A write can also merge other lists,
+    // link schedule rows and stamp revisions, so rollback covers the whole store.
+    private void EditIfChanged(Func<bool> change, bool plansChanged = false, bool remote = false)
     {
-        var plansChanged = !SamePlans(data.Plans, Plans);
-        _applyingRemote = remote;
-        Preferences = data.Preferences;
-        Saved = data.Saved;
-        Recents = data.Recents;
-        Plans = data.Plans;
-        Watchlist = data.Watchlist;
-        SearchHistory = data.SearchHistory;
-        DegreePlans = data.DegreePlans;
-        _applyingRemote = false;
-        var merged = WriteFile();
+        bool merged;
+        lock (_gate)
+        {
+            using var writer = LockFile();
+            var before = UserDataMerge.Clone(Data());
+            _applyingRemote = remote;
+            try
+            {
+                if (!change()) return;
+                plansChanged |= !SamePlans(before.Plans, Plans);
+                merged = WriteHoldingLock();
+            }
+            catch
+            {
+                AssignFrom(before);
+                throw;
+            }
+            finally
+            {
+                _applyingRemote = false;
+            }
+        }
         if (!remote) DidChange?.Invoke();
         if (merged) ExternalEditApplied?.Invoke();
         if (plansChanged) OnPlansChanged?.Invoke();
-    }
-
-    private void PlansChanged()
-    {
-        Save();
-        OnPlansChanged?.Invoke();
-    }
-
-    private void Save(bool report = true)
-    {
-        if (_applyingRemote) return;
-        var merged = WriteFile();
-        if (report) DidChange?.Invoke();
-        if (merged) ExternalEditApplied?.Invoke();
-    }
-
-    private bool WriteFile()
-    {
-        lock (_gate)
-            return WriteFileLocked();
-    }
-
-    /// <summary>
-    /// Writes the current memory. When the file hash or write time no longer matches the
-    /// last load, plans edited on only one side are merged and a plan edited on both sides
-    /// keeps the disk copy.
-    /// </summary>
-    private bool WriteFileLocked()
-    {
-        using var writer = LockFile();
-        return WriteHoldingLock();
     }
 
     /// <summary>
@@ -682,9 +627,9 @@ public sealed class UserDataStore
                 var writtenHash = Hash(written);
                 if (writtenHash != Hash(payload))
                     continue;
+                _diskWriteTimeUtc = File.GetLastWriteTimeUtc(_path);
                 _baseline = UserDataMerge.Clone(Data());
                 _diskHash = writtenHash;
-                _diskWriteTimeUtc = File.GetLastWriteTimeUtc(_path);
                 return merged;
             }
             throw new IOException("Could not verify the saved UserData.json.");
@@ -714,7 +659,8 @@ public sealed class UserDataStore
         }
         catch (JsonException)
         {
-            Adopt(new UserData(), Hash(File.ReadAllBytes(_path)));
+            // Keep the hash unknown so the next save must parse the file again.
+            Adopt(new UserData(), "");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -762,9 +708,16 @@ public sealed class UserDataStore
             }
             else
             {
-                try { wrote = WriteFileLocked(); }
+                // A failed merge must retry from the original pending edits.
+                var pending = Data();
+                try
+                {
+                    using var writer = LockFile();
+                    wrote = WriteHoldingLock();
+                }
                 catch (IOException)
                 {
+                    AssignFrom(pending);
                     ScheduleReload();
                     return;
                 }

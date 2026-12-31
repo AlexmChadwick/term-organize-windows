@@ -6,6 +6,101 @@ namespace TermOrganize.Core.Tests;
 public class UserDataMergeTests
 {
     [Fact]
+    public void AContendedImportCanBeRetriedWithoutAddingTwoPlans()
+    {
+        var path = TempFile();
+        try
+        {
+            var store = new UserDataStore(path);
+            var changes = 0;
+            store.DidChange = () => changes++;
+            using (new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                Assert.Throws<IOException>(() => store.AddDegreePlan(new DegreePlan { Name = "Audit" }));
+            Assert.Empty(store.DegreePlans);
+            Assert.False(File.Exists(path));
+            Assert.Equal(0, changes);
+
+            var retry = store.AddDegreePlan(new DegreePlan { Name = "Audit" });
+            Assert.True(retry.IsPrimary);
+            Assert.Equal(retry.Id, Assert.Single(new UserDataStore(path).DegreePlans).Id);
+            Assert.Equal(1, changes);
+        }
+        finally { Delete(path); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AContendedBookmarkKeepsItsStateUntilRetry(bool saved)
+    {
+        var path = TempFile();
+        try
+        {
+            var store = new UserDataStore(path);
+            var key = new CourseKey("CS", "3000");
+            if (saved) store.ToggleSaved(key, "202710");
+            using (new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                Assert.Throws<IOException>(() => store.ToggleSaved(key, "202710"));
+            Assert.Equal(saved, store.IsSaved(key, "202710"));
+            Assert.Equal(saved, new UserDataStore(path).IsSaved(key, "202710"));
+            store.ToggleSaved(key, "202710");
+            Assert.Equal(!saved, new UserDataStore(path).IsSaved(key, "202710"));
+        }
+        finally { Delete(path); }
+    }
+
+    [Fact]
+    public void AFailedWriteRestoresNestedEditsAndSkipsNotifications()
+    {
+        var path = TempFile();
+        try
+        {
+            var store = new UserDataStore(path);
+            var schedule = store.CreatePlan("Week", "202710");
+            var degree = store.AddDegreePlan(new DegreePlan { Name = "Audit" });
+            var before = UserDataMerge.Canonical(store.Data());
+            var changes = 0;
+            store.DidChange = store.OnPlansChanged = () => changes++;
+            Directory.CreateDirectory(path + ".tmp");
+            void Fails(Action edit)
+            {
+                Assert.Throws<IOException>(edit);
+                Assert.Equal(before, UserDataMerge.Canonical(store.Data()));
+                Assert.Equal(before, UserDataMerge.Canonical(new UserDataStore(path).Data()));
+                Assert.Equal(0, changes);
+            }
+            Fails(() => store.UpdatePlan(schedule.Id, plan => plan.SelectedCRNs.Add("12345")));
+            Fails(() => store.UpdateDegreePlan(degree.Id, plan => plan.Terms.Add(new DegreePlanTerm())));
+            Fails(() => store.AddDegreePlan(new DegreePlan { Name = "Other", IsPrimary = true }));
+            Fails(() => store.ReplacePreferences(new AppPreferences { PreferredCampus = "Boston" }));
+            Fails(() => store.RecordView(new CourseKey("CS", "3000"), "202710"));
+            Fails(() => store.RecordSearch("CS"));
+            Fails(() => store.Apply(new UserData(), remote: false));
+            Fails(() => store.ResetAll());
+            Directory.Delete(path + ".tmp");
+            store.UpdateDegreePlan(degree.Id, plan => plan.Name = "Updated");
+            Assert.Equal(2, Assert.Single(new UserDataStore(path).DegreePlans).Revision);
+            Assert.Equal(1, changes);
+        }
+        finally { Delete(path); }
+    }
+
+    [Fact]
+    public void AnUnreadableFileIsPreservedEvenWhenItWasInvalidAtStartup()
+    {
+        var path = TempFile();
+        try
+        {
+            File.WriteAllText(path, "{");
+            var store = new UserDataStore(path);
+            Assert.Throws<IOException>(() => store.CreatePlan("Week", "202710"));
+            Assert.Empty(store.Plans);
+            Assert.Equal("{", File.ReadAllText(path));
+        }
+        finally { Delete(path); }
+    }
+
+    [Fact]
     public void DifferentPlansMergeAndTheSamePlanIsCopied()
     {
         var path = TempFile();
@@ -128,6 +223,38 @@ public class UserDataMergeTests
             Assert.Equal("From MCP", Assert.Single(new UserDataStore(path).Plans).Name);
         }
         finally { Delete(path); }
+    }
+
+    [Fact]
+    public async Task WatcherRetriesADeniedMergeWithoutDuplicatingThePendingEdit()
+    {
+        var path = TempFile();
+        var app = new UserDataStore(path);
+        try
+        {
+            var plan = app.CreatePlan("Week", "202710");
+            plan.Name = "Local";
+            new UserDataStore(path).UpdatePlan(plan.Id, copy => copy.Name = "Outside");
+            File.Delete(path + ".bak");
+            Directory.CreateDirectory(path + ".tmp");
+            var seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            app.ExternalEditApplied += () => seen.TrySetResult();
+            app.WatchForExternalEdits(TimeSpan.FromMilliseconds(40));
+            // The backup is made immediately before the denied temp-file write.
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (!File.Exists(path + ".bak") || app.Plans.Count != 1)
+                await Task.Delay(20, timeout.Token);
+            Assert.Equal("Local", Assert.Single(app.Plans).Name);
+            Assert.False(seen.Task.IsCompleted);
+            Directory.Delete(path + ".tmp");
+            await seen.Task.WaitAsync(timeout.Token);
+            Assert.Equal(["Outside", "Local (edited in app)"], new UserDataStore(path).Plans.Select(p => p.Name));
+        }
+        finally
+        {
+            app.StopWatching();
+            Delete(path);
+        }
     }
 
     [Fact]

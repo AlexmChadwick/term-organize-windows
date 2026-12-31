@@ -543,7 +543,8 @@ internal sealed class ProfessorWindow : Window
 
     private ProfessorWindow(AppSession session, ProfessorDirectoryEntry entry)
     {
-        Title = entry.DisplayName;
+        var index = session.Index;
+        Title = index is null ? entry.DisplayName : $"{entry.DisplayName} \u00b7 {index.Term.Name}";
         SystemBackdrop = new MicaBackdrop();
         try { AppWindow.Resize(new Windows.Graphics.SizeInt32(1080, 760)); } catch (Exception) { }
         var root = new Grid { Padding = new Thickness(24), RowSpacing = 12 };
@@ -564,7 +565,6 @@ internal sealed class ProfessorWindow : Window
         header.Children.Add(rate);
         root.Children.Add(header);
 
-        var index = session.Index;
         var summary = index?.Instructor(entry.Id);
         var sections = summary is null || index is null
             ? new List<CourseSection>()
@@ -591,7 +591,7 @@ internal sealed class ProfessorWindow : Window
             TableSortKeys.ProfessorSeatsColumn), rows);
         table.RowOpened += tag =>
         {
-            if (tag is CourseKey key) CourseWindow.Open(session, key);
+            if (tag is CourseKey key) CourseWindow.Open(session, key, index?.Term.Code);
         };
         Grid.SetRow(table, 1);
         root.Children.Add(table);

@@ -35,6 +35,70 @@ public class CoursePreviewTests
         Sections = [new CourseSection { Subject = "CS", Number = "1000", Crn = crn }],
     });
 
+    [Fact]
+    public async Task WatchedTermLoadsOnceWithoutChangingTheSelection()
+    {
+        var catalogs = new LoadedCatalogs();
+        var spring = Index("202730", "56789");
+        catalogs.Remember(spring);
+        var watch = new WatchItem { TermCode = Term, CourseKey = First, Crn = "01234" };
+        var loads = 0;
+        Task<CatalogIndex> Load(string code)
+        {
+            loads++;
+            Assert.Equal(Term, code);
+            return Task.FromResult(Index(code, watch.Crn));
+        }
+
+        await catalogs.EnsureLoadedAsync(watch.TermCode, Load);
+        await catalogs.EnsureLoadedAsync(watch.TermCode, Load);
+
+        Assert.Equal(1, loads);
+        Assert.Same(spring, catalogs.View.Index);
+        Assert.Equal(watch.Crn, Assert.Single(catalogs.Find(Term)!.Sections(watch.CourseKey)).Crn);
+        Assert.Equal("56789", Assert.Single(spring.Sections(watch.CourseKey)).Crn);
+    }
+
+    [Fact]
+    public async Task LateWindowLoadKeepsACatalogAlreadyOpenedByTheMainWindow()
+    {
+        var pending = new TaskCompletionSource<CatalogIndex>();
+        var load = _catalogs.EnsureLoadedAsync("202730", _ => pending.Task);
+        var newer = Index("202730", "56789");
+        _catalogs.Remember(newer);
+        pending.SetResult(Index("202730", "99999"));
+        await load;
+
+        Assert.Same(newer, _catalogs.View.Index);
+        Assert.Same(newer, _catalogs.Find("202730"));
+    }
+
+    [Fact]
+    public async Task FailedWindowLoadCanRetryWithoutReplacingTheSelectedCatalog()
+    {
+        var selected = _catalogs.View;
+        await Assert.ThrowsAsync<IOException>(() =>
+            _catalogs.EnsureLoadedAsync("202730", _ => throw new IOException("offline")));
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            _catalogs.EnsureLoadedAsync("202730", _ => Task.FromResult(Index(Term, "99999"))));
+        Assert.Null(_catalogs.Find("202730"));
+
+        var spring = Index("202730", "56789");
+        await _catalogs.EnsureLoadedAsync("202730", _ => Task.FromResult(spring));
+        Assert.Same(spring, _catalogs.Find("202730"));
+        Assert.Same(selected, _catalogs.View);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("2027/0")]
+    [InlineData("2027100")]
+    public async Task InvalidWatchTermNeverReachesTheLoader(string code)
+    {
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            _catalogs.EnsureLoadedAsync(code, _ => throw new InvalidOperationException("Unexpected load")));
+    }
+
     private Task Open(CourseKey key, Task? request = null)
     {
         _pane = key.ToString();

@@ -16,6 +16,19 @@ public sealed class LoadedCatalogs
         lock (_indexes) return _indexes.GetValueOrDefault(term);
     }
 
+    /// <summary>Load a course window's term without changing the main window's selection.</summary>
+    public async Task EnsureLoadedAsync(string code, Func<string, Task<CatalogIndex>> load)
+    {
+        if (code is not { Length: 6 } || !code.All(char.IsAsciiDigit))
+            throw new InvalidDataException("Invalid term code.");
+        if (Find(code) is not null) return;
+
+        var index = await load(code).ConfigureAwait(false);
+        if (index.Term.Code != code) throw new InvalidDataException("The catalog belongs to another term.");
+        // The main window may have loaded or refreshed this term in the meantime.
+        lock (_indexes) _indexes.TryAdd(code, index);
+    }
+
     public IReadOnlyList<CatalogIndex> NewestFirst()
     {
         lock (_indexes) return _indexes.Values.OrderByDescending(index => index.Term.Code, StringComparer.Ordinal).ToList();

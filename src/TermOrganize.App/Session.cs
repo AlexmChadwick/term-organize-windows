@@ -49,6 +49,25 @@ public sealed class AppSession
 
     public void RememberTerms(IReadOnlyList<Term> terms) => KnownTerms = terms;
 
+    private static TermCatalog? TryLocalCatalog(string code)
+    {
+        try
+        {
+            if (TermCatalogCache.TryLoad(code) is { } cached) return cached;
+        }
+        catch (Exception) { /* try the bundled snapshot */ }
+        try { return BundledCatalog.TryLoad(code); }
+        catch (Exception) { return null; }
+    }
+
+    public Task LoadForWindowAsync(string code) => Catalogs.EnsureLoadedAsync(code, termCode =>
+        Task.Run(async () =>
+        {
+            var term = KnownTerms.FirstOrDefault(candidate => candidate.Code == termCode) ?? new Term(termCode, termCode);
+            var catalog = TryLocalCatalog(termCode) ?? await TermCatalogCache.DownloadAsync(term);
+            return CatalogIndex.Build(catalog);
+        }));
+
     /// <summary>
     /// Switches to a Banner term. A term already in memory, in the download cache, or
     /// bundled with the app opens immediately. Anything else is downloaded and kept.
@@ -61,26 +80,10 @@ public sealed class AppSession
             Use(loaded);
             return;
         }
-        if (!force)
+        if (!force && TryLocalCatalog(term.Code) is { } local)
         {
-            TermCatalog? disk = null;
-            try { disk = TermCatalogCache.TryLoad(term.Code); }
-            catch (Exception) { disk = null; }
-            if (disk is not null)
-            {
-                Remember(disk);
-                return;
-            }
-            try
-            {
-                var bundled = BundledCatalog.TryLoad(term.Code);
-                if (bundled is not null)
-                {
-                    Remember(bundled);
-                    return;
-                }
-            }
-            catch (Exception) { /* a damaged snapshot falls through to Banner */ }
+            Remember(local);
+            return;
         }
         progress?.Invoke($"Downloading {term.Name}\u2026");
         try

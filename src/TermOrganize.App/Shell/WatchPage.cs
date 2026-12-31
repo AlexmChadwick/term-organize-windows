@@ -12,6 +12,7 @@ public sealed class WatchPage : UserControl
 {
     private readonly AppSession _session;
     private readonly MainWindow _window;
+    private readonly SharedRequests _catalogLoads = new();
     private readonly SortableTable _table = new();
     private readonly StackPanel _detail = new() { Spacing = 8 };
     private readonly WeekCalendarView _week = new();
@@ -57,10 +58,24 @@ public sealed class WatchPage : UserControl
         Show();
     }
 
-    internal Task OpenCourseAsync(WatchItem item)
+    internal async Task OpenCourseAsync(WatchItem item)
     {
-        CourseWindow.Open(_session, item.CourseKey);
-        return Task.CompletedTask;
+        var code = item.TermCode;
+        var key = item.CourseKey;
+        try
+        {
+            var load = _catalogLoads.Run(code, () => _session.LoadForWindowAsync(code));
+            var waiting = !load.IsCompleted;
+            if (waiting) _window.SetStatus("Loading the watched term\u2026");
+            await load;
+            if (waiting) _window.SetStatus("");
+        }
+        catch (Exception)
+        {
+            _window.SetStatus("Could not load the watched term. Try opening the course again.");
+            return;
+        }
+        CourseWindow.Open(_session, key, code);
     }
 
     public void Print(nint owner)

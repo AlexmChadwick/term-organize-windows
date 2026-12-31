@@ -200,6 +200,29 @@ public sealed class UserDataMigrationTests : IDisposable
         Assert.Empty(reopened.Saved);
     }
 
+    [Theory]
+    [InlineData("filters")]
+    [InlineData("selectedCRNs")]
+    [InlineData("favoriteCombinations")]
+    public void NullScheduleFieldsUseDefaultsOnLoadAndImport(string field)
+    {
+        var path = Path.Combine(_directory, "schedule.json");
+        File.WriteAllText(path, $$"""
+            {"plans":[{"name":"A","termCode":"202710","{{field}}":null}]}
+            """);
+        var store = new UserDataStore(Path.Combine(_directory, "UserData.json"));
+        Assert.True(store.ImportReplacing(path).Imported);
+        foreach (var opened in new[] { store, new UserDataStore(store.FilePath), new UserDataStore(path) })
+        {
+            var plan = Assert.Single(opened.Plans);
+            Assert.Equal("A", plan.Name);
+            Assert.NotNull(plan.Filters);
+            Assert.Equal(0, plan.Filters.ActiveCount);
+            Assert.Empty(plan.SelectedCRNs);
+            Assert.Empty(plan.FavoriteCombinations);
+        }
+    }
+
     [Fact]
     public void DamagedEntriesDoNotHideValidSiblingsOrOtherSections()
     {

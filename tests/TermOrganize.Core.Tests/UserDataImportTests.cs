@@ -69,6 +69,44 @@ public sealed class UserDataImportTests : IDisposable
     }
 
     [Fact]
+    public void UnreadablePreferencesWarnBeforeResettingAllSettings()
+    {
+        var store = StoreWithPlan();
+        store.ReplacePreferences(new AppPreferences { PreferredCampus = "test-campus", SeatCheckMinutes = 30 });
+        _notifications = 0;
+        var before = File.ReadAllText(store.FilePath);
+        var file = Write("settings.json", """
+            {"preferences":{"courseDivision":"future-value","showWeekends":true},"plans":[{"name":"A"}]}
+            """);
+
+        var asked = store.ImportReplacing(file);
+        Assert.Equal(UserDataCommit.NeedsConfirmation, asked.Commit);
+        Assert.Equal("Settings can't be read and will be reset to their defaults.", asked.Warning);
+        Assert.Equal("test-campus", store.Preferences.PreferredCampus);
+        Assert.Equal(30, store.Preferences.SeatCheckMinutes);
+        Assert.Equal(before, File.ReadAllText(store.FilePath));
+        Assert.Equal(0, _notifications);
+
+        Assert.True(store.ImportReplacing(file, allowPartial: true).Imported);
+        var reopened = new UserDataStore(store.FilePath);
+        Assert.True(UserDataMerge.Same(new AppPreferences(), reopened.Preferences));
+        Assert.Equal("A", Assert.Single(reopened.Plans).Name);
+    }
+
+    [Fact]
+    public void MissingSectionAloneAsksAboutReplacingCurrentData()
+    {
+        var store = StoreWithPlan();
+        var asked = store.ImportReplacing(Write("empty.json", """{"saved":[]}"""));
+        Assert.Equal(UserDataCommit.NeedsConfirmation, asked.Commit);
+        Assert.Equal(0, asked.SkippedEntries);
+        Assert.Equal(["schedules"], asked.MissingSections);
+        Assert.Equal("Import and replace your data?", asked.ConfirmationTitle);
+        Assert.Contains("schedules", asked.Warning);
+        Assert.Equal("Original", Assert.Single(store.Plans).Name);
+    }
+
+    [Fact]
     public void AnImportOverADamagedStoreFileReportsThatNothingWasSaved()
     {
         var store = StoreWithPlan();

@@ -21,6 +21,7 @@ public enum UserDataCommit
 public sealed record UserDataImportResult(UserDataCommit Commit, int SkippedEntries, IReadOnlyList<string> MissingSections)
 {
     public bool Imported => Commit == UserDataCommit.Saved;
+    public string ConfirmationTitle => "Import part of this file?";
 
     /// <summary>What the user would lose by continuing. Empty when nothing is left out.</summary>
     public string Warning

@@ -204,7 +204,7 @@ public sealed class SettingsPage : UserControl
         try
         {
             var result = _session.Store.ImportReplacing(file.Path);
-            if (result.Commit == UserDataCommit.NeedsConfirmation && await ConfirmPartialImportAsync(result.Warning))
+            if (result.Commit == UserDataCommit.NeedsConfirmation && await ConfirmImportAsync(result))
                 result = _session.Store.ImportReplacing(file.Path, allowPartial: true);
             _window.AnnounceResult(result.Message(file.Name), result.Imported);
         }
@@ -218,12 +218,12 @@ public sealed class SettingsPage : UserControl
         }
     }
 
-    private async Task<bool> ConfirmPartialImportAsync(string warning)
+    private async Task<bool> ConfirmImportAsync(UserDataImportResult result)
     {
         var dialog = new ContentDialog
         {
-            Title = "Import part of this file?",
-            Content = new TextBlock { Text = warning, TextWrapping = TextWrapping.Wrap },
+            Title = result.ConfirmationTitle,
+            Content = new TextBlock { Text = result.Warning, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = "Import",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,

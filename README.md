@@ -109,7 +109,9 @@ python -B scripts/check_package.py x64 artifacts/installer
 
 The checker reads both archives without installing anything. It compares the generated MSIX and executable identities, architecture, framework dependency, icon resources, license files and unofficial notice. The package name `TermOrganize` and publisher `CN=Term Organize` determine the [data path used by the MCP server](docs/MCP.md). Keep the version in `TermOrganize.App.csproj`, `Package.appxmanifest` and `app.manifest` in sync.
 
-Both formats include `LICENSE`, `NOTICE.md` and the `Licenses` folder. When updating PdfPig or H.NotifyIcon, refresh the license and notice files from the source revision recorded in the NuGet package. MSBuild takes .NET and Windows App SDK notices from the selected packages. The Windows icons use the original schedule and lens drawing in `Assets/TermOrganize.svg`. To rebuild the PNGs and ICO, run `scripts/render-icons.sh` with FFmpeg and librsvg.
+Both formats include `LICENSE`, `NOTICE.md` and the `Licenses` folder. MSBuild copies notices from the selected .NET, Windows App SDK, WebView2 and System.Drawing.Common packages. When updating PdfPig or H.NotifyIcon, refresh the checked-in notices from the source revision recorded in the NuGet package. When the Windows SDK projection changes, check the [SDK terms](https://aka.ms/WinSDKLicenseURL) and the MIT license from the Microsoft.Windows.CsWinRT package matching `WinRT.Runtime.dll`.
+
+The Windows icons use the original schedule and lens drawing in `Assets/TermOrganize.svg`. To rebuild the PNGs and ICO, run `scripts/render-icons.sh` with FFmpeg and librsvg.
 
 ### Compile check on Linux
 

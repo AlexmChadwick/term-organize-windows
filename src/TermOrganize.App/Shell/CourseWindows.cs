@@ -63,13 +63,7 @@ internal static class CourseDetail
             header.Children.Add(Chrome.Caption(cps));
         if (!string.IsNullOrWhiteSpace(course.Description))
             header.Children.Add(Chrome.Body(course.Description));
-        if (RequisiteTreeView.Build(course.Prereqs, session, "Prerequisites") is UIElement prereq)
-            header.Children.Add(prereq);
-        if (RequisiteTreeView.Build(course.Coreqs, session, "Corequisites") is UIElement coreq)
-            header.Children.Add(coreq);
-        AddDependents(header, session, key, index);
-        var standing = CourseDegreePlanStandingLookup.For(session.Store, key, session.Store.GatheredEquivalences(session.IndexesNewestFirst()));
-        if (standing is not null) header.Children.Add(Chrome.Body(standing.Text));
+        AddRequirements(header, session, key, index, course.Prereqs, course.Coreqs);
 
         var actions = new WrapLayout { Spacing = 8 };
         var save = new Button { Content = session.Store.IsSaved(key, index.Term.Code) ? "Saved" : "Save" };
@@ -357,15 +351,7 @@ internal static class CourseDetail
         if (!string.IsNullOrWhiteSpace(info.Description))
             header.Children.Add(Chrome.Body(info.Description));
 
-        if (RequisiteTreeView.Build(info.Prerequisites, session, "Prerequisites") is UIElement prereq)
-            header.Children.Add(prereq);
-        if (RequisiteTreeView.Build(info.Corequisites, session, "Corequisites") is UIElement coreq)
-            header.Children.Add(coreq);
-
-        AddDependents(header, session, key, index);
-
-        var standing = CourseDegreePlanStandingLookup.For(session.Store, key, session.Store.GatheredEquivalences(session.IndexesNewestFirst()));
-        if (standing is not null) header.Children.Add(Chrome.Body(standing.Text));
+        AddRequirements(header, session, key, index, info.Prerequisites, info.Corequisites);
 
         var actions = new WrapLayout { Spacing = 8 };
         var url = BannerClient.CatalogPageUrl(index.Term.Code, key);
@@ -391,6 +377,19 @@ internal static class CourseDetail
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
         host.Children.Add(headerScroll);
+    }
+
+    private static void AddRequirements(StackPanel header, AppSession session, CourseKey key, CatalogIndex index,
+        Requisite? prerequisites, Requisite? corequisites)
+    {
+        var checks = new CoursePlanChecks(session.Store, session.IndexesNewestFirst());
+        if (checks.Tree(prerequisites, index) is RequisiteNode prereq)
+            header.Children.Add(RequisiteTreeView.Build(prereq, "Prerequisites"));
+        if (checks.Tree(corequisites, index) is RequisiteNode coreq)
+            header.Children.Add(RequisiteTreeView.Build(coreq, "Corequisites"));
+        AddDependents(header, session, key, index);
+        if (checks.Standing(key) is CourseDegreePlanStanding standing)
+            header.Children.Add(Chrome.Body(standing.Text));
     }
 
     private static void AddDependents(StackPanel header, AppSession session, CourseKey key, CatalogIndex index)

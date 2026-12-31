@@ -6,7 +6,7 @@ namespace TermOrganize.Core;
 /// <summary>Both requisite trees and the course's standing use the same primary plan and loaded catalogs.</summary>
 public sealed class CoursePlanChecks(UserDataStore store, IReadOnlyList<CatalogIndex> indexesNewestFirst)
 {
-    private readonly CompletedCourses _completed = store.CompletedCourses();
+    private readonly CompletedCourses _completed = store.CompletedCourses(store.GatheredEquivalences(indexesNewestFirst));
 
     public RequisiteNode? Tree(Requisite? requisite, CatalogIndex current) =>
         requisite is null ? null : RequisiteNode.Create(requisite, key => current.Course(key) is not null, _completed.Completion);

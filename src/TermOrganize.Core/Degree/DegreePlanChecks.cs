@@ -6,7 +6,7 @@ namespace TermOrganize.Core;
 /// <summary>Checks for one rendering of the selected degree plan, which may differ from the primary plan.</summary>
 public sealed class DegreePlanChecks(DegreePlan plan, IReadOnlyList<CatalogIndex> indexesNewestFirst)
 {
-    private readonly CourseEquivalences _equivalences = plan.DeclaredEquivalences;
+    private readonly CourseEquivalences _equivalences = plan.GatheredEquivalences(indexesNewestFirst);
 
     public DegreePlanAnalysis.PrerequisiteStatus PrerequisitesFor(CourseKey key, int termIndex, CatalogIndex current) =>
         DegreePlanAnalysis.ForCourse(key, termIndex, plan, current, equivalences: _equivalences);

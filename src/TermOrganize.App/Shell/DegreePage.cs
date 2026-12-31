@@ -203,15 +203,15 @@ public sealed class DegreePage : UserControl
             _terms.Children.Add(Chrome.Card(done));
         }
         _terms.Children.Add(Chrome.Body("Drag a course onto a semester, or onto another course, to reorder it."));
-        var equivalences = _plan.GatheredEquivalences(_session.IndexesNewestFirst());
+        var checks = new DegreePlanChecks(_plan, _session.IndexesNewestFirst());
         for (var termIndex = 0; termIndex < _plan.Terms.Count; termIndex++)
-            _terms.Children.Add(TermBlock(_plan.Terms[termIndex], termIndex, repeatRows, equivalences));
+            _terms.Children.Add(TermBlock(_plan.Terms[termIndex], termIndex, repeatRows, checks));
         _terms.Children.Add(AddCourseRow());
         _terms.Children.Add(AddTermRow());
     }
 
     private StackPanel TermBlock(DegreePlanTerm term, int termIndex,
-        IReadOnlyDictionary<Guid, DegreePlanAnalysis.RepeatRow> repeatRows, CourseEquivalences equivalences)
+        IReadOnlyDictionary<Guid, DegreePlanAnalysis.RepeatRow> repeatRows, DegreePlanChecks checks)
     {
         var block = new StackPanel { Spacing = 4 };
         block.Children.Add(new TextBlock
@@ -229,21 +229,15 @@ public sealed class DegreePage : UserControl
             var offered = _history.IsLikelyOffered(key, term.Season);
             if (_history.IsChecked(key)) block.Children.Add(Chrome.Body(_history.Summary(key)));
             if (offered == false) blocking.Add(key);
-            if (_session.Index is not null && course.Key is CourseKey planned)
+            if (_session.Index is CatalogIndex current)
             {
-                var status = DegreePlanAnalysis.ForCourse(planned, termIndex, _plan!, _session.Index, equivalences: equivalences);
+                var status = checks.PrerequisitesFor(key, termIndex, current);
                 if (status.MissingText is string missing) block.Children.Add(Chrome.Body("Needs " + missing));
             }
         }
         if (blocking.Count > 0 && _plan is not null)
         {
-            var suggestions = DegreePlanReordering.Suggestions(
-                _plan,
-                term.Id,
-                blocking,
-                _history,
-                Prerequisite,
-                equivalences);
+            var suggestions = checks.Suggestions(term.Id, blocking, _history, Prerequisite);
             foreach (var suggestion in suggestions)
             {
                 var row = new StackPanel { Spacing = 2 };

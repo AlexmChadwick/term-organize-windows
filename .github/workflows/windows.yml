@@ -31,6 +31,9 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
+      - name: Test the MCP server
+        run: dotnet test tests/TermOrganize.Mcp.Tests/TermOrganize.Mcp.Tests.csproj -c Release --nologo
+
       - name: Test the core library
         run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --nologo --filter "Category!=LiveBanner"
 

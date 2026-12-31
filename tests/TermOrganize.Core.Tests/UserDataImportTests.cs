@@ -176,6 +176,21 @@ public sealed class UserDataImportTests : IDisposable
     }
 
     [Fact]
+    public void AccessDeniedWhileCheckingForChangesStopsTheImport()
+    {
+        var original = StoreWithPlan();
+        var before = File.ReadAllText(original.FilePath);
+        var store = new UserDataStore(original.FilePath)
+        {
+            ReadForChanges = _ => throw new UnauthorizedAccessException(),
+        };
+        var result = store.ImportReplacing(Write("new.json", NewPlan));
+        Assert.Equal(UserDataCommit.StoredFileBusy, result.Commit);
+        Assert.Equal(before, File.ReadAllText(store.FilePath));
+        Assert.Equal("Original", Assert.Single(store.Plans).Name);
+    }
+
+    [Fact]
     public void AnImportKeepsAPlanAnotherProcessAdded()
     {
         var store = StoreWithPlan();
@@ -235,6 +250,33 @@ public sealed class UserDataImportTests : IDisposable
         {
             store.StopWatching();
         }
+    }
+
+    [Fact]
+    public async Task WatcherErrorReloadsAnEditWithNoChangeEvent()
+    {
+        var store = StoreWithPlan();
+        // Finish the edit before watching so only the overflow can trigger a reload.
+        File.WriteAllText(store.FilePath, NewPlan);
+        var reloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.ExternalEditApplied += () => reloaded.TrySetResult();
+        var watcher = new TestWatcher(_directory);
+        store.StartWatching(watcher, TimeSpan.FromMilliseconds(20));
+        try
+        {
+            watcher.ReportOverflow();
+            await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal("Imported", Assert.Single(store.Plans).Name);
+        }
+        finally
+        {
+            store.StopWatching();
+        }
+    }
+
+    private sealed class TestWatcher(string directory) : FileSystemWatcher(directory, "UserData.json")
+    {
+        public void ReportOverflow() => OnError(new ErrorEventArgs(new InternalBufferOverflowException()));
     }
 
     [Fact]

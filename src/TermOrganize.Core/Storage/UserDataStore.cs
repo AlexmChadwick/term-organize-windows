@@ -26,6 +26,7 @@ public sealed class UserDataStore
     private FileSystemWatcher? _watcher;
     private Timer? _reloadTimer;
     private TimeSpan _reloadDelay = TimeSpan.FromMilliseconds(300);
+    internal Func<string, byte[]> ReadForChanges { get; init; } = File.ReadAllBytes;
 
     public AppPreferences Preferences { get; private set; } = new();
     public List<SavedCourse> Saved { get; private set; } = [];
@@ -63,22 +64,24 @@ public sealed class UserDataStore
     /// </summary>
     public void WatchForExternalEdits(TimeSpan? debounce = null)
     {
-        StopWatching();
-        _reloadDelay = debounce is { } delay && delay > TimeSpan.Zero ? delay : TimeSpan.FromMilliseconds(300);
         var directory = Path.GetDirectoryName(Path.GetFullPath(_path));
         if (string.IsNullOrEmpty(directory)) return;
         Directory.CreateDirectory(directory);
+        StartWatching(new FileSystemWatcher(directory, Path.GetFileName(_path)), debounce);
+    }
+
+    internal void StartWatching(FileSystemWatcher watcher, TimeSpan? debounce)
+    {
+        StopWatching();
+        _reloadDelay = debounce is { } delay && delay > TimeSpan.Zero ? delay : TimeSpan.FromMilliseconds(300);
         _reloadTimer = new Timer(_ => ReloadFromDisk(), null, Timeout.Infinite, Timeout.Infinite);
-        var watcher = new FileSystemWatcher(directory, Path.GetFileName(_path))
-        {
-            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
-            EnableRaisingEvents = true,
-        };
+        watcher.NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime;
         watcher.Changed += OnDiskEvent;
         watcher.Created += OnDiskEvent;
         watcher.Renamed += OnDiskEvent;
         watcher.Error += OnWatcherError;
         _watcher = watcher;
+        watcher.EnableRaisingEvents = true;
     }
 
     public void StopWatching()
@@ -748,7 +751,7 @@ public sealed class UserDataStore
             return true;
         }
         byte[] bytes;
-        try { bytes = File.ReadAllBytes(_path); }
+        try { bytes = ReadForChanges(_path); }
         catch (IOException) { return false; }
         hash = Hash(bytes);
         DateTime mtime;

@@ -89,7 +89,7 @@ Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers 
 
 No release has been published yet.
 
-On branch pushes and pull requests, [.github/workflows/windows.yml](.github/workflows/windows.yml) runs the dash check, package checks and core tests. Run the MCP tests locally. Download `term-organize-windows` for x64 or `term-organize-windows-arm64` for ARM64. Each artifact includes an app MSIX, a matching Windows App Runtime MSIX and a portable ZIP. Extract the ZIP and run `TermOrganize.App.exe`. Both formats include .NET. The portable build also includes the Windows App Runtime.
+Download `term-organize-windows` for x64 or `term-organize-windows-arm64` for ARM64. Each artifact includes an app MSIX, a matching Windows App Runtime MSIX and a portable ZIP. Extract the ZIP and run `TermOrganize.App.exe`. Both formats include .NET. The portable build also includes the Windows App Runtime.
 
 CI uses a temporary self-signed test certificate and leaves it out of the downloads. On x64 the runner tests the installer and checks the registered package family. The screenshot sweep and live class search self-test run on the portable x64 build. The ARM64 job checks the files without running the app.
 

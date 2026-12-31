@@ -36,7 +36,11 @@ The app does not collect student personal data. There is no account, no analytic
 
 ## Your data
 
-Plans, the watchlist, saved courses, and settings are `%LOCALAPPDATA%\TermOrganize\UserData.json`. Settings can export and import that file. An import replaces your data, keeps the previous file as `UserData.json.bak`, and asks first if the file has entries it can't read or is missing a section you use. If it can't be saved, nothing changes. An MSIX install virtualizes `LocalApplicationData`; the path the MCP server uses is described in [docs/MCP.md](docs/MCP.md).
+Plans, the watchlist, saved courses, and settings are in `%LOCALAPPDATA%\TermOrganize\UserData.json`. An MSIX install virtualizes `LocalApplicationData`. See [docs/MCP.md](docs/MCP.md) for the path the MCP server uses.
+
+Importing a file from Settings replaces your data. The app asks first if it would skip entries, reset unreadable settings to their defaults, or remove a section you use because it's missing from the file.
+
+To keep a copy of your current data, export it from Settings before importing. An import backs up the existing file as `UserData.json.bak`. This is one rolling backup. The next save replaces it, even if you just view a course or run a search.
 
 Bundled catalogs are Fall 2026 (`term-202710`, gzip and the Mac LZFSE `.catalog`) and Spring 2027 (`term-202730.json.gz`). The loader reads gzip before `.catalog`. A fresh launch opens the newest bundled term. Live sections come from `nubanner.neu.edu`.
 

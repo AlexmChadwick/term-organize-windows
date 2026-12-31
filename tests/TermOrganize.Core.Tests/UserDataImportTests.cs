@@ -94,6 +94,22 @@ public sealed class UserDataImportTests : IDisposable
     }
 
     [Fact]
+    public void UnreadableSettingsAreSeparateFromSkippedRowsAndMissingSections()
+    {
+        var store = StoreWithPlan();
+        var file = Write("mixed.json", """
+            {"preferences":{"courseDivision":"future-value"},"searchHistory":["valid",null]}
+            """);
+        var asked = store.ImportReplacing(file);
+        Assert.Equal(UserDataCommit.NeedsConfirmation, asked.Commit);
+        Assert.Equal(1, asked.SkippedEntries);
+        Assert.Equal(["schedules"], asked.MissingSections);
+        Assert.Contains("Settings can't be read", asked.Warning);
+        Assert.Contains("1 entry", asked.Warning);
+        Assert.Contains("schedules", asked.Warning);
+    }
+
+    [Fact]
     public void MissingSectionAloneAsksAboutReplacingCurrentData()
     {
         var store = StoreWithPlan();

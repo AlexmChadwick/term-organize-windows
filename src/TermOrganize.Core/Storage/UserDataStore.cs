@@ -416,10 +416,13 @@ public sealed class UserDataStore
         var file = ReadFileData(File.ReadAllBytes(path), strict: true);
         List<string> missing;
         lock (_gate) missing = SectionsLostBy(file.Sections);
-        var commit = !allowPartial && (file.Skipped > 0 || missing.Count > 0)
+        var commit = !allowPartial && (file.Skipped.SettingsUnreadable || file.Skipped.Count > 0 || missing.Count > 0)
             ? UserDataCommit.NeedsConfirmation
             : Apply(file.Data, remote: false);
-        return new UserDataImportResult(commit, file.Skipped, missing);
+        return new UserDataImportResult(commit, file.Skipped.Count, missing)
+        {
+            SettingsUnreadable = file.Skipped.SettingsUnreadable,
+        };
     }
 
     private List<string> SectionsLostBy(HashSet<string> present)
@@ -439,7 +442,7 @@ public sealed class UserDataStore
         return lost;
     }
 
-    private sealed record FileContents(UserData Data, HashSet<string> Sections, int Skipped);
+    private sealed record FileContents(UserData Data, HashSet<string> Sections, SkippedEntries Skipped);
 
     /// <summary>
     /// Reads a user data file. The first load is lenient, so one damaged section does not hide the
@@ -470,7 +473,7 @@ public sealed class UserDataStore
                 RequireEntries(root, "searchHistory", data.SearchHistory.Count);
                 RequireEntries(root, "degreePlans", data.DegreePlans.Count);
             }
-            return new FileContents(data, sections, skipped.Count);
+            return new FileContents(data, sections, skipped);
         }
         catch (InvalidOperationException error)
         {

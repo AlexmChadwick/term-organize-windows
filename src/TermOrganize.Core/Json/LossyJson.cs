@@ -6,10 +6,11 @@ using System.Text.Json.Serialization;
 
 namespace TermOrganize.Core;
 
-/// <summary>Counts the entries a lossy read left out, so an import can ask before it drops them.</summary>
+/// <summary>Tracks skipped rows and settings that could only be read as defaults.</summary>
 internal sealed class SkippedEntries
 {
     public int Count { get; set; }
+    public bool SettingsUnreadable { get; set; }
 }
 
 public sealed class DegreePlanConverter : JsonConverter<DegreePlan>
@@ -167,7 +168,7 @@ public sealed class UserDataConverter : JsonConverter<UserData>
             catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 data.Preferences = new AppPreferences();
-                skipped.Count++;
+                skipped.SettingsUnreadable = true;
             }
         }
         data.Saved = Each<SavedCourse>(root, "saved", skipped, item => item.Deserialize<SavedCourse>(inner));

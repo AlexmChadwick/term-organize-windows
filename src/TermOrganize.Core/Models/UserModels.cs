@@ -133,6 +133,10 @@ public sealed class SchedulePlan : IJsonOnDeserialized
     {
         if (Courses is null || Courses.Any(row => row is null))
             throw new JsonException("Invalid schedule row.");
+        SelectedCRNs ??= [];
+        Filters ??= new ScheduleFilters();
+        FavoriteCombinations ??= [];
+
         // Rows with no id (legacy saves) or an id an earlier row already holds (hand-edited or merged JSON)
         // get a positional id, so the same file always loads with the same ids.
         var seen = new HashSet<Guid>();

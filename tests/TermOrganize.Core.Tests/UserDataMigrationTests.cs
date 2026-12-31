@@ -102,6 +102,10 @@ public sealed class UserDataMigrationTests : IDisposable
         Assert.Equal(expected, AppJson.Serialize(target.Data(), AppJson.UserData));
         Assert.Equal(expected, AppJson.Serialize(new UserDataStore(target.FilePath).Data(), AppJson.UserData));
         Assert.Equal(expected, File.ReadAllText(export));
+
+        target.RecordSearch("later edit");
+        Assert.Equal(expected, File.ReadAllText(target.FilePath + ".bak"));
+        Assert.Equal(expected, File.ReadAllText(export));
     }
 
     [Theory]

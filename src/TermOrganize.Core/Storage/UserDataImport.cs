@@ -21,7 +21,8 @@ public enum UserDataCommit
 public sealed record UserDataImportResult(UserDataCommit Commit, int SkippedEntries, IReadOnlyList<string> MissingSections)
 {
     public bool Imported => Commit == UserDataCommit.Saved;
-    public string ConfirmationTitle => "Import part of this file?";
+    public bool SettingsUnreadable { get; init; }
+    public string ConfirmationTitle => "Import and replace your data?";
 
     /// <summary>What the user would lose by continuing. Empty when nothing is left out.</summary>
     public string Warning
@@ -29,6 +30,8 @@ public sealed record UserDataImportResult(UserDataCommit Commit, int SkippedEntr
         get
         {
             var parts = new List<string>();
+            if (SettingsUnreadable)
+                parts.Add("Settings can't be read and will be reset to their defaults.");
             if (SkippedEntries > 0)
                 parts.Add(SkippedEntries == 1
                     ? "1 entry in this file can't be read and will be left out."

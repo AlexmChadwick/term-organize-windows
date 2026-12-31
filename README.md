@@ -48,11 +48,9 @@ Free Rooms uses buttons for room rows and day-view classes. Use Tab to move betw
 
 ## Accessibility
 
-The shell uses Windows scheme colors in high contrast. WinUI text scaling is enabled for common controls. Calendar blocks, room tracks and hour labels keep fixed text sizes to fit their canvas positions.
+The shell uses Windows scheme colors in high contrast. Standard WinUI controls follow the Windows text size setting by default. Calendar blocks, room tracks and hour labels keep fixed text sizes to fit their canvas positions.
 
-The Windows screenshot sweep requests 1440x900 and 800x900 windows in light and dark themes. The PNG dimensions depend on the rendered client area. Each Free Rooms capture must contain a room row and both pane dividers. The audit checks automation peer names and `IsTabStop` on marked controls, including day blocks when present. These checks alone cannot establish whether a control is enabled, receives focus or responds to a key.
-
-Core tests check fallback color ratios, composited time markers and selected XAML settings. The sweep checks navigation, caption and room colors with simulated schemes. A separate Free Rooms check uses programmatic focus, automation invocation and simulated minute ticks. It focuses an early class, an evening class and then the early class again, checking vertical scrolling in both directions and the course requested by the evening button. Live Narrator speech, physical keyboard traversal, Windows contrast scheme rendering and large text layout still need manual checks.
+Live Narrator speech, physical keyboard traversal, Windows contrast scheme rendering and large text layout still need manual checks.
 
 ## Build, test, and run
 

@@ -137,6 +137,7 @@ public sealed partial class RoomsPage : UserControl
         _day.SelectionChanged += (_, _) => PaintMode();
 
         Paint();
+        Chrome.FollowColors(this, RefreshColors);
         var timer = DispatcherQueue.CreateTimer();
         timer.Interval = TimeSpan.FromMinutes(1);
         timer.Tick += (_, _) => Tick(Moment());
@@ -218,7 +219,7 @@ public sealed partial class RoomsPage : UserControl
                     _cards[entry.Id] = row = CreateRow(entry.Room);
                 row.Status.Text = entry.Availability.Summary;
                 row.Tint = entry.Availability.Tint(moment);
-                row.Status.Foreground = Chrome.StatusBrush(ActualTheme, row.Tint);
+                row.Status.Foreground = Chrome.StatusBrush(ActualTheme, row.Tint, scheme);
                 row.Track.Update(RoomAvailability.Bookings(entry.Room, moment.Weekday, moment.Date), moment.Minutes, scheme);
                 AutomationProperties.SetName(row.Button, ShellSpeech.RoomRow(entry.Room.Label, entry.Availability.Summary));
                 ToolTipService.SetToolTip(row.Button, entry.Availability.DetailedSummary);
@@ -290,7 +291,7 @@ public sealed partial class RoomsPage : UserControl
         card.Loaded += (_, _) =>
         {
             PaintRow(card);
-            status.Foreground = Chrome.StatusBrush(card.ActualTheme, row.Tint);
+            status.Foreground = Chrome.StatusBrush(card.ActualTheme, row.Tint, ContrastScheme.Current);
         };
         card.ActualThemeChanged += (_, _) => PaintRow(card);
         card.Click += (_, _) =>
@@ -312,17 +313,15 @@ public sealed partial class RoomsPage : UserControl
             : Chrome.ThemedBrush(card.ActualTheme, "SubtleFillColorTransparentBrush", Color.FromArgb(0, 0, 0, 0));
     }
 
-    internal void RefreshColors(ContrastScheme? scheme)
+    private void RefreshColors(ContrastScheme? scheme)
     {
         foreach (var row in _cards.Values)
         {
             PaintRow(row.Button);
-            row.Status.Foreground = Chrome.StatusBrush(ActualTheme, row.Tint);
+            row.Status.Foreground = Chrome.StatusBrush(ActualTheme, row.Tint, scheme);
             row.Track.Draw(scheme);
         }
         if (_calendar.Child is RoomDayColumn day) day.RefreshColors(scheme);
-        if (_calendar.Child is WeekCalendarView week) week.Refresh();
-        DrawAxis();
     }
 
     private void DrawAxis()
@@ -604,7 +603,7 @@ internal sealed class RoomTrack : UserControl
             {
                 Width = 2,
                 Height = 26,
-                Fill = new SolidColorBrush(scheme?.Highlight ?? Chrome.NowLine(ActualTheme, false)),
+                Fill = new SolidColorBrush(Chrome.NowLine(ActualTheme, scheme)),
             };
             Canvas.SetLeft(line, X(_marker) - 1);
             Canvas.SetTop(line, -4);

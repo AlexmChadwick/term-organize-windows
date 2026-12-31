@@ -38,6 +38,7 @@ internal sealed class PaneSplit : Grid
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
             IsTabStop = true,
+            UseSystemFocusVisuals = true,
         };
         // The divider also moves from the keyboard, so resizing is not drag-only.
         AutomationProperties.SetAutomationId(_thumb, "a11y-pane-splitter");

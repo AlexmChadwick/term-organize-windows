@@ -8,7 +8,6 @@ using Microsoft.UI.Xaml.Shapes;
 using TermOrganize.Core;
 using Windows.Foundation;
 using Windows.UI;
-using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
 
@@ -30,12 +29,14 @@ internal sealed class WeekCalendarView : UserControl
         Content = _scroll;
         MinHeight = 280;
         Chrome.ClipToBounds(this);
-        ActualThemeChanged += (_, _) => Refresh();
+        Chrome.FollowColors(this, Refresh);
     }
 
-    internal void Refresh()
+    internal void Refresh() => Refresh(ContrastScheme.Current);
+
+    private void Refresh(ContrastScheme? scheme)
     {
-        if (_shown) Paint();
+        if (_shown) Paint(scheme);
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -57,10 +58,10 @@ internal sealed class WeekCalendarView : UserControl
         _endHour = endHour;
         _showWeekends = showWeekends;
         _shown = true;
-        Paint();
+        Paint(ContrastScheme.Current);
     }
 
-    private void Paint()
+    private void Paint(ContrastScheme? scheme)
     {
         var sections = _sections;
         var colorIndex = _colorIndex;
@@ -81,16 +82,13 @@ internal sealed class WeekCalendarView : UserControl
         _canvas.Children.Clear();
         _canvas.Width = axis + days.Count * dayWidth;
         _canvas.Height = height + 28;
-        var highContrast = Chrome.HighContrast;
-        Color GridColor(byte alpha, byte r, byte g, byte b) => highContrast
-            ? Chrome.SystemColor(UIElementType.GrayText, Color.FromArgb(255, r, g, b))
-            : Color.FromArgb(alpha, r, g, b);
+        var gridColor = scheme?.GrayText ?? Color.FromArgb(40, 128, 128, 128);
 
         for (var hour = startHour; hour <= endHour; hour++)
         {
             var y = 24 + (hour - startHour) * hourHeight;
-            _canvas.Children.Add(Line(axis, y, _canvas.Width, y, GridColor(40, 128, 128, 128)));
-            var label = HourLabel(TimeOfDay.Label(hour * 60));
+            _canvas.Children.Add(Line(axis, y, _canvas.Width, y, gridColor));
+            var label = HourLabel(TimeOfDay.Label(hour * 60), scheme);
             Canvas.SetLeft(label, 0);
             Canvas.SetTop(label, y - 8);
             _canvas.Children.Add(label);
@@ -103,6 +101,7 @@ internal sealed class WeekCalendarView : UserControl
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 IsTextScaleFactorEnabled = false,
             };
+            if (scheme is not null) title.Foreground = new SolidColorBrush(scheme.WindowText);
             Canvas.SetLeft(title, axis + index * dayWidth + 8);
             Canvas.SetTop(title, 0);
             _canvas.Children.Add(title);
@@ -117,14 +116,16 @@ internal sealed class WeekCalendarView : UserControl
             var laneWidth = (dayWidth - 8) / Math.Max(1, count);
             var top = 24 + (calendarEvent.Start / 60d - startHour) * hourHeight;
             var blockHeight = Math.Max(18, (calendarEvent.End - calendarEvent.Start) / 60d * hourHeight);
-            var color = Color.FromArgb(255, calendarEvent.Color.R, calendarEvent.Color.G, calendarEvent.Color.B);
-            var fill = Chrome.ToColor(ContrastPolicy.CalendarFill(calendarEvent.Color));
-            if (highContrast)
+            var color = scheme?.ButtonText ?? Color.FromArgb(255, calendarEvent.Color.R, calendarEvent.Color.G, calendarEvent.Color.B);
+            var fill = scheme?.ButtonFace ?? Chrome.ToColor(ContrastPolicy.CalendarFill(calendarEvent.Color));
+            var label = new TextBlock
             {
-                // The palette is decorative here; the scheme colors keep the block visible.
-                color = Chrome.SystemColor(UIElementType.WindowText, color);
-                fill = Chrome.SystemColor(UIElementType.ButtonFace, fill);
-            }
+                Text = calendarEvent.Title + (calendarEvent.Subtitle is null ? "" : "\n" + calendarEvent.Subtitle),
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                IsTextScaleFactorEnabled = false,
+            };
+            if (scheme is not null) label.Foreground = new SolidColorBrush(scheme.ButtonText);
             var card = new Border
             {
                 Width = Math.Max(24, laneWidth - 4),
@@ -134,13 +135,7 @@ internal sealed class WeekCalendarView : UserControl
                 BorderThickness = new Thickness(calendarEvent.IsConflict ? 2 : 3, 1, 1, 1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(4, 2, 4, 2),
-                Child = new TextBlock
-                {
-                    Text = calendarEvent.Title + (calendarEvent.Subtitle is null ? "" : "\n" + calendarEvent.Subtitle),
-                    FontSize = 11,
-                    TextWrapping = TextWrapping.Wrap,
-                    IsTextScaleFactorEnabled = false,
-                },
+                Child = label,
             };
             Canvas.SetLeft(card, axis + dayIndex * dayWidth + 4 + lane * laneWidth);
             Canvas.SetTop(card, top);
@@ -156,22 +151,24 @@ internal sealed class WeekCalendarView : UserControl
                 var y = 24 + (minutes / 60d - startHour) * hourHeight;
                 var dayIndex = days.IndexOf((int)now.DayOfWeek);
                 var marker = Line(axis + dayIndex * dayWidth, y, axis + (dayIndex + 1) * dayWidth, y,
-                    Chrome.NowLine(ActualTheme, highContrast));
+                    Chrome.NowLine(ActualTheme, scheme));
                 marker.StrokeThickness = 2;
                 _canvas.Children.Add(marker);
             }
         }
     }
 
-    private TextBlock HourLabel(string text)
+    private TextBlock HourLabel(string text, ContrastScheme? scheme)
     {
         var theme = ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
         var label = new TextBlock
         {
             Text = text,
             Style = Chrome.StyleOf("CaptionTextBlockStyle"),
-            Foreground = Chrome.ThemedBrush(theme, "TextFillColorSecondaryBrush",
-                theme == ElementTheme.Dark ? Color.FromArgb(255, 200, 200, 200) : Color.FromArgb(255, 96, 96, 96)),
+            Foreground = scheme is null
+                ? Chrome.ThemedBrush(theme, "TextFillColorSecondaryBrush",
+                    theme == ElementTheme.Dark ? Color.FromArgb(255, 200, 200, 200) : Color.FromArgb(255, 96, 96, 96))
+                : new SolidColorBrush(scheme.WindowText),
             // Hour labels sit at computed pixel positions, so they stay out of text scaling.
             IsTextScaleFactorEnabled = false,
         };

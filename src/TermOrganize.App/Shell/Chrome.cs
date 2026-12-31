@@ -124,6 +124,26 @@ internal static class Chrome
         return block;
     }
 
+    private static event Action<ContrastScheme?>? SchemeChanged;
+
+    public static void NotifySchemeChanged(ContrastScheme? scheme) => SchemeChanged?.Invoke(scheme);
+
+    // System colors can change without a theme change. Subscribe only while the view
+    // is attached so navigating away releases the page and its controls.
+    public static void FollowColors(FrameworkElement element, Action<ContrastScheme?> paint)
+    {
+        element.Loaded += (_, _) =>
+        {
+            SchemeChanged += paint;
+            paint(ContrastScheme.Current);
+        };
+        element.Unloaded += (_, _) => SchemeChanged -= paint;
+        element.ActualThemeChanged += (_, _) =>
+        {
+            if (element.IsLoaded) paint(ContrastScheme.Current);
+        };
+    }
+
     /// <summary>Secondary text color that follows the theme, including high contrast.</summary>
     public static void Muted(TextBlock block) => PaintForeground(block, "TextFillColorSecondaryBrush", ContrastRole.TextSecondary);
 
@@ -132,31 +152,22 @@ internal static class Chrome
 
     private static void PaintForeground(TextBlock block, string key, ContrastRole role)
     {
-        void Paint()
+        FollowColors(block, scheme =>
         {
             var dark = block.ActualTheme == ElementTheme.Dark;
-            var theme = dark ? ElementTheme.Dark : ElementTheme.Light;
-            block.Foreground = ThemedBrush(theme, key, ToColor(ContrastPolicy.Fallback(role, dark, HighContrast)));
-        }
-        block.Loaded += (_, _) => Paint();
-        block.ActualThemeChanged += (_, _) => Paint();
+            block.Foreground = scheme is null
+                ? ThemedBrush(block.ActualTheme, key, ToColor(ContrastPolicy.Fallback(role, dark, false)))
+                : new SolidColorBrush(role == ContrastRole.TextDisabled ? scheme.GrayText : scheme.WindowText);
+        });
     }
 
-    /// <summary>A status tint (free, busy, soon) as a text brush. High contrast drops the color; the words carry the meaning.</summary>
-    public static void StatusTint(TextBlock block, string tint)
-    {
-        block.Loaded += (_, _) => block.Foreground = StatusBrush(block.ActualTheme, tint);
-        block.ActualThemeChanged += (_, _) => block.Foreground = StatusBrush(block.ActualTheme, tint);
-    }
+    /// <summary>High contrast drops the status tint. The words carry the meaning.</summary>
+    public static void StatusTint(TextBlock block, string tint) =>
+        FollowColors(block, scheme => block.Foreground = StatusBrush(block.ActualTheme, tint, scheme));
 
-    public static SolidColorBrush StatusBrush(ElementTheme theme, string tint)
-    {
-        var dark = theme == ElementTheme.Dark;
-        var role = ContrastPolicy.StatusRole(tint);
-        return HighContrast
-            ? new SolidColorBrush(SystemColor(role, dark))
-            : new SolidColorBrush(ToColor(ContrastPolicy.Fallback(role, dark, highContrast: false)));
-    }
+    public static SolidColorBrush StatusBrush(ElementTheme theme, string tint, ContrastScheme? scheme) =>
+        new(scheme?.WindowText ?? ToColor(ContrastPolicy.Fallback(
+            ContrastPolicy.StatusRole(tint), theme == ElementTheme.Dark, highContrast: false)));
 
     /// <summary>
     /// A fixed-height scroller. An unconstrained ScrollViewer grows with its content, so a dialog
@@ -342,11 +353,8 @@ internal static class Chrome
 
     public static Color ToColor(Rgba rgba) => Color.FromArgb(rgba.Alpha, rgba.Color.R, rgba.Color.G, rgba.Color.B);
 
-    public static Color NowLine(ElementTheme theme, bool highContrast)
-    {
-        var fallback = ToColor(ContrastPolicy.NowLine(theme == ElementTheme.Dark, highContrast));
-        return highContrast ? SystemColor(UIElementType.Highlight, fallback) : fallback;
-    }
+    public static Color NowLine(ElementTheme theme, ContrastScheme? scheme) =>
+        scheme?.Highlight ?? ToColor(ContrastPolicy.NowLine(theme == ElementTheme.Dark, highContrast: false));
 
     public static Brush ThemedBrush(ElementTheme theme, string key, Color fallback)
     {

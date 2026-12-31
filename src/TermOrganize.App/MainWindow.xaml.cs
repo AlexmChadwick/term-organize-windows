@@ -340,7 +340,7 @@ public sealed partial class MainWindow : Window
     private void RefreshColors(ContrastScheme? scheme)
     {
         PaintChrome(Root.ActualTheme, scheme);
-        if (Host.Children.FirstOrDefault() is RoomsPage rooms) rooms.RefreshColors(scheme);
+        Chrome.NotifySchemeChanged(scheme);
     }
 
     internal void PaintChrome(ElementTheme theme, ContrastScheme? scheme)

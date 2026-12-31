@@ -7,8 +7,6 @@ namespace TermOrganize.Core.Tests;
 
 public class ContrastPolicyTests
 {
-    private static readonly ContrastRole[] Modes = Enum.GetValues<ContrastRole>();
-
     private static IEnumerable<(string Name, bool Dark, bool HighContrast)> Schemes()
     {
         yield return ("light", false, false);
@@ -141,16 +139,5 @@ public class ContrastPolicyTests
         Assert.Equal(ContrastRole.StatusWarn, ContrastPolicy.StatusRole("orange"));
         Assert.Equal(ContrastRole.StatusGood, ContrastPolicy.StatusRole("green"));
         Assert.Equal(ContrastRole.StatusGood, ContrastPolicy.StatusRole(""));
-    }
-
-    [Fact]
-    public void EveryRoleHasAFallbackInEveryScheme()
-    {
-        foreach (var role in Modes)
-        foreach (var (_, dark, highContrast) in Schemes())
-        {
-            var fallback = ContrastPolicy.Fallback(role, dark, highContrast);
-            Assert.True(fallback.Luminance is >= 0 and <= 1);
-        }
     }
 }

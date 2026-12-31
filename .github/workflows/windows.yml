@@ -34,6 +34,15 @@ jobs:
       - name: Test the core library
         run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --nologo --filter "Category!=LiveBanner"
 
+      - name: Test the MCP server
+        run: dotnet test tests/TermOrganize.Mcp.Tests/TermOrganize.Mcp.Tests.csproj -c Release --nologo
+
+      - name: Check the public Banner term list on manual runs
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TERMORGANIZE_LIVE_BANNER: "1"
+        run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --no-build --nologo --filter "Category=LiveBanner"
+
   package:
     runs-on: windows-latest
     steps:

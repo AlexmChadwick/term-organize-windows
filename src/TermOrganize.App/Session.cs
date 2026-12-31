@@ -7,10 +7,12 @@ namespace TermOrganize;
 
 public sealed class AppSession
 {
-    private readonly Dictionary<string, CatalogIndex> _indexes = new(StringComparer.Ordinal);
+    private readonly IndexCache _indexes;
+    private volatile IReadOnlyList<Term> _bundledTerms = [];
+    internal Task Startup { get; }
 
     public UserDataStore Store { get; } = new();
-    private CatalogView _view = new();
+    private volatile CatalogView _view = new();
     private int _selection;
 
     public CatalogIndex? Index => _view.Index;
@@ -25,6 +27,8 @@ public sealed class AppSession
 
     public AppSession()
     {
+        _indexes = new IndexCache(LoadIndexFromDisk);
+        _indexes.Loaded += () => Changed?.Invoke();
         try { Store.WatchForExternalEdits(); }
         catch (Exception) { /* save-time merge still protects the file */ }
         Store.ExternalEditApplied += () =>
@@ -32,15 +36,15 @@ public sealed class AppSession
             ExternalDataRevision++;
             Changed?.Invoke();
         };
-        _ = LoadAsync();
+        Startup = Task.Run(LoadStartup);
     }
 
-    public async Task LoadAsync()
+    private void LoadStartup()
     {
         try
         {
-            var catalog = await Task.Run(() => OpenStartupCatalog(Store.Preferences.SelectedTermCode)).ConfigureAwait(false);
-            Remember(catalog);
+            WarmBundledTerms();
+            Remember(OpenStartupCatalog(Store.Preferences.SelectedTermCode));
         }
         catch (Exception ex)
         {
@@ -48,6 +52,18 @@ public sealed class AppSession
         }
         Changed?.Invoke();
     }
+
+    /// <summary>Decodes the bundled term names once, off the UI thread, for <see cref="TermName"/>.</summary>
+    private void WarmBundledTerms()
+    {
+        try { _bundledTerms = BundledCatalog.BundledTerms(); }
+        catch (Exception) { /* the name fallback simply stays empty */ }
+    }
+
+    // Both picker updates share the same snapshot as Up Next. Omitting the bundled
+    // argument would decode every bundled catalog again on the UI thread.
+    public List<Term> PickerTerms(IEnumerable<Term> live) =>
+        BundledCatalog.PickerTerms(Term, live, _bundledTerms);
 
     public void RememberTerms(IReadOnlyList<Term> terms) => KnownTerms = terms;
 
@@ -58,7 +74,7 @@ public sealed class AppSession
     public async Task SelectAsync(Term term, bool force = false, Action<string>? progress = null, CancellationToken cancellationToken = default)
     {
         var selection = Interlocked.Increment(ref _selection);
-        if (!force && _indexes.TryGetValue(term.Code, out var loaded))
+        if (!force && _indexes.TryGet(term.Code, out var loaded))
         {
             Use(loaded);
             return;
@@ -92,7 +108,7 @@ public sealed class AppSession
                 progress: (done, total) => progress?.Invoke(total <= 0 ? $"Downloading {term.Name}\u2026" : $"Downloading {term.Name}\u2026 {done:N0} sections"),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             // Another term was picked while this one downloaded. Keep it for later without showing it.
-            if (selection != Volatile.Read(ref _selection)) _indexes[term.Code] = CatalogIndex.Build(catalog);
+            if (selection != Volatile.Read(ref _selection)) _indexes.Put(CatalogIndex.Build(catalog));
             else Remember(catalog);
         }
         catch (Exception ex)
@@ -107,7 +123,44 @@ public sealed class AppSession
 
     /// <summary>Every term kept in memory, newest code first, for NUpath lookups.</summary>
     public IReadOnlyList<CatalogIndex> IndexesNewestFirst() =>
-        _indexes.Values.OrderByDescending(index => index.Term.Code, StringComparer.Ordinal).ToList();
+        _indexes.Snapshot().OrderByDescending(index => index.Term.Code, StringComparer.Ordinal).ToList();
+
+    /// <summary>
+    /// The index for a term already in memory, for Up Next. A missing term loads once in
+    /// the background and <see cref="Changed"/> fires when it arrives; a term that failed
+    /// is not retried. Never reads disk on the caller's thread, so the launch path and the
+    /// one-minute tick stay fast.
+    /// </summary>
+    public CatalogIndex? IndexInMemory(string code, out bool pending) =>
+        _indexes.GetOrLoad(code, out pending, startupPending: _view is { Index: null, Error: null });
+
+    /// <summary>The download cache, then the bundled snapshots. Runs on a pool thread.</summary>
+    private static CatalogIndex? LoadIndexFromDisk(string code)
+    {
+        TermCatalog? catalog = null;
+        try { catalog = TermCatalogCache.TryLoad(code); }
+        catch (Exception) { catalog = null; }
+        if (catalog is null)
+        {
+            try { catalog = BundledCatalog.TryLoad(code); }
+            catch (Exception) { catalog = null; }
+        }
+        return catalog is null ? null : CatalogIndex.Build(catalog);
+    }
+
+    /// <summary>
+    /// The short display name of a known term, for the Up Next header while the term's
+    /// catalog is not loaded. Reads only terms already listed in memory: the bundled names
+    /// are decoded once in the background at launch, never on the caller's thread.
+    /// </summary>
+    public string? TermName(string code)
+    {
+        foreach (var term in KnownTerms)
+            if (term.Code == code) return term.ShortName;
+        foreach (var term in _bundledTerms)
+            if (term.Code == code) return term.ShortName;
+        return null;
+    }
 
     /// <summary>
     /// Replaces one course's sections with a live Banner response and rebuilds the lookup tables.
@@ -118,7 +171,7 @@ public sealed class AppSession
     {
         if (Index is null || !CatalogBuilder.ApplyCourseRefresh(Index.Catalog, key, sections)) return false;
         var rebuilt = CatalogIndex.Build(Index.Catalog);
-        _indexes[rebuilt.Term.Code] = rebuilt;
+        _indexes.Put(rebuilt);
         _view = _view with { Index = rebuilt, Term = rebuilt.Term };
         ClampCredits();
         return true;
@@ -151,7 +204,7 @@ public sealed class AppSession
     private void Remember(TermCatalog catalog)
     {
         var index = CatalogIndex.Build(catalog);
-        _indexes[catalog.Term.Code] = index;
+        _indexes.Put(index);
         Use(index);
         ClampCredits();
     }

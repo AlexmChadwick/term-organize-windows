@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 using System.Runtime.InteropServices;
-using System.Text.Json;
+using Microsoft.Windows.Widgets;
 using Microsoft.Windows.Widgets.Providers;
 using TermOrganize.Core;
 using WinRT;
@@ -45,21 +45,21 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
     public void CreateWidget(WidgetContext widgetContext)
     {
         _active[widgetContext.Id] = true;
-        Push(widgetContext.Id);
+        Push(widgetContext);
     }
 
     public void DeleteWidget(string widgetId, string customState) => _active.Remove(widgetId);
 
     public void OnActionInvoked(WidgetActionInvokedArgs actionInvokedArgs) =>
-        Push(actionInvokedArgs.WidgetContext.Id);
+        Push(actionInvokedArgs.WidgetContext);
 
     public void OnWidgetContextChanged(WidgetContextChangedArgs contextChangedArgs) =>
-        Push(contextChangedArgs.WidgetContext.Id);
+        Push(contextChangedArgs.WidgetContext);
 
     public void Activate(WidgetContext widgetContext)
     {
         _active[widgetContext.Id] = true;
-        Push(widgetContext.Id);
+        Push(widgetContext);
     }
 
     public void Deactivate(string widgetId)
@@ -67,26 +67,13 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
         if (_active.ContainsKey(widgetId)) _active[widgetId] = false;
     }
 
-    private static void Push(string widgetId)
+    private static void Push(WidgetContext context)
     {
         try
         {
-            var line = JsonSerializer.Serialize(UpNextLines.FromDisk());
-            var template = $$"""
+            var update = new WidgetUpdateRequestOptions(context.Id)
             {
-              "type": "AdaptiveCard",
-              "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
-              "version": "1.5",
-              "body": [
-                { "type": "TextBlock", "text": "Up Next", "weight": "Bolder", "size": "Medium", "color": "Attention" },
-                { "type": "TextBlock", "text": {{line}}, "wrap": true, "size": "Large" },
-                { "type": "TextBlock", "text": "From your primary schedule. Unofficial, and not affiliated with Northeastern.", "wrap": true, "isSubtle": true, "size": "Small" }
-              ]
-            }
-            """;
-            var update = new WidgetUpdateRequestOptions(widgetId)
-            {
-                Template = template,
+                Template = UpNextCard.Template(UpNextLines.ModelFromDisk(), medium: context.Size == WidgetSize.Medium),
                 Data = "{}",
                 CustomState = "",
             };
@@ -101,54 +88,50 @@ public sealed partial class UpNextWidgetProvider : IWidgetProvider
 
 internal static class UpNextLines
 {
-    public static string Current(UserDataStore store, CatalogIndex? index, DateTime now)
+    /// <summary>
+    /// The tray flyout text: the next class of the active My Schedule plan, chosen by term
+    /// window rather than by the term being browsed, so planning next semester never hides
+    /// today's classes. Only indexes already in memory are read on this thread; a missing
+    /// term loads once in the background and the flyout shows a loading state until it
+    /// arrives, so launch and the one-minute tick never decode a catalog on the UI thread.
+    /// </summary>
+    public static string Current(AppSession session, DateTime now)
     {
-        var term = index?.Term;
-        var plan = term is null ? null : store.PrimaryPlan(term.Code);
-        if (index is null || plan is null || term is null)
-            return "No class on the calendar yet. Pick sections in a schedule.";
-        var minutes = now.Hour * 60 + now.Minute;
-        var today = (int)now.DayOfWeek;
-        string? next = null;
-        var best = int.MaxValue;
-        foreach (var crn in plan.SelectedCRNs)
-        {
-            var section = index.Section(crn);
-            if (section is null) continue;
-            foreach (var meeting in section.WeeklyMeetings)
-            {
-                if (meeting.Start is not int start || !meeting.Days.Contains(today)) continue;
-                var delta = start >= minutes - 60 ? start - minutes : start + 24 * 60 - minutes;
-                if (delta < best)
-                {
-                    best = delta;
-                    next = $"{section.CourseKey} \u00b7 {meeting.Days.CompactLabel} {meeting.TimeLabel} \u00b7 {meeting.LocationLabel}";
-                }
-            }
-        }
-        return next ?? "Nothing else today.";
+        var plan = ActivePlan.Primary(session.Store.Plans, now);
+        if (plan is null) return UpNextMenu.Build(null, null, null, now).Text;
+        var index = session.IndexInMemory(plan.TermCode, out var pending);
+        var termName = session.TermName(plan.TermCode);
+        return pending
+            ? UpNextMenu.Loading(plan, termName).Text
+            : UpNextMenu.Build(plan, index, termName, now).Text;
     }
 
-    public static string FromDisk()
+    /// <summary>The widget card model, read from disk by the widget host process.</summary>
+    public static UpNextMenu.Model ModelFromDisk()
     {
         try
         {
             var store = new UserDataStore();
-            var code = store.Preferences.SelectedTermCode;
-            if (string.IsNullOrEmpty(code))
-                return "No class on the calendar yet. Pick sections in a schedule.";
+            var now = TermCalendar.Now();
+            var plan = ActivePlan.Primary(store.Plans, now);
+            if (plan is null) return UpNextMenu.Build(null, null, null, now);
             TermCatalog? catalog = null;
-            try { catalog = TermCatalogCache.TryLoad(code); } catch (Exception) { catalog = null; }
+            try { catalog = TermCatalogCache.TryLoad(plan.TermCode); }
+            catch (Exception) { catalog = null; }
             if (catalog is null)
             {
-                try { catalog = BundledCatalog.TryLoad(code); }
+                try { catalog = BundledCatalog.TryLoad(plan.TermCode); }
                 catch (Exception) { catalog = null; }
             }
-            return Current(store, catalog is null ? null : CatalogIndex.Build(catalog), TermCalendar.Now());
+            // A bundled lookup already failed for this code. Scanning every other
+            // bundled catalog cannot provide a matching name.
+            if (catalog is null) return UpNextMenu.Build(plan, null, null, now);
+            var index = CatalogIndex.Build(catalog);
+            return UpNextMenu.Build(plan, index, null, now);
         }
         catch (Exception)
         {
-            return "Up Next couldn\u2019t read the schedule.";
+            return new UpNextMenu.Model(UpNextMenu.Kind.DataUnavailable, "", ["Up Next couldn\u2019t read the schedule."], []);
         }
     }
 }

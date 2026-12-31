@@ -33,6 +33,8 @@ public sealed partial class MainWindow : Window
     private int _shownDataRevision;
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _seatAlert = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _upNextTimer;
     private TaskbarIcon? _tray;
 
     public MainWindow()
@@ -62,7 +64,11 @@ public sealed partial class MainWindow : Window
         // Only the title text is the drag region. The term box and theme button stay real controls.
         SetTitleBar(DragRegion);
         Root.SizeChanged += (_, _) => SyncChromeMetrics();
-        Activated += (_, _) => SyncCaptionSpacer();
+        Activated += (_, _) =>
+        {
+            SyncCaptionSpacer();
+            StartUpNextTicker();
+        };
         AppWindow.Closing += (_, args) =>
         {
             if (_exiting) return;
@@ -144,19 +150,35 @@ public sealed partial class MainWindow : Window
         foreach (var item in Nav.MenuItems.OfType<NavigationViewItem>())
             if ((item.Tag as string) == tag) Nav.SelectedItem = item;
         if (tag == "settings") Nav.SelectedItem = Nav.SettingsItem;
-        Show(tag);
+        Show(tag, navigating: true);
     }
 
-    public void SetUpNext(string text) => _upNext.Text = text;
+    /// <summary>
+    /// A seat alert shows on its own line above Up Next, so the one-minute tick never
+    /// overwrites it. It clears when the user opens the app or the watchlist.
+    /// </summary>
+    public void SetSeatAlert(string text)
+    {
+        _seatAlert.Text = text;
+        _seatAlert.Visibility = Visibility.Visible;
+    }
+
+    private void ClearSeatAlert()
+    {
+        _seatAlert.Text = "";
+        _seatAlert.Visibility = Visibility.Collapsed;
+    }
 
     public void SetStatus(string text) =>
         Disclaimer.Text = string.IsNullOrWhiteSpace(text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
             : text + "  " + LegalText.UnofficialNotice;
 
-    private void Show(string tag)
+    private void Show(string tag, bool navigating = false)
     {
         _area = tag;
+        // A data or layout refresh can rebuild the watchlist while the window is hidden.
+        if (navigating && tag == "watch") ClearSeatAlert();
         _shownIndex = App.Session.Index;
         _shownError = App.Session.Error;
         _shownDataRevision = App.Session.ExternalDataRevision;
@@ -182,7 +204,7 @@ public sealed partial class MainWindow : Window
     {
         if (_suppressNav) return;
         if (args.IsSettingsSelected) { Show("settings"); return; }
-        if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag) Show(tag);
+        if (args.SelectedItem is NavigationViewItem item && item.Tag is string tag) Show(tag, navigating: true);
     }
 
     private void RefreshChrome()
@@ -191,7 +213,7 @@ public sealed partial class MainWindow : Window
         Title = session.Term is null ? "Term Organize" : $"Term Organize — {session.Term.Name}";
         if (session.Index is not null && TermPicker.Items.Count == 0)
         {
-            foreach (var term in BundledCatalog.PickerTerms(session.Term, []))
+            foreach (var term in session.PickerTerms([]))
                 TermPicker.Items.Add(new TermChoice(term));
         }
         if (!ReferenceEquals(_shownIndex, session.Index) || _shownError != session.Error || _shownDataRevision != session.ExternalDataRevision)
@@ -205,12 +227,12 @@ public sealed partial class MainWindow : Window
         IReadOnlyList<Term> live = [];
         try { live = await BannerTermList.FetchAsync(); }
         catch (Exception) { /* offline: the bundled terms still work */ }
-        var bundled = BundledCatalog.BundledTerms();
+        await App.Session.Startup;
         DispatcherQueue.TryEnqueue(() =>
         {
             _fillingTerms = true;
             TermPicker.Items.Clear();
-            var options = BundledCatalog.PickerTerms(App.Session.Term, live, bundled);
+            var options = App.Session.PickerTerms(live);
             foreach (var term in options) TermPicker.Items.Add(new TermChoice(term));
             App.Session.RememberTerms(options);
             var selected = BundledCatalog.SelectedCode(App.Session.Term?.Code, App.Session.Store.Preferences.SelectedTermCode);
@@ -221,6 +243,7 @@ public sealed partial class MainWindow : Window
                     TermPicker.SelectedIndex = i;
             }
             _fillingTerms = false;
+            RefreshUpNext();
         });
     }
 
@@ -598,6 +621,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await ScreenshotSweep.CaptureAsync(this);
+            VerifyTraySeatAlert();
             try { FinishSweep(); } catch (Exception ex) { ScreenshotSweep.Log("finish: " + ScreenshotSweep.Describe(ex)); }
             Environment.Exit(0);
         }
@@ -606,6 +630,33 @@ public sealed partial class MainWindow : Window
             ScreenshotSweep.WriteError(ex);
             try { FinishSweep(); } catch (Exception) { }
             Environment.Exit(1);
+        }
+    }
+
+    // Exercise the real WinUI text blocks. The tray popup is outside the screenshot tree.
+    private void VerifyTraySeatAlert()
+    {
+        const string alert = "Seats open";
+        Select("watch");
+        SetSeatAlert(alert);
+        _upNext.Text = "";
+        RefreshUpNext();
+        if (_upNext.Text.Length == 0 || _seatAlert.Text != alert || _seatAlert.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("The Up Next tick lost the seat alert.");
+        Show(_area);
+        if (_seatAlert.Text != alert || _seatAlert.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("A watchlist redraw cleared the seat alert.");
+        Select("watch");
+        RequireCleared();
+        SetSeatAlert(alert);
+        ShowWindow(this, null);
+        RequireCleared();
+        ScreenshotSweep.Log("Tray seat alert checks passed");
+
+        void RequireCleared()
+        {
+            if (_seatAlert.Text.Length != 0 || _seatAlert.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Opening the watchlist or window left the seat alert visible.");
         }
     }
 
@@ -917,8 +968,9 @@ public sealed partial class MainWindow : Window
         return block;
     }
 
-    private void ShowWindow(object sender, RoutedEventArgs e)
+    private void ShowWindow(object sender, RoutedEventArgs? e)
     {
+        ClearSeatAlert();
         AppWindow.Show();
         Activate();
     }
@@ -935,15 +987,44 @@ public sealed partial class MainWindow : Window
 
     public void RefreshUpNext()
     {
-        var session = App.Session;
-        var line = UpNextLines.Current(session.Store, session.Index, TermCalendar.Now());
-        _upNext.Text = line == "Nothing else today." ? "Nothing else today. The tray flyout is Up Next." : line;
+        try
+        {
+            _upNext.Text = UpNextLines.Current(App.Session, TermCalendar.Now());
+        }
+        catch (Exception)
+        {
+            // Up Next is a convenience. A failure here must not break the chrome refresh.
+        }
+    }
+
+    /// <summary>
+    /// The Mac menu bar extra ticks every minute, so "in 25 min" stays honest. The timer
+    /// starts on the first activation, when the window's dispatcher queue exists.
+    /// </summary>
+    private void StartUpNextTicker()
+    {
+        if (_upNextTimer is not null) return;
+        try
+        {
+            _upNextTimer = DispatcherQueue.CreateTimer();
+            _upNextTimer.Interval = TimeSpan.FromMinutes(1);
+            _upNextTimer.Tick += (_, _) =>
+            {
+                if (!_exiting) RefreshUpNext();
+            };
+            _upNextTimer.Start();
+        }
+        catch (Exception)
+        {
+            // Without the ticker the flyout still refreshes on navigation and plan edits.
+        }
     }
 
     private TaskbarIcon BuildTray()
     {
         var panel = new StackPanel { Spacing = 8 };
         panel.Children.Add(new TextBlock { Text = "Up Next", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        panel.Children.Add(_seatAlert);
         panel.Children.Add(_upNext);
         var open = new Button { Content = "Open Term Organize", HorizontalAlignment = HorizontalAlignment.Left };
         open.Click += ShowWindow;

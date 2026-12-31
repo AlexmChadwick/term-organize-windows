@@ -20,6 +20,7 @@ public static class UpNext
     public sealed class Item
     {
         public required string CourseCode { get; init; }
+        public required string Title { get; init; }
         public required string ClassType { get; init; }
         public required string Location { get; init; }
         public int StartMinutes { get; init; }
@@ -104,6 +105,7 @@ public static class UpNext
         return new Result.Class(new Item
         {
             CourseCode = next.Meeting.CourseCode,
+            Title = next.Meeting.Title,
             ClassType = next.Meeting.ClassType,
             Location = next.Meeting.Location,
             StartMinutes = next.Meeting.Start,
@@ -135,7 +137,7 @@ public static class UpNext
         return new Result.Class(item);
     }
 
-    private sealed record Flat(string CourseCode, string ClassType, string Location, int Weekday, int Start, int End, string? StartDate, string? EndDate);
+    private sealed record Flat(string CourseCode, string Title, string ClassType, string Location, int Weekday, int Start, int End, string? StartDate, string? EndDate);
 
     private static List<Flat> Flatten(IReadOnlyList<CourseSection> sections)
     {
@@ -151,7 +153,7 @@ public static class UpNext
                 {
                     var key = $"{section.Crn}|{day}|{start}|{end}|{meeting.StartDate}|{meeting.EndDate}";
                     if (!seen.Add(key)) continue;
-                    meetings.Add(new Flat(section.CourseKey.ToString(), section.ClassType, location, day, start, end, meeting.StartDate, meeting.EndDate));
+                    meetings.Add(new Flat(section.CourseKey.ToString(), section.Title, section.ClassType, location, day, start, end, meeting.StartDate, meeting.EndDate));
                 }
             }
         }
@@ -177,6 +179,7 @@ public static class UpNext
                 return new Item
                 {
                     CourseCode = meeting.CourseCode,
+                    Title = meeting.Title,
                     ClassType = meeting.ClassType,
                     Location = meeting.Location,
                     StartMinutes = meeting.Start,

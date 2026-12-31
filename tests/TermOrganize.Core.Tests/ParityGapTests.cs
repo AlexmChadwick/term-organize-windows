@@ -278,7 +278,7 @@ public class ParityGapTests
     {
         Assert.Equal("a.lovelace@northeastern.edu", InstructorEmail.Institutional("a.lovelace@northeastern.edu"));
         Assert.Equal("Ada@NEU.edu", InstructorEmail.Institutional("Ada@NEU.edu"));
-        Assert.Equal("ada@northeastern.edu", InstructorEmail.Institutional("  ada@northeastern.edu  "));
+        Assert.Null(InstructorEmail.Institutional("  ada@northeastern.edu  "));
         Assert.Equal("ada@northeastern.edu", InstructorEmail.Institutional("Ada Lovelace <ada@northeastern.edu>"));
         Assert.Null(InstructorEmail.Institutional("ada@husky.neu.edu"));
         Assert.Null(InstructorEmail.Institutional("ada@coe.neu.edu"));

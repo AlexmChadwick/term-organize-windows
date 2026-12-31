@@ -79,6 +79,18 @@ public sealed class CatalogToolTests
     static List<Dictionary<string, object?>> Rows(Dictionary<string, object?> result) =>
         (List<Dictionary<string, object?>>)result["courses"]!;
 
+    [Theory]
+    [InlineData("neu.edu ")]
+    [InlineData("northeastern.edu\n")]
+    [InlineData("neu.edu.")]
+    [InlineData("northea\u017ftern.edu")]
+    [InlineData("dept.northeastern.edu")]
+    public void InstructorFieldsRejectInexactDomains(string domain)
+    {
+        Assert.False(TextFormat.IsAllowedEmailDomain(domain));
+        Assert.Null(SectionJson.AllowedEmail("staff@" + domain));
+    }
+
     [Fact]
     public void ForbiddenInstructorEmailsNeverAppear()
     {

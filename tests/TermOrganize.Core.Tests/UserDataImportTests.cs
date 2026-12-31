@@ -186,6 +186,7 @@ public sealed class UserDataImportTests : IDisposable
         };
         var result = store.ImportReplacing(Write("new.json", NewPlan));
         Assert.Equal(UserDataCommit.StoredFileBusy, result.Commit);
+        Assert.Contains("can't be accessed", result.Message("new.json"));
         Assert.Equal(before, File.ReadAllText(store.FilePath));
         Assert.Equal("Original", Assert.Single(store.Plans).Name);
     }
@@ -252,10 +253,22 @@ public sealed class UserDataImportTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task WatcherErrorReloadsAnEditWithNoChangeEvent()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WatcherErrorReloadsAnEditWithNoChangeEvent(bool denyFirstRead)
     {
-        var store = StoreWithPlan();
+        var original = StoreWithPlan();
+        var attempts = 0;
+        var store = new UserDataStore(original.FilePath)
+        {
+            ReadForChanges = path =>
+            {
+                if (Interlocked.Increment(ref attempts) == 1 && denyFirstRead)
+                    throw new UnauthorizedAccessException();
+                return File.ReadAllBytes(path);
+            },
+        };
         // Finish the edit before watching so only the overflow can trigger a reload.
         File.WriteAllText(store.FilePath, NewPlan);
         var reloaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -266,6 +279,7 @@ public sealed class UserDataImportTests : IDisposable
         {
             watcher.ReportOverflow();
             await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(denyFirstRead ? 2 : 1, attempts);
             Assert.Equal("Imported", Assert.Single(store.Plans).Name);
         }
         finally

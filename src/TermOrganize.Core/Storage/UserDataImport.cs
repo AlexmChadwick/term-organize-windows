@@ -11,7 +11,7 @@ public enum UserDataCommit
     NeedsConfirmation,
     /// <summary>Nothing changed. Another program left the stored file unreadable.</summary>
     StoredFileUnreadable,
-    /// <summary>Nothing changed in memory. Other writers kept changing or locking the stored file.</summary>
+    /// <summary>Nothing changed in memory. The stored file kept changing or could not be accessed.</summary>
     StoredFileBusy,
     /// <summary>Nothing changed. The current file could not be copied to its backup.</summary>
     BackupFailed,
@@ -48,7 +48,7 @@ public sealed record UserDataImportResult(UserDataCommit Commit, int SkippedEntr
         UserDataCommit.Saved => "Imported " + fileName + ".",
         UserDataCommit.NeedsConfirmation => "Import canceled. Your data was not changed.",
         UserDataCommit.StoredFileUnreadable => "Nothing was imported. Your saved data file was changed by another program and can't be read.",
-        UserDataCommit.StoredFileBusy => "Nothing was imported. Another program is using your saved data file. Try again.",
+        UserDataCommit.StoredFileBusy => "Nothing was imported. Your saved data file is busy or can't be accessed. Try again.",
         UserDataCommit.BackupFailed => "Nothing was imported. Your current data could not be backed up.",
         _ => "",
     };

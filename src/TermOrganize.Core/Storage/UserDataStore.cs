@@ -652,7 +652,7 @@ public sealed class UserDataStore
                 if (replacement is not null) AssignFrom(data);
                 _baseline = written;
                 _diskHash = hash;
-                _diskWriteTimeUtc = File.GetLastWriteTimeUtc(_path);
+                _diskWriteTimeUtc = DiskWriteTimeUtc();
                 return UserDataCommit.Saved;
             }
             return UserDataCommit.StoredFileBusy;
@@ -709,7 +709,7 @@ public sealed class UserDataStore
             }
             if (!TryReadDisk(out var hash, out var disk, out var changed, out var unreadable))
             {
-                // The writer still has the file open. Closing it may not raise another event.
+                // Regaining read access may not raise another event.
                 ScheduleReload();
                 return;
             }
@@ -745,20 +745,20 @@ public sealed class UserDataStore
         data = null;
         changed = false;
         unreadable = false;
-        if (!File.Exists(_path))
+        // File.Exists can also return false for access errors. Only a missing file
+        // should be treated as an outside deletion.
+        byte[] bytes;
+        try { bytes = ReadForChanges(_path); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
             changed = _diskHash.Length > 0;
             return true;
         }
-        byte[] bytes;
-        try { bytes = ReadForChanges(_path); }
-        catch (IOException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
         hash = Hash(bytes);
-        DateTime mtime;
-        try { mtime = File.GetLastWriteTimeUtc(_path); }
-        catch (IOException) { mtime = default; }
         if (hash == _diskHash)
         {
+            var mtime = DiskWriteTimeUtc();
             if (mtime != _diskWriteTimeUtc) _diskWriteTimeUtc = mtime;
             return true;
         }
@@ -773,8 +773,13 @@ public sealed class UserDataStore
         AssignFrom(data);
         _baseline = UserDataMerge.Clone(data);
         _diskHash = hash;
-        try { _diskWriteTimeUtc = File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default; }
-        catch (IOException) { _diskWriteTimeUtc = default; }
+        _diskWriteTimeUtc = DiskWriteTimeUtc();
+    }
+
+    private DateTime DiskWriteTimeUtc()
+    {
+        try { return File.Exists(_path) ? File.GetLastWriteTimeUtc(_path) : default; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return default; }
     }
 
     private void AssignFrom(UserData data)

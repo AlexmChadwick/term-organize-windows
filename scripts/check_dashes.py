@@ -37,7 +37,7 @@ def find(text):
 
 
 def read_baseline(path):
-    allowed = {}
+    allowed: dict[str, int] = {}
     if not path.exists():
         return allowed
     for line in path.read_text(encoding="utf-8").splitlines():

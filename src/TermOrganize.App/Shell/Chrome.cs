@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TermOrganize.Core;
@@ -71,6 +72,14 @@ internal static class Chrome
         };
         ToolTipService.SetToolTip(block, text);
         return block;
+    }
+
+    public static void SetLiveText(TextBlock status, string text)
+    {
+        if (status.Text == text) return;
+        status.Text = text;
+        if (status.IsLoaded && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            FrameworkElementAutomationPeer.CreatePeerForElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 
     public static TextBlock Body(string text, bool wrap = true) => new()

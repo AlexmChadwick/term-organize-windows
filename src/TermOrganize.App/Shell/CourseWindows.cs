@@ -2,12 +2,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using TermOrganize.Core;
 using Windows.System;
 
 namespace TermOrganize;
+
+internal readonly record struct CourseEdits(CourseKey Key, string Term)
+{
+    public string Bookmark => $"the bookmark for {Key} ({Term})";
+    public string Schedule => $"the schedule change for {Key} ({Term})";
+    public string Watch => $"the seat watch for {Key} ({Term})";
+}
 
 /// <summary>The course page the Mac opens in its own window, also used as the search preview.</summary>
 internal static class CourseDetail
@@ -72,11 +81,12 @@ internal static class CourseDetail
         var standing = CourseDegreePlanStandingLookup.For(session.Store, key);
         if (standing is not null) header.Children.Add(Chrome.Body(standing.Text));
 
+        var edits = new CourseEdits(key, index.Term.Code);
         var actions = new WrapLayout { Spacing = 8 };
         var save = new Button { Content = session.Store.IsSaved(key, index.Term.Code) ? "Saved" : "Save" };
         save.Click += (_, _) =>
         {
-            session.TrySave(store => store.ToggleSaved(key, index.Term.Code));
+            session.TrySave(store => store.ToggleSaved(key, index.Term.Code), edits.Bookmark);
             save.Content = session.Store.IsSaved(key, index.Term.Code) ? "Saved" : "Save";
         };
         var add = new Button { Content = "Add to schedule" };
@@ -84,7 +94,7 @@ internal static class CourseDetail
         {
             var plan = store.PrimaryPlan(index.Term.Code) ?? store.CreatePlan("Schedule", index.Term.Code);
             store.AddCourse(key, plan.Id, credits: course.IsVariableCredit ? course.StartingCredits : null);
-        });
+        }, edits.Schedule);
         var refresh = new Button { Content = "Refresh seats" };
         refresh.Click += async (_, _) => await RefreshAsync(host, session, course, index.Term.Code, inWindow);
         actions.Children.Add(save);
@@ -461,7 +471,7 @@ internal static class CourseDetail
         var watch = new Button { Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats", HorizontalAlignment = HorizontalAlignment.Left };
         watch.Click += (_, _) =>
         {
-            session.TrySave(store => store.ToggleWatch(section, title, term));
+            session.TrySave(store => store.ToggleWatch(section, title, term), new CourseEdits(section.CourseKey, term).Watch);
             watch.Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats";
         };
         panel.Children.Add(watch);
@@ -532,14 +542,64 @@ internal sealed class CourseWindow : Window
 {
     private static readonly List<Window> OpenWindows = [];
 
-    private CourseWindow(AppSession session, CourseKey key, string? termCode)
+    internal static async Task VerifyBlockedEditsAsync(AppSession session)
+    {
+        var index = session.Index!;
+        var key = index.Courses.First(c => index.Sections(c.Key).Count > 0).Key;
+        var window = new CourseWindow(session, key, index.Term.Code, allowLiveRefresh: false);
+        try
+        {
+            window.Activate();
+            await Task.Delay(150);
+            var root = (Grid)window.Content;
+            var host = root.Children.OfType<Grid>().Single();
+            var status = root.Children.OfType<TextBlock>().Single();
+            if (AutomationProperties.GetLiveSetting(status) != AutomationLiveSetting.Polite)
+                throw new InvalidOperationException("Expected a polite course status line.");
+            var header = (StackPanel)host.Children.OfType<ScrollViewer>().Single().Content;
+            var actions = header.Children.OfType<WrapLayout>().Last().Children.OfType<Button>().ToList();
+            var first = (ListViewItem)host.Children.OfType<ListView>().Single().Items[0];
+            var card = (StackPanel)((Border)first.Content).Child;
+            async Task Verify(Button button, string subject)
+            {
+                var label = button.Content as string;
+                new ButtonAutomationPeer(button).Invoke();
+                var deadline = Environment.TickCount64 + 5000;
+                while (!status.Text.Contains(subject) && Environment.TickCount64 < deadline)
+                    await Task.Delay(50);
+                if (button.Content as string != label || !status.Text.Contains(subject) || !status.Text.Contains("Could not lock"))
+                    throw new InvalidOperationException($"Missing course window warning for {subject}.");
+            }
+            await Verify(actions[0], "bookmark");
+            await Verify(actions[1], "schedule");
+            await Verify(card.Children.OfType<Button>().Single(), "seat watch");
+        }
+        finally { window.Close(); }
+    }
+
+    private CourseWindow(AppSession session, CourseKey key, string? termCode, bool allowLiveRefresh = true)
     {
         Title = key.ToString();
         SystemBackdrop = new MicaBackdrop();
-        var host = new Grid { Padding = new Thickness(24) };
-        Content = host;
+        var root = new Grid { Padding = new Thickness(24) };
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var host = new Grid();
+        root.Children.Add(host);
+        var status = Chrome.Body("");
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        Grid.SetRow(status, 1);
+        root.Children.Add(status);
+        Content = root;
+        var edits = new CourseEdits(key, termCode ?? "");
+        var dispatcher = DispatcherQueue;
+        void RefreshStatus() => Chrome.SetLiveText(status, session.WarningsFor(edits.Bookmark, edits.Schedule, edits.Watch));
+        void StatusChanged() => dispatcher.TryEnqueue(RefreshStatus);
+        session.SaveStatusChanged += StatusChanged;
+        Closed += (_, _) => session.SaveStatusChanged -= StatusChanged;
+        RefreshStatus();
         try { AppWindow.Resize(new Windows.Graphics.SizeInt32(760, 840)); } catch (Exception) { }
-        CourseDetail.Show(host, session, key, inWindow: true, termCode: termCode);
+        CourseDetail.Show(host, session, key, inWindow: true, allowLiveRefresh: allowLiveRefresh, termCode: termCode);
     }
 
     /// <summary>The window stays on the term it was opened for when the main window selects another.</summary>

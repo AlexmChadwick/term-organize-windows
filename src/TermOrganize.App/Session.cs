@@ -94,6 +94,12 @@ public sealed class AppSession
         SaveStatusChanged?.Invoke();
     }
 
+    internal string WarningsFor(params string[] subjects)
+    {
+        lock (_saveWarnings)
+            return string.Join("  ", subjects.Where(_saveWarnings.ContainsKey).Select(s => _saveWarnings[s]));
+    }
+
     private bool TrySavePlan(Action<UserDataStore> edit)
     {
         if (TrySave(edit, "the plan")) return true;
@@ -109,6 +115,24 @@ public sealed class AppSession
 
     internal void RecordView(CourseKey key, string termCode) =>
         TrySave(store => store.RecordView(key, termCode), "recent courses");
+
+    internal async Task<WatchlistComparison.Outcome?> CheckSeatsAsync(
+        Func<UserDataStore, Task<WatchlistComparison.Outcome>> check)
+    {
+        const string subject = "the seat check";
+        try
+        {
+            var outcome = await check(Store);
+            if (outcome.UpdatedIds.Count > 0 || Store.Watchlist.Count == 0)
+                SetSaveWarning(subject, null);
+            return outcome;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SetSaveWarning(subject, "Please try again.");
+            return null;
+        }
+    }
 
     internal void SelectDivision(CourseDivision division) =>
         TrySave(store =>

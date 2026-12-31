@@ -492,6 +492,26 @@ public class WatchlistTests
     }
 
     [Fact]
+    public async Task CheckNowReportsABlockedSaveUntilTheCountsAreStored()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        Task<WatchlistComparison.Outcome> Check(UserDataStore data) =>
+            SeatCheckService.RunAsync(data, (_, _, _) => Found(Section("12345", 1)));
+
+        using (new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            Assert.Null(await session.CheckSeatsAsync(Check));
+        Assert.Contains("seat check", session.SaveWarning);
+        Assert.Equal(0, Assert.Single(new UserDataStore(path).Watchlist).LastSeatsRemaining);
+        Assert.NotNull(await session.CheckSeatsAsync(Check));
+        Assert.Equal(1, Assert.Single(new UserDataStore(path).Watchlist).LastSeatsRemaining);
+        Assert.Null(session.SaveWarning);
+    }
+
+    [Fact]
     public async Task ACheckThatCannotSaveRaisesNoAlertUntilItCan()
     {
         using var folder = new TemporaryFolder();

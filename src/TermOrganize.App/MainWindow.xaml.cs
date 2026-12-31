@@ -4,6 +4,8 @@
 using H.NotifyIcon;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -158,9 +160,9 @@ public sealed partial class MainWindow : Window
         // Download progress and completion must not erase a failed preference save.
         var warning = App.Session.SaveWarning;
         if (warning is not null) text = (warning + "  " + text).TrimEnd();
-        Disclaimer.Text = string.IsNullOrWhiteSpace(text)
+        Chrome.SetLiveText(Disclaimer, string.IsNullOrWhiteSpace(text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
-            : text + "  " + LegalText.UnofficialNotice;
+            : text + "  " + LegalText.UnofficialNotice);
     }
 
     private void RestorePlanControls()
@@ -717,7 +719,8 @@ public sealed partial class MainWindow : Window
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         watch.VerifyBlockedAlertEdit();
         await Task.Yield();
-        if (!Disclaimer.Text.Contains("Could not lock UserData.json"))
+        if (!Disclaimer.Text.Contains("Could not lock UserData.json")
+            || AutomationProperties.GetLiveSetting(Disclaimer) != AutomationLiveSetting.Polite)
             throw new InvalidOperationException("The blocked watch edit was not reported.");
 
         var host = new Grid();
@@ -746,7 +749,8 @@ public sealed partial class MainWindow : Window
             || !ReferenceEquals(page, Host.Children.Single()) || !SortableTable.ContainsFocus(box)
             || Math.Abs(scroll.VerticalOffset - offset) > 1 || !Disclaimer.Text.Contains("save settings"))
             throw new InvalidOperationException("The blocked settings edit lost its value, focus, scroll position or warning.");
-        ScreenshotSweep.Log("blocked saves ok (watch and settings restored, settings focus and scroll kept, course rendered)");
+        await CourseWindow.VerifyBlockedEditsAsync(App.Session);
+        ScreenshotSweep.Log("blocked saves ok (watch and settings restored, settings focus and scroll kept, course rendered, course actions reported)");
     }
 
     public void ApplyCaptureTheme(ElementTheme theme) => ApplyTheme(theme);

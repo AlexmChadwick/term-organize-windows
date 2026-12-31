@@ -153,7 +153,8 @@
             <Grid x:Name="Host" />
         </NavigationView>
 
-        <TextBlock x:Name="Disclaimer" Grid.Row="3" Margin="24,12,24,16" TextWrapping="Wrap" Opacity="0.75" FontSize="12" />
+        <TextBlock x:Name="Disclaimer" Grid.Row="3" Margin="24,12,24,16" TextWrapping="Wrap" Opacity="0.75" FontSize="12"
+                   AutomationProperties.LiveSetting="Polite" />
         <Grid x:Name="CaptureLayer" Grid.RowSpan="4" Visibility="Collapsed" />
     </Grid>
 </Window>

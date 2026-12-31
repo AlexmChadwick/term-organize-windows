@@ -80,7 +80,8 @@ public static class PlatformServices
     {
         try
         {
-            var outcome = await SeatCheckHost.RunAsync(session.Store);
+            var outcome = await session.CheckSeatsAsync(store => SeatCheckHost.RunAsync(store));
+            if (outcome is null) return;
             window.DispatcherQueue.TryEnqueue(() => window.RefreshWatchPage());
             var alert = outcome.Alerts.FirstOrDefault();
             if (alert is null) return;
@@ -88,7 +89,7 @@ public static class PlatformServices
         }
         catch (Exception)
         {
-            // The last stored counts stay. The next check tries again.
+            window.DispatcherQueue.TryEnqueue(() => window.SetStatus("Could not finish checking seats. Please try again."));
         }
     }
 

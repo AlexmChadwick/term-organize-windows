@@ -7,17 +7,15 @@ namespace TermOrganize;
 
 public sealed class AppSession
 {
-    private readonly Dictionary<string, CatalogIndex> _indexes = new(StringComparer.Ordinal);
-
+    public LoadedCatalogs Catalogs { get; } = new();
     public UserDataStore Store { get; } = new();
-    private CatalogView _view = new();
     private int _selection;
 
-    public CatalogIndex? Index => _view.Index;
-    public Term? Term => _view.Term;
-    public string? Error => _view.Error;
+    public CatalogIndex? Index => Catalogs.View.Index;
+    public Term? Term => Catalogs.View.Term;
+    public string? Error => Catalogs.View.Error;
     /// <summary>Why the last reload failed while the loaded catalog stayed on screen.</summary>
-    public string? Warning => _view.Warning;
+    public string? Warning => Catalogs.View.Warning;
     public IReadOnlyList<Term> KnownTerms { get; private set; } = [];
     public event Action? Changed;
     /// <summary>Increments when UserData.json is reloaded after another process writes it.</summary>
@@ -44,12 +42,19 @@ public sealed class AppSession
         }
         catch (Exception ex)
         {
-            _view = _view with { Error = ex.Message };
+            Catalogs.StartupFailed(ex);
         }
         Changed?.Invoke();
     }
 
     public void RememberTerms(IReadOnlyList<Term> terms) => KnownTerms = terms;
+
+    public Task LoadForWindowAsync(string code) => Catalogs.EnsureLoadedAsync(code, termCode =>
+        Task.Run(async () =>
+        {
+            var catalog = await TermCatalogCache.LoadWindowCatalogAsync(termCode, KnownTerms).ConfigureAwait(false);
+            return CatalogIndex.Build(catalog);
+        }));
 
     /// <summary>
     /// Switches to a Banner term. A term already in memory, in the download cache, or
@@ -58,31 +63,15 @@ public sealed class AppSession
     public async Task SelectAsync(Term term, bool force = false, Action<string>? progress = null, CancellationToken cancellationToken = default)
     {
         var selection = Interlocked.Increment(ref _selection);
-        if (!force && _indexes.TryGetValue(term.Code, out var loaded))
+        if (!force && Catalogs.Find(term.Code) is CatalogIndex loaded)
         {
             Use(loaded);
             return;
         }
-        if (!force)
+        if (!force && TermCatalogCache.TryLocal(term.Code) is { } local)
         {
-            TermCatalog? disk = null;
-            try { disk = TermCatalogCache.TryLoad(term.Code); }
-            catch (Exception) { disk = null; }
-            if (disk is not null)
-            {
-                Remember(disk);
-                return;
-            }
-            try
-            {
-                var bundled = BundledCatalog.TryLoad(term.Code);
-                if (bundled is not null)
-                {
-                    Remember(bundled);
-                    return;
-                }
-            }
-            catch (Exception) { /* a damaged snapshot falls through to Banner */ }
+            Remember(local);
+            return;
         }
         progress?.Invoke($"Downloading {term.Name}\u2026");
         try
@@ -92,13 +81,13 @@ public sealed class AppSession
                 progress: (done, total) => progress?.Invoke(total <= 0 ? $"Downloading {term.Name}\u2026" : $"Downloading {term.Name}\u2026 {done:N0} sections"),
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             // Another term was picked while this one downloaded. Keep it for later without showing it.
-            if (selection != Volatile.Read(ref _selection)) _indexes[term.Code] = CatalogIndex.Build(catalog);
+            if (selection != Volatile.Read(ref _selection)) Catalogs.Remember(CatalogIndex.Build(catalog), select: false);
             else Remember(catalog);
         }
         catch (Exception ex)
         {
             if (selection != Volatile.Read(ref _selection)) return;
-            _view = _view.AfterFailedDownload(term, ex, cancellationToken);
+            Catalogs.DownloadFailed(term, ex, cancellationToken);
             Changed?.Invoke();
         }
     }
@@ -106,22 +95,18 @@ public sealed class AppSession
     public Course? Course(CourseKey key) => Index?.Course(key);
 
     /// <summary>Every term kept in memory, newest code first, for NUpath lookups.</summary>
-    public IReadOnlyList<CatalogIndex> IndexesNewestFirst() =>
-        _indexes.Values.OrderByDescending(index => index.Term.Code, StringComparer.Ordinal).ToList();
+    public IReadOnlyList<CatalogIndex> IndexesNewestFirst() => Catalogs.NewestFirst();
 
     /// <summary>
     /// Replaces one course's sections with a live Banner response and rebuilds the lookup tables.
     /// Seat counts, schedules, and rooms then see the same sections.
-    /// False when an empty response left the known sections in place.
+    /// Updated is false when an empty response left the known sections in place.
     /// </summary>
-    public bool RefreshCourse(CourseKey key, IReadOnlyList<BannerSection> sections)
+    public (CatalogIndex Index, bool Updated) RefreshCourse(string term, CourseKey key, IReadOnlyList<BannerSection> sections)
     {
-        if (Index is null || !CatalogBuilder.ApplyCourseRefresh(Index.Catalog, key, sections)) return false;
-        var rebuilt = CatalogIndex.Build(Index.Catalog);
-        _indexes[rebuilt.Term.Code] = rebuilt;
-        _view = _view with { Index = rebuilt, Term = rebuilt.Term };
-        ClampCredits();
-        return true;
+        var result = Catalogs.RefreshCourse(term, key, sections);
+        if (result.Updated && Index?.Term.Code == term) ClampCredits();
+        return result;
     }
 
     public IReadOnlyList<CourseSection> Sections(CourseKey key) => Index?.Sections(key) ?? [];
@@ -150,9 +135,7 @@ public sealed class AppSession
 
     private void Remember(TermCatalog catalog)
     {
-        var index = CatalogIndex.Build(catalog);
-        _indexes[catalog.Term.Code] = index;
-        Use(index);
+        Use(CatalogIndex.Build(catalog));
         ClampCredits();
     }
 
@@ -169,7 +152,7 @@ public sealed class AppSession
 
     private void Use(CatalogIndex index)
     {
-        _view = CatalogView.Showing(index);
+        Catalogs.Remember(index);
         Changed?.Invoke();
     }
 }

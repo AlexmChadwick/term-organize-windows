@@ -50,11 +50,44 @@ public sealed class WatchPage : UserControl
                 PaintDetail();
             }
         };
-        _table.RowOpened += tag =>
+        _table.RowOpened += async tag =>
         {
-            if (tag is WatchItem item) CourseWindow.Open(session, item.CourseKey);
+            if (tag is WatchItem item) await OpenCourseAsync(item);
         };
         Show();
+    }
+
+    internal const string LoadingMessage = "Loading the watched term\u2026";
+    private const string FailedMessage = "Could not load the watched term. Try opening the course again.";
+
+    internal async Task OpenCourseAsync(WatchItem item)
+    {
+        var code = item.TermCode;
+        var key = item.CourseKey;
+        var waiting = false;
+        try
+        {
+            var load = _window.WatchLoads.Run(code, () => _session.LoadForWindowAsync(code));
+            waiting = !load.IsCompleted;
+            if (waiting)
+            {
+                _window.WatchStatus.Wait(_window.StatusText, LoadingMessage, FailedMessage);
+                _window.SetStatus(LoadingMessage);
+            }
+            await load;
+        }
+        catch (Exception)
+        {
+            _window.SetStatus(FailedMessage);
+            return;
+        }
+        finally
+        {
+            // The last watch load puts back what its message replaced, such as a failed reload warning.
+            if (waiting && _window.WatchStatus.Finished(_window.StatusText, LoadingMessage) is string replaced)
+                _window.SetStatus(replaced);
+        }
+        CourseWindow.Open(_session, key, code);
     }
 
     public void Print(nint owner)
@@ -171,7 +204,7 @@ public sealed class WatchPage : UserControl
         _detail.Children.Add(alerts);
         var actions = new WrapLayout { Spacing = 8 };
         var open = new Button { Content = "Open course" };
-        open.Click += (_, _) => CourseWindow.Open(_session, item.CourseKey);
+        open.Click += async (_, _) => await OpenCourseAsync(item);
         var copy = new Button { Content = "Copy CRN" };
         copy.Click += (_, _) =>
         {

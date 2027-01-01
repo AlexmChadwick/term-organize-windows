@@ -115,6 +115,9 @@ public abstract class RequisiteNode
         public required IReadOnlyList<RequisiteNode> Members { get; init; }
     }
 
+    public static RequisiteNode? ForCatalog(Requisite? requisite, CatalogIndex index, UserDataStore store) =>
+        requisite is null ? null : Create(requisite, key => index.Course(key) is not null, key => store.CompletionFor(key));
+
     public static RequisiteNode? Create(
         Requisite requisite,
         Func<CourseKey, bool> isOffered,

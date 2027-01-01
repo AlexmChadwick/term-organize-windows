@@ -6,7 +6,9 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Runtime.InteropServices.WindowsRuntime;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
+using TermOrganize.Core;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
 
@@ -237,7 +239,84 @@ internal static class ScreenshotSweep
             }
         }
         window.HideCaptureOverlay();
+        await CheckCourseWindowsAsync(window, App.Session);
+        await CheckWatchStatusAsync(window, App.Session);
         Log("capture finished");
+    }
+
+    private static async Task CheckCourseWindowsAsync(MainWindow window, AppSession session)
+    {
+        var selected = session.Index ?? throw new InvalidOperationException("No catalog for the window check.");
+        var code = BundledCatalog.TermCodes().First(code => code != selected.Term.Code);
+        var source = await Task.Run(() => CatalogIndex.Build(BundledCatalog.Load(code)));
+        var instructor = source.Instructors.First(item => item.Crns.Count == 1);
+        var key = instructor.CourseKeys.Single();
+        var expected = $"{key} \u00b7 {source.Term.Name}";
+        var failures = new List<string>();
+
+        // This term has not been selected yet. Opening a watch must load it without switching terms.
+        var watch = new WatchPage(session, window);
+        await watch.OpenCourseAsync(new WatchItem { TermCode = code, Crn = instructor.Crns.Single(), CourseKey = key });
+        if (CourseWindow.Latest?.Title != expected || session.Term?.Code != selected.Term.Code)
+            failures.Add("Watchlist did not open the watched term independently.");
+        CourseWindow.Latest?.Close();
+
+        session.Catalogs.Remember(source);
+        var entry = ProfessorDirectoryEntry.FromSummary(instructor);
+        var professor = ProfessorWindow.Open(session, entry);
+        session.Catalogs.Remember(selected);
+        var table = ((Grid)professor.Content).Children.OfType<SortableTable>().Single();
+        table.OpenRow(0);
+        if (CourseWindow.Latest?.Title != expected)
+            failures.Add("The professor's section opened in the wrong term.");
+        if (professor.Title != $"{entry.DisplayName} \u00b7 {source.Term.Name}")
+            failures.Add("The professor window lost its original term.");
+        CourseWindow.Latest?.Close();
+        professor.Close();
+
+        if (failures.Count > 0) throw new InvalidOperationException(string.Join(" ", failures));
+        Log("watchlist and professor course windows kept their terms");
+    }
+
+    private static async Task CheckWatchStatusAsync(MainWindow window, AppSession session)
+    {
+        var selected = session.Index ?? throw new InvalidOperationException("No catalog for the status check.");
+        var other = session.Catalogs.NewestFirst().First(index => index.Term.Code != selected.Term.Code);
+        const string warning = "Reload warning that a watch load must keep.";
+        var failures = new List<string>();
+
+        // Hold both terms' loads open so two pages, as after navigating away and back, overlap.
+        var slow = new TaskCompletionSource();
+        var fast = new TaskCompletionSource();
+        var slowLoad = window.WatchLoads.Run(other.Term.Code, () => slow.Task);
+        var fastLoad = window.WatchLoads.Run(selected.Term.Code, () => fast.Task);
+
+        window.SetStatus(warning);
+        var first = new WatchPage(session, window).OpenCourseAsync(Watch(other));
+        var second = new WatchPage(session, window).OpenCourseAsync(Watch(selected));
+        fast.SetResult();
+        await fastLoad;
+        await second;
+        if (first.IsCompleted) failures.Add("A new watchlist page did not join the running load.");
+        if (window.StatusText != WatchPage.LoadingMessage)
+            failures.Add("A fast load cleared the line while another page was loading.");
+        CourseWindow.Latest?.Close();
+
+        slow.SetResult();
+        await slowLoad;
+        await first;
+        if (window.StatusText != warning) failures.Add("The warning on the status line was not restored.");
+        CourseWindow.Latest?.Close();
+        window.SetStatus("");
+
+        if (failures.Count > 0) throw new InvalidOperationException(string.Join(" ", failures));
+        Log("watchlist pages shared the status line");
+
+        static WatchItem Watch(CatalogIndex index)
+        {
+            var section = index.SectionsByCrn.Values.First(item => item.Crn.Length > 0);
+            return new WatchItem { TermCode = index.Term.Code, Crn = section.Crn, CourseKey = section.CourseKey };
+        }
     }
 
     private static async Task Shot(MainWindow window, FrameworkElement root, string theme, string size, string page)

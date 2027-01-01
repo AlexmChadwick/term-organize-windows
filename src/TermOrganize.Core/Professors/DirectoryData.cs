@@ -25,16 +25,18 @@ public sealed class ProfessorDirectoryEntry : IEquatable<ProfessorDirectoryEntry
     public static List<ProfessorDirectoryEntry> Build(CatalogIndex index)
     {
         var order = StringComparer.Create(CultureInfo.CurrentCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace);
-        return index.Instructors.Select(summary => new ProfessorDirectoryEntry
-        {
-            Id = summary.Name,
-            DisplayName = summary.DisplayName,
-            SectionCount = summary.Crns.Count,
-            CourseSummary = SummarizeCourses(summary.CourseKeys),
-            Letter = LetterFor(summary.Name),
-            SearchText = Fold($"{summary.DisplayName} {summary.Name} {string.Join(" ", summary.CourseKeys)}"),
-        }).OrderBy(entry => entry.Id, order).ToList();
+        return index.Instructors.Select(FromSummary).OrderBy(entry => entry.Id, order).ToList();
     }
+
+    public static ProfessorDirectoryEntry FromSummary(InstructorSummary summary) => new()
+    {
+        Id = summary.Name,
+        DisplayName = summary.DisplayName,
+        SectionCount = summary.Crns.Count,
+        CourseSummary = SummarizeCourses(summary.CourseKeys),
+        Letter = LetterFor(summary.Name),
+        SearchText = Fold($"{summary.DisplayName} {summary.Name} {string.Join(" ", summary.CourseKeys)}"),
+    };
 
     private static string SummarizeCourses(IReadOnlyList<CourseKey> keys)
     {
@@ -47,10 +49,11 @@ public sealed class ProfessorDirectoryEntry : IEquatable<ProfessorDirectoryEntry
     {
         var trimmed = name.Trim();
         if (trimmed.Length == 0) return "#";
-        var folded = Fold(trimmed[..1]).ToUpperInvariant();
+        // A whole text element, so a letter outside the basic plane is not cut in half.
+        var folded = Fold(StringInfo.GetNextTextElement(trimmed)).ToUpperInvariant();
         if (folded.Length == 0) return "#";
-        var scalar = folded[0];
-        return char.IsLetter(scalar) ? scalar.ToString() : "#";
+        var initial = Rune.GetRuneAt(folded, 0);
+        return Rune.IsLetter(initial) ? initial.ToString() : "#";
     }
 
     /// <summary>Lowercases and strips diacritics so searches match Jose with José.</summary>

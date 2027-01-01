@@ -98,11 +98,7 @@ internal sealed class SortableTable : UserControl
         };
         _list.DoubleTapped += (_, args) =>
         {
-            if (_list.SelectedItem is ListViewItem { Tag: { } tag })
-            {
-                RowOpened?.Invoke(tag);
-                args.Handled = true;
-            }
+            if (OpenRow(_list.SelectedIndex)) args.Handled = true;
         };
         _list.Loaded += (_, _) => AttachBodyScroll();
         Chrome.ClipToBounds(this);
@@ -115,6 +111,14 @@ internal sealed class SortableTable : UserControl
             }
         };
         MinHeight = 120;
+    }
+
+    internal bool OpenRow(int index)
+    {
+        if (index < 0 || index >= _list.Items.Count || _list.Items[index] is not ListViewItem { Tag: { } tag })
+            return false;
+        RowOpened?.Invoke(tag);
+        return true;
     }
 
     protected override Size MeasureOverride(Size availableSize)

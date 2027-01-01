@@ -948,7 +948,7 @@ public sealed partial class MainWindow : Window
             var saved = App.Session.Store.Preferences.PreferredCampus;
             campus.SelectedItem = saved is not null && campus.Items.Contains(saved) ? saved : "No preference";
             panel.Children.Add(campus);
-            panel.Children.Add(Chrome.Body("Searches start with this campus selected. You can change it any time in Settings."));
+            panel.Children.Add(Chrome.Note("Searches start with this campus selected. You can change it any time in Settings."));
         }
         panel.Children.Add(Chrome.Body("Everything stays on your PC. No accounts, no analytics, no tracking."));
         panel.Children.Add(Chrome.Body("Unofficial: not affiliated with Northeastern University or Sandbox. Based on SearchNEU by Sandbox at Northeastern University, free software under the " + LegalText.LicenseName + "."));
@@ -1037,40 +1037,34 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// The tray popup border. The popup is built once and shows in its own window, so it
+    /// repaints through FollowColors instead of keeping a brush cloned at construction time.
+    /// </summary>
     internal static Border TrayPopupBorder(UIElement content)
     {
-        return new Border
+        var border = new Border
         {
             Padding = new Thickness(16),
             Width = 280,
-            Background = ThemeBrush("SolidBackgroundFillColorBaseBrush", Windows.UI.Color.FromArgb(255, 255, 255, 255)),
-            BorderBrush = ThemeBrush("CardStrokeColorDefaultBrush", Windows.UI.Color.FromArgb(255, 200, 200, 200)),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(8),
             Child = content,
         };
-    }
-
-    private static Brush ThemeBrush(string key, Windows.UI.Color fallback)
-    {
-        // The tray popup is built once. Outside high contrast the application resources answer for
-        // the active theme; in high contrast the scheme colors have to win over them.
-        if (Chrome.HighContrast)
+        Chrome.FollowColors(border, scheme =>
         {
-            var theme = App.Window is { } window && window.Root.ActualTheme == ElementTheme.Dark
-                ? ElementTheme.Dark
-                : ElementTheme.Light;
-            return Chrome.ThemedBrush(theme, key, fallback);
-        }
-        try
-        {
-            if (Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush)
-                return brush;
-        }
-        catch (Exception)
-        {
-            // A missing theme brush should not take down the tray.
-        }
-        return new SolidColorBrush(fallback);
+            if (scheme is not null)
+            {
+                border.Background = new SolidColorBrush(scheme.Window);
+                border.BorderBrush = new SolidColorBrush(scheme.WindowText);
+                return;
+            }
+            var theme = border.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
+            border.Background = Chrome.ThemedBrush(theme, "SolidBackgroundFillColorBaseBrush",
+                theme == ElementTheme.Dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 243, 243, 243));
+            border.BorderBrush = Chrome.ThemedBrush(theme, "CardStrokeColorDefaultBrush",
+                theme == ElementTheme.Dark ? Color.FromArgb(255, 80, 80, 80) : Color.FromArgb(255, 220, 220, 220));
+        });
+        return border;
     }
 }

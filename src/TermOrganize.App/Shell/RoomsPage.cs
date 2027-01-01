@@ -132,7 +132,7 @@ public sealed partial class RoomsPage : UserControl
         _details.Children.Add(_calendar);
         _details.Children.Add(_classTitle);
         _details.Children.Add(_classes);
-        _details.Children.Add(Chrome.Body(RoomsText.Disclaimer));
+        _details.Children.Add(Chrome.Note(RoomsText.Disclaimer));
         _mode.SelectionChanged += (_, _) => PaintMode();
         _day.SelectionChanged += (_, _) => PaintMode();
 

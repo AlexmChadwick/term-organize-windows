@@ -107,6 +107,14 @@ internal static class Chrome
         IsTextScaleFactorEnabled = true,
     };
 
+    /// <summary>Explanatory text at body size in the secondary color.</summary>
+    public static TextBlock Note(string text)
+    {
+        var block = Body(text);
+        Muted(block);
+        return block;
+    }
+
     /// <summary>
     /// Secondary note. It uses the theme's secondary text brush instead of an opacity, because
     /// high contrast replaces brush colors but cannot repair text dimmed with opacity.
@@ -277,16 +285,20 @@ internal static class Chrome
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
         };
-        void Paint()
+        FollowColors(border, scheme =>
         {
+            if (scheme is not null)
+            {
+                border.Background = new SolidColorBrush(scheme.Window);
+                border.BorderBrush = new SolidColorBrush(scheme.WindowText);
+                return;
+            }
             var theme = border.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
             border.Background = ThemedBrush(theme, "CardBackgroundFillColorDefaultBrush",
                 theme == ElementTheme.Dark ? Color.FromArgb(255, 45, 45, 45) : Color.FromArgb(255, 255, 255, 255));
             border.BorderBrush = ThemedBrush(theme, "CardStrokeColorDefaultBrush",
                 theme == ElementTheme.Dark ? Color.FromArgb(255, 70, 70, 70) : Color.FromArgb(255, 220, 220, 220));
-        }
-        border.ActualThemeChanged += (_, _) => Paint();
-        border.Loaded += (_, _) => Paint();
+        });
         return border;
     }
 

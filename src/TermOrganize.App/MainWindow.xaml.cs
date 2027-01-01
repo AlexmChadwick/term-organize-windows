@@ -34,6 +34,7 @@ public sealed partial class MainWindow : Window
     private string? _shownError;
     private int _shownDataRevision;
     private string _status = "";
+    private readonly StatusAnnouncer _announcer = new();
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
     private TaskbarIcon? _tray;
@@ -74,13 +75,6 @@ public sealed partial class MainWindow : Window
         };
         App.Session.SaveStatusChanged += () => DispatcherQueue.TryEnqueue(() => SetStatus(_status));
         App.Session.PlanSaveFailed += () => DispatcherQueue.TryEnqueue(RestorePlanControls);
-        App.Session.StoreRolledBack += () =>
-        {
-            // Rebind now when the failure happened on this thread, so the next edit cannot
-            // read the orphaned row before the queued rebind runs.
-            if (DispatcherQueue.HasThreadAccess) RebindPlanReferences();
-            else DispatcherQueue.TryEnqueue(RebindPlanReferences);
-        };
         SetStatus("");
         App.Session.Changed += () => DispatcherQueue.TryEnqueue(RefreshChrome);
         ApplySavedTheme();
@@ -164,12 +158,13 @@ public sealed partial class MainWindow : Window
     public void SetStatus(string text, bool announce = true)
     {
         _status = text;
-        // Download progress and completion must not erase a failed preference save.
+        // Download progress and completion must not erase a failed preference save. A silent
+        // update that shows a new warning first still announces it.
         var warning = App.Session.SaveWarning;
         if (warning is not null) text = (warning + "  " + text).TrimEnd();
         Chrome.SetLiveText(Disclaimer, string.IsNullOrWhiteSpace(text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
-            : text + "  " + LegalText.UnofficialNotice, announce);
+            : text + "  " + LegalText.UnofficialNotice, _announcer.ShouldAnnounce(warning, announce));
     }
 
     private void RestorePlanControls()
@@ -179,17 +174,6 @@ public sealed partial class MainWindow : Window
         {
             case SchedulesPage schedules: schedules.ShowPlan(); break;
             case DegreePage degree: degree.ShowPlan(); break;
-        }
-    }
-
-    private void RebindPlanReferences()
-    {
-        // A failed save can roll the store back to copied rows. Point the open pages at the
-        // stored rows again without repainting: the failed edit left the plan content unchanged.
-        switch (Host.Children.FirstOrDefault())
-        {
-            case SchedulesPage schedules: schedules.RebindPlan(); break;
-            case DegreePage degree: degree.RebindPlan(); break;
         }
     }
 

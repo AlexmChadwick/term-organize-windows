@@ -17,7 +17,8 @@ internal sealed class DegreeRequirementsPane : UserControl
     private readonly MainWindow _window;
     private readonly Action? _onEdited;
     private readonly StackPanel _body = new() { Spacing = 12 };
-    private DegreePlan? _plan;
+    private readonly PlanReference<DegreePlan> _planReference;
+    private DegreePlan? _plan => _planReference.Current;
     private ProgramRequirements? _requirements;
     private DegreeCourseAttributes _attributes = DegreeCourseAttributes.None;
     private OfferingHistory _history = OfferingHistory.Empty;
@@ -28,29 +29,21 @@ internal sealed class DegreeRequirementsPane : UserControl
     private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
     private DegreeRequirementsFilter _filter = DegreeRequirementsFilter.All;
 
-    public DegreeRequirementsPane(AppSession session, MainWindow window, Action? onEdited = null)
+    public DegreeRequirementsPane(AppSession session, MainWindow window, PlanReference<DegreePlan> plan, Action? onEdited = null)
     {
         _session = session;
         _window = window;
+        _planReference = plan;
         _onEdited = onEdited;
         Content = Chrome.Details(_body);
     }
 
+    /// <summary>Paints the audit for <paramref name="plan"/>, which the page already selected in the shared reference.</summary>
     public void Show(DegreePlan plan, OfferingHistory history)
     {
-        _plan = plan;
         _history = history;
         var generation = ++_generation;
         _ = LoadAsync(plan, generation);
-    }
-
-    /// <summary>
-    /// Points _plan at the store's current row for the same id after a rollback replaced the
-    /// rows, without repainting the audit.
-    /// </summary>
-    internal void RebindPlan()
-    {
-        if (_plan is not null) _plan = _session.Store.DegreePlan(_plan.Id);
     }
 
     private async Task LoadAsync(DegreePlan plan, int generation)

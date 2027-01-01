@@ -338,7 +338,8 @@ public sealed class UserDataStore
     /// <summary>
     /// Applies fetched sections to the latest saved watchlist. Edits another process saved during the
     /// fetch are folded in first, and the file stays locked until the result is written, so each
-    /// opening is reported by one check. Throws without changing the watchlist when it cannot be saved.
+    /// opening is reported by one check. Throws without changing the watchlist when it cannot be saved;
+    /// edits already folded in stay in memory and still raise <see cref="ExternalEditApplied"/>.
     /// </summary>
     internal WatchlistComparison.Outcome CommitSeatCheck(
         IReadOnlyDictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> live,
@@ -346,26 +347,35 @@ public sealed class UserDataStore
         IReadOnlyDictionary<string, DateTimeOffset> startedAt)
     {
         WatchlistComparison.Outcome outcome;
-        bool merged;
-        lock (_gate)
+        var merged = false;
+        try
         {
-            using var writer = LockFile();
-            merged = FoldInDisk();
-            outcome = WatchlistComparison.CompareFetched(Watchlist, live, requested, startedAt: startedAt);
-            if (outcome.UpdatedIds.Count > 0)
+            lock (_gate)
             {
-                var before = Watchlist;
-                Watchlist = outcome.Items;
-                try
+                using var writer = LockFile();
+                merged = FoldInDisk();
+                outcome = WatchlistComparison.CompareFetched(Watchlist, live, requested, startedAt: startedAt);
+                if (outcome.UpdatedIds.Count > 0)
                 {
-                    WriteHoldingLock(seatCheck: true);
-                }
-                catch (Exception)
-                {
-                    Watchlist = before;
-                    throw;
+                    var before = Watchlist;
+                    Watchlist = outcome.Items;
+                    try
+                    {
+                        WriteHoldingLock(seatCheck: true);
+                    }
+                    catch (Exception)
+                    {
+                        Watchlist = before;
+                        throw;
+                    }
                 }
             }
+        }
+        catch (Exception)
+        {
+            // The folded-in edits stay in memory even when the write fails, so tell open pages.
+            if (merged) ExternalEditApplied?.Invoke();
+            throw;
         }
         if (outcome.UpdatedIds.Count > 0) DidChange?.Invoke();
         if (merged) ExternalEditApplied?.Invoke();

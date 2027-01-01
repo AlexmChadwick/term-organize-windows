@@ -153,64 +153,69 @@ public sealed class CatalogRecoveryTests : IDisposable
         var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
         var degree = store.AddDegreePlan(new DegreePlan { Name = "Original" });
         var refreshes = 0;
-        var rebinds = 0;
         session.PlanSaveFailed += () => refreshes++;
-        session.StoreRolledBack += () => rebinds++;
         Directory.CreateDirectory(store.FilePath + ".tmp");
         session.RecordView(Cs3000, Code);
         Assert.Contains("recent courses", session.SaveWarning);
         Assert.Equal(0, refreshes);
-        // A non-plan failure still rebinds the plan reference: the rollback replaced the rows.
-        Assert.Equal(1, rebinds);
         Assert.False(session.TryUpdateDegreePlan(degree.Id, p => p.Name = "New"));
         Assert.Equal(1, refreshes);
-        Assert.Equal(2, rebinds);
         Assert.Equal("Original", store.DegreePlan(degree.Id)!.Name);
         Directory.Delete(store.FilePath + ".tmp");
         session.RecordView(Cs3000, Code);
         Assert.Contains("plan", session.SaveWarning);
         Assert.Equal(1, refreshes);
-        Assert.Equal(2, rebinds);
     }
 
     [Fact]
-    public void APageThatRebindsAfterARollbackReadsTheEditedPlan()
+    public void APlanReferenceReadsTheStoredPlanAfterARollbackAndAnEdit()
     {
         var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
         var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
         var plan = store.CreatePlan("Week", Code);
-        // The open page holds the plan it was shown and rebinds it when a save rolls the store back.
-        var pagePlan = store.Plan(plan.Id);
-        session.StoreRolledBack += () => pagePlan = store.Plan(plan.Id);
-        var orphaned = pagePlan;
+        var reference = new PlanReference<SchedulePlan>(store.Plan);
+        // The page selected this plan. A failed save that is not a plan edit replaces the stored rows.
+        var orphaned = reference.Select(plan.Id);
         Directory.CreateDirectory(store.FilePath + ".tmp");
         session.RecordView(Cs3000, Code);
         Assert.Contains("recent courses", session.SaveWarning);
-        Assert.NotSame(orphaned, pagePlan);
-        Assert.Same(store.Plan(plan.Id), pagePlan);
+        Assert.NotSame(orphaned, store.Plan(plan.Id));
+        Assert.Same(store.Plan(plan.Id), reference.Current);
         Directory.Delete(store.FilePath + ".tmp");
-        Assert.True(session.TryUpdatePlan(plan.Id, p => p.Filters.HideFullSections = true));
-        Assert.True(pagePlan!.Filters.HideFullSections);
+        Assert.True(session.TryUpdatePlan(reference.Current!.Id, p => p.Filters.HideFullSections = true));
+        Assert.True(reference.Current!.Filters.HideFullSections);
         Assert.False(orphaned!.Filters.HideFullSections);
     }
 
     [Fact]
-    public void APageThatRebindsAfterARollbackReadsTheEditedDegreePlan()
+    public void ADegreePlanReferenceReadsTheStoredPlanAfterARollbackAndAnEdit()
     {
         var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
         var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
         var degree = store.AddDegreePlan(new DegreePlan { Name = "Original" });
-        var pagePlan = store.DegreePlan(degree.Id);
-        session.StoreRolledBack += () => pagePlan = store.DegreePlan(degree.Id);
-        var orphaned = pagePlan;
+        var reference = new PlanReference<DegreePlan>(store.DegreePlan);
+        var orphaned = reference.Select(degree.Id);
         Directory.CreateDirectory(store.FilePath + ".tmp");
         session.RecordView(Cs3000, Code);
-        Assert.NotSame(orphaned, pagePlan);
-        Assert.Same(store.DegreePlan(degree.Id), pagePlan);
+        Assert.NotSame(orphaned, store.DegreePlan(degree.Id));
+        Assert.Same(store.DegreePlan(degree.Id), reference.Current);
         Directory.Delete(store.FilePath + ".tmp");
-        Assert.True(session.TryUpdateDegreePlan(degree.Id, p => p.Name = "Renamed"));
-        Assert.Equal("Renamed", pagePlan!.Name);
+        Assert.True(session.TryUpdateDegreePlan(reference.Current!.Id, p => p.Name = "Renamed"));
+        Assert.Equal("Renamed", reference.Current!.Name);
         Assert.Equal("Original", orphaned!.Name);
+    }
+
+    [Fact]
+    public void APlanReferenceIsEmptyWhenNothingIsSelectedOrThePlanIsDeleted()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var plan = store.CreatePlan("Week", Code);
+        var reference = new PlanReference<SchedulePlan>(store.Plan);
+        Assert.Null(reference.Current);
+        Assert.Same(store.Plan(plan.Id), reference.Select(plan.Id));
+        store.DeletePlan(plan.Id);
+        Assert.Null(reference.Current);
+        Assert.Null(reference.Select(null));
     }
 
     [Fact]

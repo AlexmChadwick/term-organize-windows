@@ -24,13 +24,15 @@ public sealed class SchedulesPage : UserControl
     private NumberBox? _minSeats;
     private ComboBox? _campus;
     private ComboBox? _freeDay;
-    private SchedulePlan? _plan;
+    private readonly PlanReference<SchedulePlan> _planReference;
+    private SchedulePlan? _plan => _planReference.Current;
     private bool _filling = true;
 
     public SchedulesPage(AppSession session, MainWindow window)
     {
         _session = session;
         _window = window;
+        _planReference = new PlanReference<SchedulePlan>(session.Store.Plan);
         var bar = new WrapLayout { Spacing = 8 };
         bar.Children.Add(_plans);
         bar.Children.Add(Button("Generate", (_, _) => Generate()));
@@ -188,19 +190,9 @@ public sealed class SchedulesPage : UserControl
         ShowPlan();
     }
 
-    /// <summary>
-    /// Points _plan at the store's current row for the same id. A failed save rolls the store
-    /// back to copied rows, and the painted controls already show that content, so only the
-    /// reference is refreshed.
-    /// </summary>
-    internal void RebindPlan()
-    {
-        if (_plan is not null) _plan = _session.Store.Plan(_plan.Id);
-    }
-
     internal void ShowPlan()
     {
-        _plan = _plans.SelectedItem is PlanChoice choice ? _session.Store.Plan(choice.Plan.Id) : null;
+        _planReference.Select(_plans.SelectedItem is PlanChoice choice ? choice.Plan.Id : null);
         _courses.Children.Clear();
         _results.Children.Clear();
         if (_plan is null)

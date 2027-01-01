@@ -20,11 +20,6 @@ public sealed class AppSession
     public event Action? Changed;
     public event Action? SaveStatusChanged;
     internal event Action? PlanSaveFailed;
-    /// <summary>
-    /// Raised when a save fails. The store may have rolled back to copied rows, which replaces
-    /// the plan objects, so open pages rebind their plan references without repainting.
-    /// </summary>
-    internal event Action? StoreRolledBack;
     private readonly Dictionary<string, string> _saveWarnings = new();
     public string? SaveWarning
     {
@@ -88,9 +83,6 @@ public sealed class AppSession
         {
             var detail = ex.Message == Store.ReadWarning ? "" : " " + ex.Message;
             SetWarning(subject, $"Could not save {subject}.{detail}");
-            // A failed write can roll the store back to copied rows. Pages rebind their plan
-            // references here; only a failed plan edit repaints, through PlanSaveFailed.
-            StoreRolledBack?.Invoke();
             return false;
         }
         RefreshReadWarning();
@@ -140,6 +132,19 @@ public sealed class AppSession
 
     internal bool TryUpdateDegreePlan(Guid id, Action<DegreePlan> change) =>
         TrySavePlan(store => store.UpdateDegreePlan(id, change));
+
+    /// <summary>
+    /// Watches or stops watching one section. The warning subject names the course, term and CRN,
+    /// so a failure here stays until a later save of the same watch succeeds, from any window.
+    /// </summary>
+    internal bool ToggleWatch(CourseSection section, string courseTitle, string termCode) =>
+        TrySave(store => store.ToggleWatch(section, courseTitle, termCode),
+            new CourseEdits(section.CourseKey, termCode).Watch(section.Crn));
+
+    /// <summary>Stops watching one section, under the same warning subject as <see cref="ToggleWatch"/>.</summary>
+    internal bool StopWatching(WatchItem item) =>
+        TrySave(store => store.Unwatch(item.Crn, item.TermCode),
+            new CourseEdits(item.CourseKey, item.TermCode).Watch(item.Crn));
 
     internal void RecordView(CourseKey key, string termCode) =>
         TrySave(store => store.RecordView(key, termCode), "recent courses");

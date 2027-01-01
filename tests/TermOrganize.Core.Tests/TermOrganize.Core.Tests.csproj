@@ -24,6 +24,9 @@
     <Compile Include="..\..\src\TermOrganize.App\Session.cs" Link="Session.cs" />
     <!-- The watch subjects are shared by the course window and the watchlist page. -->
     <Compile Include="..\..\src\TermOrganize.App\Shell\CourseEdits.cs" Link="CourseEdits.cs" />
+    <!-- The status line and the plan pages decide these without WinUI. -->
+    <Compile Include="..\..\src\TermOrganize.App\Shell\StatusAnnouncer.cs" Link="StatusAnnouncer.cs" />
+    <Compile Include="..\..\src\TermOrganize.App\Shell\PlanReference.cs" Link="PlanReference.cs" />
     <ProjectReference Include="..\..\src\TermOrganize.Core\TermOrganize.Core.csproj" />
   </ItemGroup>
 </Project>

@@ -19,7 +19,8 @@ public sealed class DegreePage : UserControl
     private readonly DegreeRequirementsPane _requirements;
     private readonly Grid _host = new();
     private readonly PaneSplit _split;
-    private DegreePlan? _plan;
+    private readonly PlanReference<DegreePlan> _planReference;
+    private DegreePlan? _plan => _planReference.Current;
     private OfferingHistory _history = OfferingHistory.Empty;
     private bool _filling;
     private bool _exportDialogOpen;
@@ -28,7 +29,8 @@ public sealed class DegreePage : UserControl
     {
         _session = session;
         _window = window;
-        _requirements = new DegreeRequirementsPane(session, window, PaintTerms);
+        _planReference = new PlanReference<DegreePlan>(session.Store.DegreePlan);
+        _requirements = new DegreeRequirementsPane(session, window, _planReference, PaintTerms);
         var bar = new WrapLayout { Spacing = 8 };
         bar.Children.Add(_plans);
         bar.Children.Add(Make("Export PDF", async (_, _) => await ExportPdfAsync()));
@@ -111,7 +113,7 @@ public sealed class DegreePage : UserControl
         _filling = false;
         if (_plans.Items.Count == 0)
         {
-            _plan = null;
+            _planReference.Select(null);
             _terms.Children.Clear();
             ShowEmpty();
             return;
@@ -169,19 +171,9 @@ public sealed class DegreePage : UserControl
         _host.Children.Add(_split);
     }
 
-    /// <summary>
-    /// Points the plan references at the store's current rows after a rollback replaced them,
-    /// without repainting: the failed edit left the plan content unchanged.
-    /// </summary>
-    internal void RebindPlan()
-    {
-        if (_plan is not null) _plan = _session.Store.DegreePlan(_plan.Id);
-        _requirements.RebindPlan();
-    }
-
     internal void ShowPlan()
     {
-        _plan = _plans.SelectedItem is PlanChoice choice ? _session.Store.DegreePlan(choice.Plan.Id) : null;
+        _planReference.Select(_plans.SelectedItem is PlanChoice choice ? choice.Plan.Id : null);
         _terms.Children.Clear();
         if (_plan is null) return;
         var cached = OfferingHistoryBuilder.TryLoad(HistoryPath, _plan.AllCourseKeys());

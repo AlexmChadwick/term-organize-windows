@@ -520,17 +520,36 @@ public class WatchlistTests
         var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
         var section = Section("12345", 0);
         store.Watch(section, "A", "202710");
-        var edits = new CourseEdits(section.CourseKey, "202710");
         // The course window fails to stop the watch while saves are blocked.
         Directory.CreateDirectory(path + ".tmp");
-        Assert.False(session.TrySave(data => data.ToggleWatch(section, "A", "202710"), edits.Watch(section.Crn)));
+        Assert.False(session.ToggleWatch(section, "A", "202710"));
         Assert.Contains("seat watch", session.SaveWarning);
         Assert.Contains("12345", session.SaveWarning);
-        // The watchlist page stops the same watch under the same subject once saves work again.
+        // The watchlist page stops the same watch once saves work again, with the item it lists.
         Directory.Delete(path + ".tmp");
-        Assert.True(session.TrySave(data => data.Unwatch(section.Crn, "202710"), edits.Watch(section.Crn)));
+        Assert.True(session.StopWatching(Assert.Single(store.Watchlist)));
         Assert.Null(session.SaveWarning);
         Assert.Empty(store.Watchlist);
+    }
+
+    [Fact]
+    public void AFailedWatchlistStopWarnsUnderTheCourseWindowSubjectAndItsRetryClearsIt()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        var section = Section("12345", 0);
+        store.Watch(section, "A", "202710");
+        var edits = new CourseEdits(section.CourseKey, "202710");
+        Directory.CreateDirectory(path + ".tmp");
+        Assert.False(session.StopWatching(Assert.Single(store.Watchlist)));
+        Assert.Contains("12345", session.WarningsForPrefix(edits.WatchPrefix));
+        Assert.Equal(session.SaveWarning, session.WarningsFor(edits.Watch("12345")));
+        Directory.Delete(path + ".tmp");
+        // The course window's own toggle succeeds under the subject the page used.
+        Assert.True(session.ToggleWatch(section, "A", "202710"));
+        Assert.Null(session.SaveWarning);
     }
 
     [Fact]
@@ -555,6 +574,28 @@ public class WatchlistTests
         Assert.DoesNotContain("22222", session.SaveWarning);
         Assert.Contains("11111", session.WarningsForPrefix(edits.WatchPrefix));
         Assert.DoesNotContain("22222", session.WarningsForPrefix(edits.WatchPrefix));
+    }
+
+    [Fact]
+    public async Task AFailedSeatCheckStillReportsEditsItFoldedIn()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        var applied = 0;
+        store.ExternalEditApplied += () => applied++;
+        // Another process saves a plan the watcher has not loaded yet, then saves are blocked.
+        var outside = new UserDataStore(path).CreatePlan("Outside", "202710");
+        Directory.CreateDirectory(path + ".tmp");
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        Assert.Null(await session.CheckSeatsAsync(data =>
+            SeatCheckService.RunAsync(data, (_, _, _) => Found(Section("12345", 1)))));
+        Assert.Contains("seat check", session.SaveWarning);
+        // The plan is now in memory and the watchlist is unchanged, so open pages must refresh.
+        Assert.Equal(1, applied);
+        Assert.Equal(outside.Id, Assert.Single(store.Plans).Id);
+        Assert.Equal(0, Assert.Single(store.Watchlist).LastSeatsRemaining);
     }
 
     [Fact]

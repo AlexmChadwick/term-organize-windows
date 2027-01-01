@@ -19,7 +19,7 @@ public sealed partial class MainWindow
     {
         var rooms = (RoomsPage)Host.Children[0];
         var original = rooms.StatusColor;
-        return rooms.CheckFocusAsync(scheme =>
+        return rooms.CheckFocusAsync(audit, scheme =>
         {
             RefreshColors(scheme);
             if (rooms.StatusColor != (scheme?.WindowText ?? original))
@@ -62,6 +62,61 @@ public sealed partial class MainWindow
         ScreenshotSweep.Log("Checked Schedules calendar colors across two simulated schemes and return to normal.");
     }
 
+    internal void CheckTableHeaderColors(AccessibilityAudit audit)
+    {
+        var table = Descendants<SortableTable>(Host).First();
+        var header = Descendants<Button>(table).First();
+        var list = Descendants<ListView>(table).Single();
+        list.SelectedIndex = 0;
+        var selected = list.SelectedItem;
+        header.Focus(FocusState.Keyboard);
+        static Color Read(object brush) => ((SolidColorBrush)brush).Color;
+        (Color Text, Color HoverText, Color HoverFill) Colors() => (Read(header.Foreground),
+            Read(header.Resources["ButtonForegroundPointerOver"]), Read(header.Resources["ButtonBackgroundPointerOver"]));
+
+        var original = Colors();
+        var black = Color.FromArgb(255, 0, 0, 0);
+        var white = Color.FromArgb(255, 255, 255, 255);
+        var yellow = Color.FromArgb(255, 255, 255, 0);
+        var dark = new ContrastScheme(black, white, yellow, black, black, white, white);
+        var light = new ContrastScheme(white, black, black, white, white, black, black);
+        foreach (var scheme in new ContrastScheme?[] { dark, light, null })
+        {
+            RefreshColors(scheme);
+            var expected = scheme is null ? original : (scheme.WindowText, scheme.HighlightText, scheme.Highlight);
+            if (Colors() != expected)
+                audit.Add("professors", "Table header did not follow the contrast scheme.");
+            if (Descendants<Button>(table).First() != header || list.SelectedItem != selected ||
+                FocusManager.GetFocusedElement(Host.XamlRoot) != (object)header)
+                audit.Add("professors", "A scheme change lost the table header focus or row selection.");
+        }
+        ScreenshotSweep.Log("Checked table header colors, focus and selection across two simulated schemes and return to normal.");
+    }
+
+    internal void CheckSettingsNotes(AccessibilityAudit audit)
+    {
+        var blocks = Descendants<TextBlock>(Host).ToList();
+        static Color Read(Brush brush) => ((SolidColorBrush)brush).Color;
+        var body = Read(blocks.First(block => block.Text == LegalText.PrivacyNotice).Foreground);
+        foreach (var start in new[] { "Searches and free rooms start", "Opening a course fetches", "You\u2019re notified", "Checks run while" })
+        {
+            var note = blocks.First(block => block.Text.StartsWith(start, StringComparison.Ordinal));
+            if (Read(note.Foreground) == body)
+                audit.Add("settings", $"Helper note looks like body text: {start}");
+        }
+        ScreenshotSweep.Log("Checked Settings helper note colors.");
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T found) yield return found;
+            foreach (var nested in Descendants<T>(child)) yield return nested;
+        }
+    }
+
     // Exercise the runtime overrides as well as the theme dictionaries. In this scheme,
     // WindowText on Highlight would make both the labels and the caption glyphs disappear.
     internal void CheckContrastPairs()
@@ -96,7 +151,7 @@ public sealed partial class RoomsPage
 {
     internal Color StatusColor => ((SolidColorBrush)_status.Foreground).Color;
 
-    internal async Task CheckFocusAsync(Action<ContrastScheme?> repaint)
+    internal async Task CheckFocusAsync(AccessibilityAudit audit, Action<ContrastScheme?> repaint)
     {
         bool Focused(Control control) => FocusManager.GetFocusedElement(XamlRoot) == control;
         static void Invoke(Button button)
@@ -149,7 +204,9 @@ public sealed partial class RoomsPage
         _mode.SelectedIndex = 0;
         _when.SelectedIndex = 3;
         UpdateLayout();
-        CheckRoomColors(_cards[room.Id].Track, (RoomDayColumn)_calendar.Child, repaint);
+        await Expect(() => _overview.Children.OfType<Border>().Single().IsLoaded, "The room summary card did not load.");
+        await Task.Delay(100);
+        CheckRoomColors(_cards[room.Id].Track, (RoomDayColumn)_calendar.Child, audit, repaint);
 
         var evening = new CourseKey("TEST", "1900");
         var fixture = new RoomSchedule
@@ -193,8 +250,11 @@ public sealed partial class RoomsPage
         ScreenshotSweep.Log("Room focus, refresh, scrolling in both directions and evening course checks passed.");
     }
 
-    private void CheckRoomColors(RoomTrack track, RoomDayColumn day, Action<ContrastScheme?> repaint)
+    private void CheckRoomColors(RoomTrack track, RoomDayColumn day, AccessibilityAudit audit,
+        Action<ContrastScheme?> repaint)
     {
+        var summaryCard = _overview.Children.OfType<Border>().Single();
+        var summary = (TextBlock)((StackPanel)summaryCard.Child).Children[0];
         var canvas = (Canvas)((ScrollViewer)day.Content).Content;
         var grid = canvas.Children.OfType<Line>().First();
         var card = canvas.Children.OfType<Button>().First();
@@ -202,6 +262,9 @@ public sealed partial class RoomsPage
         static Color Read(Brush brush) => ((SolidColorBrush)brush).Color;
         Color Marker() => Read(bars.OfType<Rectangle>().Single(bar => bar.Height == 26).Fill);
         var original = (Marker(), Read(grid.Stroke), Read(card.Background), Read(card.BorderBrush));
+        (Color Fill, Color Stroke, Color Text) Summary() =>
+            (Read(summaryCard.Background), Read(summaryCard.BorderBrush), Read(summary.Foreground));
+        var originalSummary = Summary();
         var black = Color.FromArgb(255, 0, 0, 0);
         var white = Color.FromArgb(255, 255, 255, 255);
         var yellow = Color.FromArgb(255, 255, 255, 0);
@@ -216,6 +279,9 @@ public sealed partial class RoomsPage
                 (Marker(), Read(grid.Stroke), Read(card.Background), Read(card.BorderBrush)) != expected ||
                 (scheme is not null && Read(card.Foreground) != scheme.ButtonText))
                 throw new InvalidOperationException("Fixed-time graphics or focus did not follow a scheme change.");
+            var expectedSummary = scheme is null ? originalSummary : (scheme.Window, scheme.WindowText, scheme.WindowText);
+            if (Summary() != expectedSummary)
+                audit.Add("rooms", "The summary card and its text did not follow the contrast scheme together.");
         }
         ScreenshotSweep.Log("Fixed-time room colors and focus passed two simulated schemes and return to normal.");
     }

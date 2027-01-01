@@ -257,6 +257,8 @@ internal static class ScreenshotSweep
         {
             if (page == "rooms") await window.CheckRoomsAsync(audit);
             if (page == "schedules") window.CheckScheduleColors(audit);
+            if (page == "professors") window.CheckTableHeaderColors(audit);
+            if (page == "settings") window.CheckSettingsNotes(audit);
         }
     }
 

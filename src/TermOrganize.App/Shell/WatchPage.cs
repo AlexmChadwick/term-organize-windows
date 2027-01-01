@@ -59,7 +59,7 @@ public sealed class WatchPage : UserControl
         Show();
     }
 
-    private const string LoadingMessage = "Loading the watched term\u2026";
+    internal const string LoadingMessage = "Loading the watched term\u2026";
 
     internal async Task OpenCourseAsync(WatchItem item)
     {

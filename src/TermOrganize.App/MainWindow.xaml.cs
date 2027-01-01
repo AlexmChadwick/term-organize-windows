@@ -35,6 +35,10 @@ public sealed partial class MainWindow : Window
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
     private TaskbarIcon? _tray;
 
+    // Every watchlist page shares these. Navigation replaces the page while its loads keep running.
+    internal SharedRequests WatchLoads { get; } = new();
+    internal SharedStatusLine WatchStatus { get; } = new();
+
     public MainWindow()
     {
         InitializeComponent();

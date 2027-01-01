@@ -142,7 +142,7 @@ public sealed partial class MainWindow
         }
     }
 
-    internal void CheckTrayIcon(AccessibilityAudit audit)
+    internal async Task CheckTrayIcon(AccessibilityAudit audit)
     {
         if (_tray is not { IsCreated: true })
             audit.Add("tray", "The tray icon was not created.");
@@ -151,20 +151,39 @@ public sealed partial class MainWindow
             audit.Add("tray", "The tray menu is missing its three actions.");
         foreach (var item in items.Where(item => item.Command is null))
             audit.Add("tray", $"The tray menu cannot run an item without a command: {item.Text}");
-        if (_tray?.TrayPopup is not null)
+
+        var show = items.FirstOrDefault(item => item.Text == "Show Term Organize")?.Command;
+        AppWindow.Hide();
+        show?.Execute(null);
+        for (var attempt = 0; attempt < 40 && !AppWindow.IsVisible; attempt++) await Task.Delay(50);
+        if (!AppWindow.IsVisible)
         {
-            try
-            {
-                _tray.ShowTrayPopup(default);
-                ScreenshotSweep.Log($"Library tray popup open: {_tray.TrayPopupResolved?.IsOpen}, XamlRoot: {_tray.TrayPopupResolved?.XamlRoot is not null}.");
-                _tray.CloseTrayPopup();
-            }
-            catch (Exception ex)
-            {
-                audit.Add("tray", "The tray flyout did not open: " + ex.Message);
-            }
+            audit.Add("tray", "Show Term Organize did not bring the window back.");
+            AppWindow.Show();
         }
-        ScreenshotSweep.Log("Checked the tray icon and menu.");
+
+        _tray?.LeftClickCommand?.Execute(null);
+        for (var attempt = 0; attempt < 40 && _trayFlyout?.Content is not FrameworkElement { IsLoaded: true }; attempt++)
+            await Task.Delay(50);
+        if (_trayFlyout is not { AppWindow.IsVisible: true, Content: Border { IsLoaded: true } border } flyout)
+        {
+            audit.Add("tray", "Left clicking the tray icon did not show Up Next.");
+            return;
+        }
+        if (!Descendants<TextBlock>(border).Contains(_upNext) || _upNext.ActualHeight <= 0)
+            audit.Add("tray", "The Up Next window does not show the next class line.");
+        var size = flyout.AppWindow.Size;
+        var scale = border.XamlRoot.RasterizationScale;
+        if (size.Width < border.ActualWidth * scale - 1 || size.Height < border.DesiredSize.Height * scale - 1)
+            audit.Add("tray", "The Up Next window clips its content.");
+        var black = Color.FromArgb(255, 0, 0, 0);
+        var white = Color.FromArgb(255, 255, 255, 255);
+        RefreshColors(new ContrastScheme(black, white, white, black, black, white, white));
+        if (((SolidColorBrush)border.Background).Color != black || ((SolidColorBrush)border.BorderBrush).Color != white)
+            audit.Add("tray", "The open Up Next window did not follow the contrast scheme.");
+        RefreshColors(null);
+        flyout.AppWindow.Hide();
+        ScreenshotSweep.Log("Checked the tray icon, its Show command and the Up Next window.");
     }
 
     internal async Task CheckWelcomeNote(AccessibilityAudit audit)

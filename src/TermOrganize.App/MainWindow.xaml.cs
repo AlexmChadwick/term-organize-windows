@@ -82,7 +82,8 @@ public sealed partial class MainWindow : Window
         Activated += (_, _) => SyncCaptionSpacer();
         AppWindow.Closing += (_, args) =>
         {
-            if (_exiting) return;
+            // Without a tray icon a hidden window could not be brought back.
+            if (_exiting || _tray is null) return;
             args.Cancel = true;
             AppWindow.Hide();
         };
@@ -858,8 +859,7 @@ public sealed partial class MainWindow : Window
     public void FinishSweep()
     {
         _exiting = true;
-        _tray?.Dispose();
-        _tray = null;
+        DisposeTray();
     }
 
     private void ScheduleWelcome()
@@ -977,19 +977,18 @@ public sealed partial class MainWindow : Window
         return block;
     }
 
-    private void ShowWindow(object sender, RoutedEventArgs e)
+    private void ShowWindow()
     {
         AppWindow.Show();
         Activate();
     }
 
-    private void CheckSeats(object sender, RoutedEventArgs e) => PlatformServices.CheckSeats(App.Session, this);
+    private void CheckSeats() => PlatformServices.CheckSeats(App.Session, this);
 
-    private void ExitApp(object sender, RoutedEventArgs e)
+    private void ExitApp()
     {
         _exiting = true;
-        _tray?.Dispose();
-        _tray = null;
+        DisposeTray();
         Close();
     }
 
@@ -998,73 +997,5 @@ public sealed partial class MainWindow : Window
         var session = App.Session;
         var line = UpNextLines.Current(session.Store, session.Index, TermCalendar.Now());
         _upNext.Text = line == "Nothing else today." ? "Nothing else today. The tray flyout is Up Next." : line;
-    }
-
-    private TaskbarIcon BuildTray()
-    {
-        var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(new TextBlock { Text = "Up Next", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        panel.Children.Add(_upNext);
-        var open = new Button { Content = "Open Term Organize", HorizontalAlignment = HorizontalAlignment.Left };
-        open.Click += ShowWindow;
-        panel.Children.Add(open);
-        var popup = TrayPopupBorder(panel);
-        var menu = new MenuFlyout();
-        menu.Items.Add(Item("Show Term Organize", ShowWindow));
-        menu.Items.Add(Item("Check seats now", CheckSeats));
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Item("Exit", ExitApp));
-        var tray = new TaskbarIcon
-        {
-            ToolTipText = "Term Organize",
-            IconSource = new GeneratedIconSource
-            {
-                Text = "T",
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xC8, 0x10, 0x2E)),
-                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-            },
-            TrayPopup = popup,
-            ContextFlyout = menu,
-        };
-        return tray;
-
-        static MenuFlyoutItem Item(string text, RoutedEventHandler click)
-        {
-            var item = new MenuFlyoutItem { Text = text };
-            item.Click += click;
-            return item;
-        }
-    }
-
-    /// <summary>
-    /// The tray popup border. The popup is built once and shows in its own window, so it
-    /// repaints through FollowColors instead of keeping a brush cloned at construction time.
-    /// </summary>
-    internal static Border TrayPopupBorder(UIElement content)
-    {
-        var border = new Border
-        {
-            Padding = new Thickness(16),
-            Width = 280,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Child = content,
-        };
-        Chrome.FollowColors(border, scheme =>
-        {
-            if (scheme is not null)
-            {
-                border.Background = new SolidColorBrush(scheme.Window);
-                border.BorderBrush = new SolidColorBrush(scheme.WindowText);
-                return;
-            }
-            var theme = border.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
-            border.Background = Chrome.ThemedBrush(theme, "SolidBackgroundFillColorBaseBrush",
-                theme == ElementTheme.Dark ? Color.FromArgb(255, 32, 32, 32) : Color.FromArgb(255, 243, 243, 243));
-            border.BorderBrush = Chrome.ThemedBrush(theme, "CardStrokeColorDefaultBrush",
-                theme == ElementTheme.Dark ? Color.FromArgb(255, 80, 80, 80) : Color.FromArgb(255, 220, 220, 220));
-        });
-        return border;
     }
 }

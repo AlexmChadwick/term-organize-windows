@@ -893,35 +893,7 @@ public sealed partial class MainWindow : Window
         if (_welcomeOpen || App.Session.Store.Preferences.HasCompletedOnboarding) return;
         if (Content is not FrameworkElement root || root.XamlRoot is null) return;
         _welcomeOpen = true;
-        var panel = new StackPanel { Spacing = 14, MaxWidth = 460 };
-        var tagline = new TextBlock
-        {
-            Text = "Northeastern courses, on your PC.",
-            FontSize = 16,
-        };
-        Chrome.Muted(tagline);
-        panel.Children.Add(tagline);
-        panel.Children.Add(WelcomeFeature("Search every class", "Find courses by code, title, professor, or CRN, with live seats."));
-        panel.Children.Add(WelcomeFeature("Build your schedule", "Generate conflict-free schedules and export them to Calendar."));
-        panel.Children.Add(WelcomeFeature("Plan your degree", "Import your degree audit plan and check it against the requirements."));
-        panel.Children.Add(WelcomeFeature("Get seat alerts", "Watch full sections and get notified when seats open."));
-        panel.Children.Add(WelcomeFeature("Find a free room", "See which classrooms are empty right now."));
-        ComboBox? campus = null;
-        var names = App.Session.Index?.CampusNames ?? [];
-        if (names.Count > 1)
-        {
-            campus = new ComboBox { Header = "Where do you take classes?", HorizontalAlignment = HorizontalAlignment.Stretch };
-            campus.Items.Add("No preference");
-            foreach (var name in names.Take(10)) campus.Items.Add(name);
-            var saved = App.Session.Store.Preferences.PreferredCampus;
-            campus.SelectedItem = saved is not null && campus.Items.Contains(saved) ? saved : "No preference";
-            panel.Children.Add(campus);
-            panel.Children.Add(Chrome.Body("Searches start with this campus selected. You can change it any time in Settings."));
-        }
-        panel.Children.Add(Chrome.Body("Everything stays on your PC. No accounts, no analytics, no tracking."));
-        panel.Children.Add(Chrome.Body("Unofficial: not affiliated with Northeastern University or Sandbox. Based on SearchNEU by Sandbox at Northeastern University, free software under the " + LegalText.LicenseName + "."));
-        var about = new Button { Content = "About & Licenses\u2026", HorizontalAlignment = HorizontalAlignment.Left };
-        panel.Children.Add(about);
+        var panel = WelcomePanel(out var campus, out var about);
         var dialog = new ContentDialog
         {
             Title = "Welcome to Term Organize",
@@ -949,6 +921,40 @@ public sealed partial class MainWindow : Window
         if (campus?.SelectedItem is string chosen && chosen != "No preference")
             prefs.PreferredCampus = chosen;
         App.Session.Store.ReplacePreferences(prefs);
+    }
+
+    internal StackPanel WelcomePanel(out ComboBox? campus, out Button about)
+    {
+        var panel = new StackPanel { Spacing = 14, MaxWidth = 460 };
+        var tagline = new TextBlock
+        {
+            Text = "Northeastern courses, on your PC.",
+            FontSize = 16,
+        };
+        Chrome.Muted(tagline);
+        panel.Children.Add(tagline);
+        panel.Children.Add(WelcomeFeature("Search every class", "Find courses by code, title, professor, or CRN, with live seats."));
+        panel.Children.Add(WelcomeFeature("Build your schedule", "Generate conflict-free schedules and export them to Calendar."));
+        panel.Children.Add(WelcomeFeature("Plan your degree", "Import your degree audit plan and check it against the requirements."));
+        panel.Children.Add(WelcomeFeature("Get seat alerts", "Watch full sections and get notified when seats open."));
+        panel.Children.Add(WelcomeFeature("Find a free room", "See which classrooms are empty right now."));
+        campus = null;
+        var names = App.Session.Index?.CampusNames ?? [];
+        if (names.Count > 1)
+        {
+            campus = new ComboBox { Header = "Where do you take classes?", HorizontalAlignment = HorizontalAlignment.Stretch };
+            campus.Items.Add("No preference");
+            foreach (var name in names.Take(10)) campus.Items.Add(name);
+            var saved = App.Session.Store.Preferences.PreferredCampus;
+            campus.SelectedItem = saved is not null && campus.Items.Contains(saved) ? saved : "No preference";
+            panel.Children.Add(campus);
+            panel.Children.Add(Chrome.Body("Searches start with this campus selected. You can change it any time in Settings."));
+        }
+        panel.Children.Add(Chrome.Body("Everything stays on your PC. No accounts, no analytics, no tracking."));
+        panel.Children.Add(Chrome.Body("Unofficial: not affiliated with Northeastern University or Sandbox. Based on SearchNEU by Sandbox at Northeastern University, free software under the " + LegalText.LicenseName + "."));
+        about = new Button { Content = "About & Licenses\u2026", HorizontalAlignment = HorizontalAlignment.Left };
+        panel.Children.Add(about);
+        return panel;
     }
 
     private static ScrollViewer WelcomeScroll(StackPanel panel)
@@ -1002,16 +1008,7 @@ public sealed partial class MainWindow : Window
         var open = new Button { Content = "Open Term Organize", HorizontalAlignment = HorizontalAlignment.Left };
         open.Click += ShowWindow;
         panel.Children.Add(open);
-        var popup = new Border
-        {
-            Padding = new Thickness(16),
-            Width = 280,
-            Background = ThemeBrush("SolidBackgroundFillColorBaseBrush", Windows.UI.Color.FromArgb(255, 255, 255, 255)),
-            BorderBrush = ThemeBrush("CardStrokeColorDefaultBrush", Windows.UI.Color.FromArgb(255, 200, 200, 200)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Child = panel,
-        };
+        var popup = TrayPopupBorder(panel);
         var menu = new MenuFlyout();
         menu.Items.Add(Item("Show Term Organize", ShowWindow));
         menu.Items.Add(Item("Check seats now", CheckSeats));
@@ -1038,6 +1035,20 @@ public sealed partial class MainWindow : Window
             item.Click += click;
             return item;
         }
+    }
+
+    internal static Border TrayPopupBorder(UIElement content)
+    {
+        return new Border
+        {
+            Padding = new Thickness(16),
+            Width = 280,
+            Background = ThemeBrush("SolidBackgroundFillColorBaseBrush", Windows.UI.Color.FromArgb(255, 255, 255, 255)),
+            BorderBrush = ThemeBrush("CardStrokeColorDefaultBrush", Windows.UI.Color.FromArgb(255, 200, 200, 200)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Child = content,
+        };
     }
 
     private static Brush ThemeBrush(string key, Windows.UI.Color fallback)

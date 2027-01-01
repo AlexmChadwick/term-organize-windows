@@ -107,6 +107,78 @@ public sealed partial class MainWindow
         ScreenshotSweep.Log("Checked Settings helper note colors.");
     }
 
+    internal async Task CheckTrayPopupColors(AccessibilityAudit audit)
+    {
+        var border = TrayPopupBorder(Chrome.Body("Up Next"));
+        Host.Children.Add(border);
+        try
+        {
+            for (var attempt = 0; attempt < 40 && !border.IsLoaded; attempt++) await Task.Delay(50);
+            if (!border.IsLoaded)
+            {
+                audit.Add("tray", "The tray popup border did not load for the color check.");
+                return;
+            }
+            await Task.Delay(100);
+            static Color Read(Brush brush) => ((SolidColorBrush)brush).Color;
+            var original = (Read(border.Background), Read(border.BorderBrush));
+            var black = Color.FromArgb(255, 0, 0, 0);
+            var white = Color.FromArgb(255, 255, 255, 255);
+            var yellow = Color.FromArgb(255, 255, 255, 0);
+            var dark = new ContrastScheme(black, white, yellow, black, black, white, white);
+            var light = new ContrastScheme(white, black, black, white, white, black, black);
+            foreach (var scheme in new ContrastScheme?[] { dark, light, null })
+            {
+                RefreshColors(scheme);
+                var expected = scheme is null ? original : (scheme.Window, scheme.WindowText);
+                if ((Read(border.Background), Read(border.BorderBrush)) != expected)
+                    audit.Add("tray", "The tray popup border did not follow the contrast scheme.");
+            }
+            ScreenshotSweep.Log("Checked tray popup border colors across two simulated schemes and return to normal.");
+        }
+        finally
+        {
+            Host.Children.Remove(border);
+        }
+    }
+
+    internal async Task CheckWelcomeNote(AccessibilityAudit audit)
+    {
+        var panel = WelcomePanel(out _, out _);
+        Host.Children.Add(panel);
+        try
+        {
+            for (var attempt = 0; attempt < 40 && !panel.IsLoaded; attempt++) await Task.Delay(50);
+            if (!panel.IsLoaded)
+            {
+                audit.Add("welcome", "The welcome panel did not load for the note check.");
+                return;
+            }
+            await Task.Delay(100);
+            var blocks = panel.Children.OfType<TextBlock>().ToList();
+            var note = blocks.FirstOrDefault(block =>
+                block.Text.StartsWith("Searches start with this campus", StringComparison.Ordinal));
+            if (note is null)
+            {
+                if (App.Session.Index?.CampusNames.Count > 1)
+                    audit.Add("welcome", "The welcome panel is missing its campus note.");
+                else
+                    ScreenshotSweep.Log("Skipped the welcome campus note check: the catalog lists one campus.");
+                return;
+            }
+            var body = blocks.First(block =>
+                block.Text.StartsWith("Everything stays on your PC", StringComparison.Ordinal));
+            static Color Read(Brush brush) => ((SolidColorBrush)brush).Color;
+            if (Read(note.Foreground) == Read(body.Foreground))
+                audit.Add("welcome", "The welcome campus note looks like body text.");
+            ScreenshotSweep.Log("Checked the welcome campus note color against body text.");
+        }
+        finally
+        {
+            Host.Children.Remove(panel);
+        }
+    }
+
     private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)

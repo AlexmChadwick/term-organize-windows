@@ -149,10 +149,16 @@ public sealed partial class MainWindow : Window
 
     public void SetUpNext(string text) => _upNext.Text = text;
 
-    public void SetStatus(string text) =>
+    /// <summary>The last status text written, without the legal notice, so a feature can clear only its own message.</summary>
+    public string StatusText { get; private set; } = "";
+
+    public void SetStatus(string text)
+    {
+        StatusText = text;
         Disclaimer.Text = string.IsNullOrWhiteSpace(text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
             : text + "  " + LegalText.UnofficialNotice;
+    }
 
     private void Show(string tag)
     {

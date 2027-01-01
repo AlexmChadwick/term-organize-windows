@@ -448,4 +448,42 @@ public class CoursePreviewTests
         await requests.Run("cs1000", () => { starts++; return Task.CompletedTask; });
         Assert.Equal(2, starts);
     }
+
+    private const string Loading = "Loading the watched term\u2026";
+
+    [Fact]
+    public void StatusLineClearsTheLastWaitersOwnMessage()
+    {
+        var line = new SharedStatusLine();
+        line.Wait();
+        Assert.True(line.Finished(Loading, Loading));
+    }
+
+    [Fact]
+    public void StatusLineFirstOfTwoWaitersLeavesTheMessageAlone()
+    {
+        var line = new SharedStatusLine();
+        line.Wait();
+        line.Wait();
+        Assert.False(line.Finished(Loading, Loading));
+        Assert.True(line.Finished(Loading, Loading));
+    }
+
+    [Fact]
+    public void StatusLineKeepsTextAnotherFeatureWrote()
+    {
+        var line = new SharedStatusLine();
+        line.Wait();
+        Assert.False(line.Finished("Copied 12345", Loading));
+    }
+
+    [Fact]
+    public void StatusLineFinishWithoutWaitClearsNothing()
+    {
+        var line = new SharedStatusLine();
+        Assert.False(line.Finished(Loading, Loading));
+        line.Wait();
+        Assert.True(line.Finished(Loading, Loading));
+        Assert.False(line.Finished(Loading, Loading));
+    }
 }

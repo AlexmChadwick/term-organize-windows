@@ -49,22 +49,10 @@ public sealed class AppSession
 
     public void RememberTerms(IReadOnlyList<Term> terms) => KnownTerms = terms;
 
-    private static TermCatalog? TryLocalCatalog(string code)
-    {
-        try
-        {
-            if (TermCatalogCache.TryLoad(code) is { } cached) return cached;
-        }
-        catch (Exception) { /* try the bundled snapshot */ }
-        try { return BundledCatalog.TryLoad(code); }
-        catch (Exception) { return null; }
-    }
-
     public Task LoadForWindowAsync(string code) => Catalogs.EnsureLoadedAsync(code, termCode =>
         Task.Run(async () =>
         {
-            var term = KnownTerms.FirstOrDefault(candidate => candidate.Code == termCode) ?? new Term(termCode, termCode);
-            var catalog = TryLocalCatalog(termCode) ?? await TermCatalogCache.DownloadAsync(term);
+            var catalog = await TermCatalogCache.LoadWindowCatalogAsync(termCode, KnownTerms).ConfigureAwait(false);
             return CatalogIndex.Build(catalog);
         }));
 
@@ -80,7 +68,7 @@ public sealed class AppSession
             Use(loaded);
             return;
         }
-        if (!force && TryLocalCatalog(term.Code) is { } local)
+        if (!force && TermCatalogCache.TryLocal(term.Code) is { } local)
         {
             Remember(local);
             return;

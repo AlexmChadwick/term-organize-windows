@@ -116,3 +116,28 @@ public sealed class SharedRequests
         }
     }
 }
+
+/// <summary>
+/// Tracks operations that share one status line. An operation waits while it shows its
+/// message, and may clear the line when it finishes only if the line still shows that
+/// message and no other operation is still waiting. A fast operation then never erases
+/// a slower one's message or text another feature wrote. Use it from the UI thread only.
+/// </summary>
+public sealed class SharedStatusLine
+{
+    private int _waiting;
+
+    /// <summary>One more operation is waiting on the line.</summary>
+    public void Wait() => _waiting++;
+
+    /// <summary>
+    /// One waiting operation finished. True when it may clear the line: the line still
+    /// shows this operation's message and no other operation is still waiting.
+    /// </summary>
+    public bool Finished(string lineText, string message)
+    {
+        if (_waiting == 0) return false;
+        _waiting--;
+        return _waiting == 0 && lineText == message;
+    }
+}

@@ -13,6 +13,7 @@ public sealed class WatchPage : UserControl
     private readonly AppSession _session;
     private readonly MainWindow _window;
     private readonly SharedRequests _catalogLoads = new();
+    private readonly SharedStatusLine _statusLine = new();
     private readonly SortableTable _table = new();
     private readonly StackPanel _detail = new() { Spacing = 8 };
     private readonly WeekCalendarView _week = new();
@@ -58,22 +59,33 @@ public sealed class WatchPage : UserControl
         Show();
     }
 
+    private const string LoadingMessage = "Loading the watched term\u2026";
+
     internal async Task OpenCourseAsync(WatchItem item)
     {
         var code = item.TermCode;
         var key = item.CourseKey;
+        var waiting = false;
         try
         {
             var load = _catalogLoads.Run(code, () => _session.LoadForWindowAsync(code));
-            var waiting = !load.IsCompleted;
-            if (waiting) _window.SetStatus("Loading the watched term\u2026");
+            waiting = !load.IsCompleted;
+            if (waiting)
+            {
+                _statusLine.Wait();
+                _window.SetStatus(LoadingMessage);
+            }
             await load;
-            if (waiting) _window.SetStatus("");
         }
         catch (Exception)
         {
             _window.SetStatus("Could not load the watched term. Try opening the course again.");
             return;
+        }
+        finally
+        {
+            // Clear only this load's own message, and only when no other watch load still needs the line.
+            if (waiting && _statusLine.Finished(_window.StatusText, LoadingMessage)) _window.SetStatus("");
         }
         CourseWindow.Open(_session, key, code);
     }

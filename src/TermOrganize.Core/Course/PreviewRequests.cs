@@ -119,25 +119,33 @@ public sealed class SharedRequests
 
 /// <summary>
 /// Tracks operations that share one status line. An operation waits while it shows its
-/// message, and may clear the line when it finishes only if the line still shows that
-/// message and no other operation is still waiting. A fast operation then never erases
-/// a slower one's message or text another feature wrote. Use it from the UI thread only.
+/// message. The last one to finish gets back the text the message replaced, unless
+/// another feature has written to the line since. Share one instance among everything
+/// that shows the message on that line. Use it from the UI thread only.
 /// </summary>
 public sealed class SharedStatusLine
 {
     private int _waiting;
-
-    /// <summary>One more operation is waiting on the line.</summary>
-    public void Wait() => _waiting++;
+    private string _replaced = "";
 
     /// <summary>
-    /// One waiting operation finished. True when it may clear the line: the line still
-    /// shows this operation's message and no other operation is still waiting.
+    /// One more operation is about to show <paramref name="message"/> over <paramref name="lineText"/>.
+    /// <paramref name="outdated"/> is text that must not come back, such as an earlier failure of the same operation.
     /// </summary>
-    public bool Finished(string lineText, string message)
+    public void Wait(string lineText, string message, string outdated)
     {
-        if (_waiting == 0) return false;
-        _waiting--;
-        return _waiting == 0 && lineText == message;
+        if (_waiting++ == 0) _replaced = "";
+        if (lineText != message && lineText != outdated) _replaced = lineText;
+    }
+
+    /// <summary>
+    /// One waiting operation finished. Returns the text to put back on the line, or null
+    /// to leave it alone: another operation is still waiting, or the line shows other text.
+    /// </summary>
+    public string? Finished(string lineText, string message)
+    {
+        if (_waiting == 0) return null;
+        if (--_waiting > 0) return null;
+        return lineText == message ? _replaced : null;
     }
 }

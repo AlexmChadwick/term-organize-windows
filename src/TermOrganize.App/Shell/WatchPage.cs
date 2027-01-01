@@ -12,8 +12,6 @@ public sealed class WatchPage : UserControl
 {
     private readonly AppSession _session;
     private readonly MainWindow _window;
-    private readonly SharedRequests _catalogLoads = new();
-    private readonly SharedStatusLine _statusLine = new();
     private readonly SortableTable _table = new();
     private readonly StackPanel _detail = new() { Spacing = 8 };
     private readonly WeekCalendarView _week = new();
@@ -60,6 +58,7 @@ public sealed class WatchPage : UserControl
     }
 
     internal const string LoadingMessage = "Loading the watched term\u2026";
+    private const string FailedMessage = "Could not load the watched term. Try opening the course again.";
 
     internal async Task OpenCourseAsync(WatchItem item)
     {
@@ -68,24 +67,25 @@ public sealed class WatchPage : UserControl
         var waiting = false;
         try
         {
-            var load = _catalogLoads.Run(code, () => _session.LoadForWindowAsync(code));
+            var load = _window.WatchLoads.Run(code, () => _session.LoadForWindowAsync(code));
             waiting = !load.IsCompleted;
             if (waiting)
             {
-                _statusLine.Wait();
+                _window.WatchStatus.Wait(_window.StatusText, LoadingMessage, FailedMessage);
                 _window.SetStatus(LoadingMessage);
             }
             await load;
         }
         catch (Exception)
         {
-            _window.SetStatus("Could not load the watched term. Try opening the course again.");
+            _window.SetStatus(FailedMessage);
             return;
         }
         finally
         {
-            // Clear only this load's own message, and only when no other watch load still needs the line.
-            if (waiting && _statusLine.Finished(_window.StatusText, LoadingMessage)) _window.SetStatus("");
+            // The last watch load puts back what its message replaced, such as a failed reload warning.
+            if (waiting && _window.WatchStatus.Finished(_window.StatusText, LoadingMessage) is string replaced)
+                _window.SetStatus(replaced);
         }
         CourseWindow.Open(_session, key, code);
     }

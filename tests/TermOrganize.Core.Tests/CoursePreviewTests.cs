@@ -451,39 +451,90 @@ public class CoursePreviewTests
 
     private const string Loading = "Loading the watched term\u2026";
 
+    private const string Failed = "Could not load the watched term.";
+    private const string Reload = "Banner didn\u2019t answer.";
+
     [Fact]
     public void StatusLineClearsTheLastWaitersOwnMessage()
     {
         var line = new SharedStatusLine();
-        line.Wait();
-        Assert.True(line.Finished(Loading, Loading));
+        line.Wait("", Loading, Failed);
+        Assert.Equal("", line.Finished(Loading, Loading));
+    }
+
+    [Fact]
+    public void StatusLineRestoresTheWarningItsMessageReplaced()
+    {
+        var line = new SharedStatusLine();
+        line.Wait(Reload, Loading, Failed);
+        Assert.Equal(Reload, line.Finished(Loading, Loading));
     }
 
     [Fact]
     public void StatusLineFirstOfTwoWaitersLeavesTheMessageAlone()
     {
         var line = new SharedStatusLine();
-        line.Wait();
-        line.Wait();
-        Assert.False(line.Finished(Loading, Loading));
-        Assert.True(line.Finished(Loading, Loading));
+        line.Wait(Reload, Loading, Failed);
+        line.Wait(Loading, Loading, Failed);
+        Assert.Null(line.Finished(Loading, Loading));
+        Assert.Equal(Reload, line.Finished(Loading, Loading));
     }
 
     [Fact]
     public void StatusLineKeepsTextAnotherFeatureWrote()
     {
         var line = new SharedStatusLine();
-        line.Wait();
-        Assert.False(line.Finished("Copied 12345", Loading));
+        line.Wait(Reload, Loading, Failed);
+        Assert.Null(line.Finished("Copied 12345", Loading));
+    }
+
+    [Fact]
+    public void StatusLineForgetsTheOldTextWhenAnotherWriteComesBetweenWaiters()
+    {
+        var line = new SharedStatusLine();
+        line.Wait(Reload, Loading, Failed);
+        line.Wait("Copied 12345", Loading, Failed);
+        Assert.Null(line.Finished(Loading, Loading));
+        Assert.Equal("Copied 12345", line.Finished(Loading, Loading));
+    }
+
+    [Fact]
+    public void StatusLineDoesNotBringBackAnEarlierFailureOnRetry()
+    {
+        var line = new SharedStatusLine();
+        line.Wait(Failed, Loading, Failed);
+        Assert.Equal("", line.Finished(Loading, Loading));
+    }
+
+    [Fact]
+    public void StatusLineKeepsTheWarningWhenARetryOverwritesAnotherLoadsFailure()
+    {
+        var line = new SharedStatusLine();
+        line.Wait(Reload, Loading, Failed);
+        line.Wait(Loading, Loading, Failed);
+        Assert.Null(line.Finished(Failed, Loading));
+        line.Wait(Failed, Loading, Failed);
+        Assert.Null(line.Finished(Loading, Loading));
+        Assert.Equal(Reload, line.Finished(Loading, Loading));
+    }
+
+    [Fact]
+    public void StatusLineStartsOverAfterItsLastWaiter()
+    {
+        var line = new SharedStatusLine();
+        line.Wait(Reload, Loading, Failed);
+        Assert.Equal(Reload, line.Finished(Loading, Loading));
+        line.Wait(Loading, Loading, Failed);
+        Assert.Equal("", line.Finished(Loading, Loading));
     }
 
     [Fact]
     public void StatusLineFinishWithoutWaitClearsNothing()
     {
         var line = new SharedStatusLine();
-        Assert.False(line.Finished(Loading, Loading));
-        line.Wait();
-        Assert.True(line.Finished(Loading, Loading));
-        Assert.False(line.Finished(Loading, Loading));
+        Assert.Null(line.Finished(Loading, Loading));
+        line.Wait("", Loading, Failed);
+        Assert.Equal("", line.Finished(Loading, Loading));
+        Assert.Null(line.Finished(Loading, Loading));
     }
 }

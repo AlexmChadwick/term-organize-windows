@@ -77,13 +77,22 @@ internal static class Chrome
     /// <summary>
     /// Sets the status text and raises the live region event, unless <paramref name="announce"/>
     /// is false for text that changes too often to read out, such as download progress.
+    /// True when the event was raised.
     /// </summary>
-    public static void SetLiveText(TextBlock status, string text, bool announce = true)
+    public static bool SetLiveText(TextBlock status, string text, bool announce = true)
     {
-        if (status.Text == text) return;
+        if (status.Text == text) return false;
         status.Text = text;
-        if (announce && status.IsLoaded && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
-            FrameworkElementAutomationPeer.CreatePeerForElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        return announce && RaiseLiveRegion(status);
+    }
+
+    /// <summary>Raises the live region event for the shown text. False when nothing could hear it yet.</summary>
+    public static bool RaiseLiveRegion(TextBlock status)
+    {
+        if (!status.IsLoaded || !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged)) return false;
+        if (FrameworkElementAutomationPeer.CreatePeerForElement(status) is not { } peer) return false;
+        peer.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        return true;
     }
 
     public static TextBlock Body(string text, bool wrap = true) => new()

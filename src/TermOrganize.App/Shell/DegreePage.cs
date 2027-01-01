@@ -558,11 +558,16 @@ public sealed class DegreePage : UserControl
         try
         {
             if (_plan is null || !args.DataView.Contains(StandardDataFormats.Text)) return;
-            var text = await args.DataView.GetTextAsync();
+            var (planId, text) = await _planReference.HoldAsync(args.DataView.GetTextAsync().AsTask());
             const string prefix = "termorganize-course:";
             if (!text.StartsWith(prefix, StringComparison.Ordinal)) return;
             if (!Guid.TryParse(text[prefix.Length..], out var courseId)) return;
-            if (!_session.TryUpdateDegreePlan(_plan.Id, plan => DegreePlanEditing.Move(courseId, termId, position, plan))) return;
+            if (planId is not Guid id)
+            {
+                _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
+                return;
+            }
+            if (!_session.TryUpdateDegreePlan(id, plan => DegreePlanEditing.Move(courseId, termId, position, plan))) return;
             ShowPlan();
         }
         finally

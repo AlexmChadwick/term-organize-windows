@@ -124,9 +124,15 @@ public sealed class SchedulesPage : UserControl
             XamlRoot = XamlRoot ?? _window.Content.XamlRoot,
             Content = Chrome.ConstrainedScroll(survey, Chrome.DialogViewport(windowHeight)),
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var (planId, answer) = await _planReference.HoldAsync(dialog.ShowAsync().AsTask());
+        if (answer != ContentDialogResult.Primary) return;
+        if (planId is not Guid id)
+        {
+            _window.SetStatus(PlanReference<SchedulePlan>.DeletedMessage);
+            return;
+        }
         var preferences = survey.Read();
-        if (!_session.TryUpdatePlan(_plan.Id, plan => plan.Preferences = preferences.IsDefault ? null : preferences)) return;
+        if (!_session.TryUpdatePlan(id, plan => plan.Preferences = preferences.IsDefault ? null : preferences)) return;
         ShowPlan();
     }
 

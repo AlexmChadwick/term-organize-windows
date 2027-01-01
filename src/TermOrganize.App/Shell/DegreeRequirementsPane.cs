@@ -189,10 +189,11 @@ internal sealed class DegreeRequirementsPane : UserControl
         {
             if (_plan is null || yearBox.SelectedItem is not YearChoice year || programBox.SelectedItem is not ProgramChoice program) return;
             save.IsEnabled = false;
+            Guid? planId;
             ProgramRequirements? requirements;
             try
             {
-                requirements = await ProgramCatalogClient.RequirementsAsync(editions, year.Year, program.Program);
+                (planId, requirements) = await _planReference.HoldAsync(ProgramCatalogClient.RequirementsAsync(editions, year.Year, program.Program));
             }
             catch (Exception ex)
             {
@@ -204,7 +205,13 @@ internal sealed class DegreeRequirementsPane : UserControl
                 ShowFailure("That program page didn\u2019t include a requirements list.");
                 return;
             }
-            if (!_session.TryUpdateDegreePlan(_plan.Id, stored =>
+            if (planId is not Guid id)
+            {
+                _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
+                save.IsEnabled = true;
+                return;
+            }
+            if (!_session.TryUpdateDegreePlan(id, stored =>
             {
                 if (stored.Program is null || stored.Program == stored.CatalogProgramTitle)
                     stored.Program = program.Program.TitleWithoutCampus;
@@ -212,6 +219,7 @@ internal sealed class DegreeRequirementsPane : UserControl
                 stored.CatalogProgramPath = program.Program.Path;
                 stored.CatalogProgramTitle = program.Program.Title;
             })) return;
+            if (_plan?.Id != id) return;
             _requirements = requirements;
             PaintAudit();
             _ = LoadAttributesAsync(_generation);
@@ -300,10 +308,7 @@ internal sealed class DegreeRequirementsPane : UserControl
         yearBox.SelectionChanged += async (_, _) =>
         {
             if (_filling || _plan is null || yearBox.SelectedItem is not YearChoice year || _editions is null) return;
-            var programs = await ProgramCatalogClient.ProgramsAsync(_editions, year.Year);
-            var match = programs.FirstOrDefault(program => program.Path == _plan.CatalogProgramPath) ?? programs.FirstOrDefault();
-            if (match is null) return;
-            await ApplyProgram(year.Year, match);
+            await ApplyYear(year.Year, _plan.CatalogProgramPath);
         };
         concentration.SelectionChanged += (_, _) =>
         {
@@ -328,12 +333,17 @@ internal sealed class DegreeRequirementsPane : UserControl
         return row;
     }
 
-    private async Task ApplyProgram(CatalogYear year, CatalogProgram program)
+    private async Task ApplyYear(CatalogYear year, string? programPath)
     {
         if (_plan is null || _editions is null) return;
-        var requirements = await ProgramCatalogClient.RequirementsAsync(_editions, year, program);
-        if (requirements is null) return;
-        if (!_session.TryUpdateDegreePlan(_plan.Id, stored =>
+        var (planId, (program, requirements)) = await _planReference.HoldAsync(LoadProgramAsync(_editions, year, programPath));
+        if (program is null || requirements is null) return;
+        if (planId is not Guid id)
+        {
+            _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
+            return;
+        }
+        if (!_session.TryUpdateDegreePlan(id, stored =>
         {
             stored.CatalogYear = year.StartYear;
             stored.CatalogProgramPath = program.Path;
@@ -341,9 +351,17 @@ internal sealed class DegreeRequirementsPane : UserControl
             if (stored.Program is null || stored.Program == stored.CatalogProgramTitle) stored.Program = program.TitleWithoutCampus;
             stored.ConcentrationID = null;
         })) return;
+        if (_plan?.Id != id) return;
         _requirements = requirements;
         PaintAudit();
         _ = LoadAttributesAsync(_generation);
+    }
+
+    private static async Task<(CatalogProgram? Program, ProgramRequirements? Requirements)> LoadProgramAsync(CatalogEditions editions, CatalogYear year, string? programPath)
+    {
+        var programs = await ProgramCatalogClient.ProgramsAsync(editions, year);
+        var program = programs.FirstOrDefault(item => item.Path == programPath) ?? programs.FirstOrDefault();
+        return (program, program is null ? null : await ProgramCatalogClient.RequirementsAsync(editions, year, program));
     }
 
     private UIElement RuleBlock(DegreeAudit.RuleResult result, DegreeRequirementsLookup lookup, ProgramRequirements requirements)

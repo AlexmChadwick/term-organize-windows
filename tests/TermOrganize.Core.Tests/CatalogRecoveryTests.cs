@@ -219,6 +219,43 @@ public sealed class CatalogRecoveryTests : IDisposable
     }
 
     [Fact]
+    public async Task APlanDeletedDuringAWaitIsReportedAsGone()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var degree = store.AddDegreePlan(new DegreePlan { Name = "Original" });
+        var reference = new PlanReference<DegreePlan>(store.DegreePlan);
+        reference.Select(degree.Id);
+        var request = new TaskCompletionSource<string>();
+        var held = reference.HoldAsync(request.Task);
+        // Another process deletes the plan while the request runs.
+        new UserDataStore(store.FilePath).DeleteDegreePlan(degree.Id);
+        store.UpdatePreferences(p => p.CourseDivision = CourseDivision.All);
+        Assert.Null(reference.Current);
+        request.SetResult("requirements");
+        var (planId, result) = await held;
+        Assert.Null(planId);
+        Assert.Equal("requirements", result);
+    }
+
+    [Fact]
+    public async Task AWaitKeepsThePlanSelectedWhenItStarted()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var first = store.CreatePlan("First", Code);
+        var second = store.CreatePlan("Second", Code);
+        var reference = new PlanReference<SchedulePlan>(store.Plan);
+        reference.Select(first.Id);
+        var dialog = new TaskCompletionSource<bool>();
+        var held = reference.HoldAsync(dialog.Task);
+        reference.Select(second.Id);
+        dialog.SetResult(true);
+        Assert.Equal(first.Id, (await held).PlanId);
+
+        reference.Select(null);
+        Assert.Null((await reference.HoldAsync(Task.FromResult(true))).PlanId);
+    }
+
+    [Fact]
     public async Task DownloadPageProgressIsNotAnnounced()
     {
         var store = new UserDataStore(Path.Combine(_root, "UserData.json"));

@@ -10,6 +10,9 @@ namespace TermOrganize;
 /// </summary>
 internal sealed class PlanReference<T>(Func<Guid, T?> fetch) where T : class
 {
+    /// <summary>Status text for an edit whose plan was deleted while the app was waiting.</summary>
+    public const string DeletedMessage = "That plan was deleted, so nothing was changed.";
+
     private Guid? _id;
 
     /// <summary>The stored plan, or null when none is selected or it was deleted.</summary>
@@ -20,5 +23,17 @@ internal sealed class PlanReference<T>(Func<Guid, T?> fetch) where T : class
     {
         _id = id;
         return Current;
+    }
+
+    /// <summary>
+    /// Waits for <paramref name="work"/> on behalf of the plan selected now. The plan can be
+    /// deleted, or another one selected, before it finishes. PlanId names the plan that was
+    /// selected at the start, or is null when there was none or it no longer exists.
+    /// </summary>
+    public async Task<(Guid? PlanId, TResult Result)> HoldAsync<TResult>(Task<TResult> work)
+    {
+        var held = _id;
+        var result = await work;
+        return (held is Guid id && fetch(id) is not null ? id : null, result);
     }
 }

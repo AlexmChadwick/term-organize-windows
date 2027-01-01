@@ -76,6 +76,9 @@ public sealed partial class MainWindow : Window
         App.Session.SaveStatusChanged += () => DispatcherQueue.TryEnqueue(() => SetStatus(_status));
         App.Session.PlanSaveFailed += () => DispatcherQueue.TryEnqueue(RestorePlanControls);
         SetStatus("");
+        // A warning painted above, before the status line loaded, has not been announced.
+        Disclaimer.Loaded += (_, _) => _announcer.Update(App.Session.SaveWarning, requested: false,
+            announce => announce && Chrome.RaiseLiveRegion(Disclaimer));
         App.Session.Changed += () => DispatcherQueue.TryEnqueue(RefreshChrome);
         ApplySavedTheme();
         WireKeys();
@@ -159,12 +162,13 @@ public sealed partial class MainWindow : Window
     {
         _status = text;
         // Download progress and completion must not erase a failed preference save. A silent
-        // update that shows a new warning first still announces it.
+        // update still announces a warning that has not been announced.
         var warning = App.Session.SaveWarning;
         if (warning is not null) text = (warning + "  " + text).TrimEnd();
-        Chrome.SetLiveText(Disclaimer, string.IsNullOrWhiteSpace(text)
+        var line = string.IsNullOrWhiteSpace(text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
-            : text + "  " + LegalText.UnofficialNotice, _announcer.ShouldAnnounce(warning, announce));
+            : text + "  " + LegalText.UnofficialNotice;
+        _announcer.Update(warning, announce, raise => Chrome.SetLiveText(Disclaimer, line, raise));
     }
 
     private void RestorePlanControls()

@@ -241,6 +241,7 @@ internal static class ScreenshotSweep
         window.CheckContrastPairs();
         await window.CheckTrayPopupColors(audit);
         await window.CheckWelcomeNote(audit);
+        window.CheckTrayIcon(audit);
         audit.Flush(Directory);
         Log("capture finished");
     }

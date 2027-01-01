@@ -142,6 +142,31 @@ public sealed partial class MainWindow
         }
     }
 
+    internal void CheckTrayIcon(AccessibilityAudit audit)
+    {
+        if (_tray is not { IsCreated: true })
+            audit.Add("tray", "The tray icon was not created.");
+        var items = (_tray?.ContextFlyout as MenuFlyout)?.Items.OfType<MenuFlyoutItem>().ToList() ?? [];
+        if (items.Count != 3)
+            audit.Add("tray", "The tray menu is missing its three actions.");
+        foreach (var item in items.Where(item => item.Command is null))
+            audit.Add("tray", $"The tray menu cannot run an item without a command: {item.Text}");
+        if (_tray?.TrayPopup is not null)
+        {
+            try
+            {
+                _tray.ShowTrayPopup(default);
+                ScreenshotSweep.Log($"Library tray popup open: {_tray.TrayPopupResolved?.IsOpen}, XamlRoot: {_tray.TrayPopupResolved?.XamlRoot is not null}.");
+                _tray.CloseTrayPopup();
+            }
+            catch (Exception ex)
+            {
+                audit.Add("tray", "The tray flyout did not open: " + ex.Message);
+            }
+        }
+        ScreenshotSweep.Log("Checked the tray icon and menu.");
+    }
+
     internal async Task CheckWelcomeNote(AccessibilityAudit audit)
     {
         var panel = WelcomePanel(out _, out _);

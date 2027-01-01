@@ -44,6 +44,15 @@ internal sealed class DegreeRequirementsPane : UserControl
         _ = LoadAsync(plan, generation);
     }
 
+    /// <summary>
+    /// Points _plan at the store's current row for the same id after a rollback replaced the
+    /// rows, without repainting the audit.
+    /// </summary>
+    internal void RebindPlan()
+    {
+        if (_plan is not null) _plan = _session.Store.DegreePlan(_plan.Id);
+    }
+
     private async Task LoadAsync(DegreePlan plan, int generation)
     {
         Paint(Chrome.Body("Loading catalog editions\u2026"), new ProgressRing { IsActive = true, Width = 24, Height = 24 });

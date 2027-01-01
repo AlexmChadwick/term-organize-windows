@@ -169,6 +169,16 @@ public sealed class DegreePage : UserControl
         _host.Children.Add(_split);
     }
 
+    /// <summary>
+    /// Points the plan references at the store's current rows after a rollback replaced them,
+    /// without repainting: the failed edit left the plan content unchanged.
+    /// </summary>
+    internal void RebindPlan()
+    {
+        if (_plan is not null) _plan = _session.Store.DegreePlan(_plan.Id);
+        _requirements.RebindPlan();
+    }
+
     internal void ShowPlan()
     {
         _plan = _plans.SelectedItem is PlanChoice choice ? _session.Store.DegreePlan(choice.Plan.Id) : null;

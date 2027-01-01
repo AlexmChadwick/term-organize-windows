@@ -20,6 +20,11 @@ public sealed class AppSession
     public event Action? Changed;
     public event Action? SaveStatusChanged;
     internal event Action? PlanSaveFailed;
+    /// <summary>
+    /// Raised when a save fails. The store may have rolled back to copied rows, which replaces
+    /// the plan objects, so open pages rebind their plan references without repainting.
+    /// </summary>
+    internal event Action? StoreRolledBack;
     private readonly Dictionary<string, string> _saveWarnings = new();
     public string? SaveWarning
     {
@@ -83,6 +88,9 @@ public sealed class AppSession
         {
             var detail = ex.Message == Store.ReadWarning ? "" : " " + ex.Message;
             SetWarning(subject, $"Could not save {subject}.{detail}");
+            // A failed write can roll the store back to copied rows. Pages rebind their plan
+            // references here; only a failed plan edit repaints, through PlanSaveFailed.
+            StoreRolledBack?.Invoke();
             return false;
         }
         RefreshReadWarning();
@@ -108,6 +116,16 @@ public sealed class AppSession
     {
         lock (_saveWarnings)
             return string.Join("  ", subjects.Where(_saveWarnings.ContainsKey).Select(s => _saveWarnings[s]));
+    }
+
+    /// <summary>Every warning whose subject starts with <paramref name="prefix"/>, by subject order.</summary>
+    internal string WarningsForPrefix(string prefix)
+    {
+        lock (_saveWarnings)
+            return string.Join("  ", _saveWarnings
+                .Where(pair => pair.Key.StartsWith(prefix, StringComparison.Ordinal))
+                .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .Select(pair => pair.Value));
     }
 
     private bool TrySavePlan(Action<UserDataStore> edit)
@@ -161,8 +179,10 @@ public sealed class AppSession
     /// Switches to a Banner term. A term already in memory, in the download cache, or
     /// bundled with the app opens immediately. Anything else is downloaded and kept.
     /// Returns false when a later selection replaced this one, which then changes nothing on screen.
+    /// <paramref name="progress"/> announces the start of a download. <paramref name="progressDetail"/>
+    /// carries the per-page progress text, which changes too often to announce.
     /// </summary>
-    public async Task<bool> SelectAsync(Term term, bool force = false, Action<string>? progress = null, CancellationToken cancellationToken = default)
+    public async Task<bool> SelectAsync(Term term, bool force = false, Action<string>? progress = null, Action<string>? progressDetail = null, CancellationToken cancellationToken = default)
     {
         var selection = _catalogs.Begin(term.Code);
         if (!force)
@@ -189,7 +209,7 @@ public sealed class AppSession
         {
             var catalog = await _download(
                 term,
-                (done, total) => progress?.Invoke(total <= 0 ? $"Downloading {term.Name}\u2026" : $"Downloading {term.Name}\u2026 {done:N0} sections"),
+                (done, total) => progressDetail?.Invoke(total <= 0 ? $"Downloading {term.Name}\u2026" : $"Downloading {term.Name}\u2026 {done:N0} sections"),
                 cancellationToken).ConfigureAwait(false);
             return Publish(selection, CatalogIndex.Build(catalog), saveDownload: true);
         }

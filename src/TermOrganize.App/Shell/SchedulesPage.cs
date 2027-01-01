@@ -188,6 +188,16 @@ public sealed class SchedulesPage : UserControl
         ShowPlan();
     }
 
+    /// <summary>
+    /// Points _plan at the store's current row for the same id. A failed save rolls the store
+    /// back to copied rows, and the painted controls already show that content, so only the
+    /// reference is refreshed.
+    /// </summary>
+    internal void RebindPlan()
+    {
+        if (_plan is not null) _plan = _session.Store.Plan(_plan.Id);
+    }
+
     internal void ShowPlan()
     {
         _plan = _plans.SelectedItem is PlanChoice choice ? _session.Store.Plan(choice.Plan.Id) : null;

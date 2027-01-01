@@ -43,6 +43,32 @@ public static class SeatCheckService
         cancellationToken.ThrowIfCancellationRequested();
         return store.CommitSeatCheck(live, requested, startedAt);
     }
+
+    /// <summary>
+    /// Toasts each alert and appends the ones that could not be shown to the alert log.
+    /// The counts are already stored when this runs, so a log write failure is ignored and
+    /// the outcome is returned: the check succeeded and the opening must still reach the window.
+    /// </summary>
+    public static WatchlistComparison.Outcome ReportAlerts(
+        WatchlistComparison.Outcome outcome,
+        bool notify,
+        Func<string, string, bool> showToast,
+        string? logPath = null)
+    {
+        if (!notify) return outcome;
+        var missed = new List<WatchlistAlert>();
+        foreach (var alert in outcome.Alerts)
+            if (!showToast(alert.Title, alert.Body)) missed.Add(alert);
+        try
+        {
+            SeatAlertLog.Append(missed, logPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A locked or unwritable alert log must not fail a check whose counts are stored.
+        }
+        return outcome;
+    }
 }
 
 /// <summary>Alerts the background check could not toast, shown the next time the window opens.</summary>

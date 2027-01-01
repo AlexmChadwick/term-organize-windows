@@ -26,14 +26,7 @@ internal static class SeatCheckHost
     public static async Task<WatchlistComparison.Outcome> RunAsync(UserDataStore store, CancellationToken cancellationToken = default)
     {
         var outcome = await SeatCheckService.RunAsync(store, Fetch, cancellationToken);
-        if (!store.Preferences.NotifyOnSeats) return outcome;
-        var missed = new List<WatchlistAlert>();
-        foreach (var alert in outcome.Alerts)
-        {
-            if (!PlatformServices.ShowToast(alert.Title, alert.Body)) missed.Add(alert);
-        }
-        SeatAlertLog.Append(missed);
-        return outcome;
+        return SeatCheckService.ReportAlerts(outcome, store.Preferences.NotifyOnSeats, PlatformServices.ShowToast);
     }
 
     private static async Task<IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> Fetch(

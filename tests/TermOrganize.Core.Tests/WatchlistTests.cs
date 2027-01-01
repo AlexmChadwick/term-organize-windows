@@ -512,6 +512,101 @@ public class WatchlistTests
     }
 
     [Fact]
+    public void AWatchlistStopClearsTheCourseWindowWatchWarning()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        var section = Section("12345", 0);
+        store.Watch(section, "A", "202710");
+        var edits = new CourseEdits(section.CourseKey, "202710");
+        // The course window fails to stop the watch while saves are blocked.
+        Directory.CreateDirectory(path + ".tmp");
+        Assert.False(session.TrySave(data => data.ToggleWatch(section, "A", "202710"), edits.Watch(section.Crn)));
+        Assert.Contains("seat watch", session.SaveWarning);
+        Assert.Contains("12345", session.SaveWarning);
+        // The watchlist page stops the same watch under the same subject once saves work again.
+        Directory.Delete(path + ".tmp");
+        Assert.True(session.TrySave(data => data.Unwatch(section.Crn, "202710"), edits.Watch(section.Crn)));
+        Assert.Null(session.SaveWarning);
+        Assert.Empty(store.Watchlist);
+    }
+
+    [Fact]
+    public void AWatchWarningNamesItsCrnAndSurvivesAnotherSectionsSave()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        var first = Section("11111", 0);
+        var second = Section("22222", 0);
+        var edits = new CourseEdits(first.CourseKey, "202710");
+        Assert.Equal("the seat watch for CS 3000 (202710) CRN 11111", edits.Watch("11111"));
+        // Watching the first section fails while saves are blocked.
+        Directory.CreateDirectory(path + ".tmp");
+        Assert.False(session.TrySave(data => data.ToggleWatch(first, "A", "202710"), edits.Watch(first.Crn)));
+        Directory.Delete(path + ".tmp");
+        // Watching the second section of the same course succeeds under its own subject.
+        Assert.True(session.TrySave(data => data.ToggleWatch(second, "A", "202710"), edits.Watch(second.Crn)));
+        // The first section's warning stays, and the course window still shows it.
+        Assert.Contains("11111", session.SaveWarning);
+        Assert.DoesNotContain("22222", session.SaveWarning);
+        Assert.Contains("11111", session.WarningsForPrefix(edits.WatchPrefix));
+        Assert.DoesNotContain("22222", session.WarningsForPrefix(edits.WatchPrefix));
+    }
+
+    [Fact]
+    public async Task ALockedAlertLogDoesNotFailACheckWhoseCountsAreStored()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        var outcome = await SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1)));
+        Assert.Single(outcome.Alerts);
+        var logPath = Path.Combine(folder.FullName, "seat-alerts.txt");
+        Directory.CreateDirectory(logPath);
+        // The toast cannot be shown, and the log is locked. The check still returns its outcome.
+        var returned = SeatCheckService.ReportAlerts(outcome, notify: true, (_, _) => false, logPath);
+        Assert.Same(outcome, returned);
+        Assert.Equal(1, Assert.Single(new UserDataStore(path).Watchlist).LastSeatsRemaining);
+    }
+
+    [Fact]
+    public async Task AMissedToastIsAppendedToTheAlertLog()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        var outcome = await SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1)));
+        var logPath = Path.Combine(folder.FullName, "seat-alerts.txt");
+        var returned = SeatCheckService.ReportAlerts(outcome, notify: true, (_, _) => false, logPath);
+        Assert.Same(outcome, returned);
+        var logged = Assert.Single(SeatAlertLog.Take(logPath));
+        Assert.Equal(outcome.Alerts[0].Title, logged.Title);
+        Assert.Equal(outcome.Alerts[0].Body, logged.Body);
+    }
+
+    [Fact]
+    public async Task NoToastIsAttemptedWhenNotificationsAreOff()
+    {
+        using var folder = new TemporaryFolder();
+        var path = Path.Combine(folder.FullName, "UserData.json");
+        var store = new UserDataStore(path);
+        store.Watch(Section("12345", 0), "A", "202710");
+        var outcome = await SeatCheckService.RunAsync(store, (_, _, _) => Found(Section("12345", 1)));
+        var logPath = Path.Combine(folder.FullName, "seat-alerts.txt");
+        var asked = false;
+        var returned = SeatCheckService.ReportAlerts(outcome, notify: false, (_, _) => { asked = true; return false; }, logPath);
+        Assert.Same(outcome, returned);
+        Assert.False(asked);
+        Assert.False(File.Exists(logPath));
+    }
+
+    [Fact]
     public async Task ACheckThatCannotSaveRaisesNoAlertUntilItCan()
     {
         using var folder = new TemporaryFolder();

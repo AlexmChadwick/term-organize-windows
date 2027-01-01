@@ -74,6 +74,13 @@ public sealed partial class MainWindow : Window
         };
         App.Session.SaveStatusChanged += () => DispatcherQueue.TryEnqueue(() => SetStatus(_status));
         App.Session.PlanSaveFailed += () => DispatcherQueue.TryEnqueue(RestorePlanControls);
+        App.Session.StoreRolledBack += () =>
+        {
+            // Rebind now when the failure happened on this thread, so the next edit cannot
+            // read the orphaned row before the queued rebind runs.
+            if (DispatcherQueue.HasThreadAccess) RebindPlanReferences();
+            else DispatcherQueue.TryEnqueue(RebindPlanReferences);
+        };
         SetStatus("");
         App.Session.Changed += () => DispatcherQueue.TryEnqueue(RefreshChrome);
         ApplySavedTheme();
@@ -154,7 +161,7 @@ public sealed partial class MainWindow : Window
 
     public void SetUpNext(string text) => _upNext.Text = text;
 
-    public void SetStatus(string text)
+    public void SetStatus(string text, bool announce = true)
     {
         _status = text;
         // Download progress and completion must not erase a failed preference save.
@@ -162,7 +169,7 @@ public sealed partial class MainWindow : Window
         if (warning is not null) text = (warning + "  " + text).TrimEnd();
         Chrome.SetLiveText(Disclaimer, string.IsNullOrWhiteSpace(text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
-            : text + "  " + LegalText.UnofficialNotice);
+            : text + "  " + LegalText.UnofficialNotice, announce);
     }
 
     private void RestorePlanControls()
@@ -172,6 +179,17 @@ public sealed partial class MainWindow : Window
         {
             case SchedulesPage schedules: schedules.ShowPlan(); break;
             case DegreePage degree: degree.ShowPlan(); break;
+        }
+    }
+
+    private void RebindPlanReferences()
+    {
+        // A failed save can roll the store back to copied rows. Point the open pages at the
+        // stored rows again without repainting: the failed edit left the plan content unchanged.
+        switch (Host.Children.FirstOrDefault())
+        {
+            case SchedulesPage schedules: schedules.RebindPlan(); break;
+            case DegreePage degree: degree.RebindPlan(); break;
         }
     }
 
@@ -291,6 +309,10 @@ public sealed partial class MainWindow : Window
         var current = await App.Session.SelectAsync(choice.Term, progress: text => DispatcherQueue.TryEnqueue(() =>
         {
             if (generation == _termGeneration) SetStatus(text);
+        }), progressDetail: text => DispatcherQueue.TryEnqueue(() =>
+        {
+            // Page counts change too often to announce. The text still updates.
+            if (generation == _termGeneration) SetStatus(text, announce: false);
         }));
         if (!current || generation != _termGeneration) return false;
         SetStatus("");
@@ -309,6 +331,9 @@ public sealed partial class MainWindow : Window
         await App.Session.SelectAsync(term, force: true, progress: text => DispatcherQueue.TryEnqueue(() =>
         {
             if (generation == _termGeneration) SetStatus(text);
+        }), progressDetail: text => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (generation == _termGeneration) SetStatus(text, announce: false);
         }));
         if (generation != _termGeneration) return;
         // A failed reload keeps the current page and says why in the status line.

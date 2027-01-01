@@ -163,7 +163,9 @@ public sealed class WatchPage : UserControl
         stop.Click += (_, _) =>
         {
             if (_selected is not WatchItem item) return;
-            if (!_session.TrySave(store => store.Unwatch(item.Crn, item.TermCode))) return;
+            // The same subject as the course window, so a successful stop clears its warning.
+            if (!_session.TrySave(store => store.Unwatch(item.Crn, item.TermCode),
+                new CourseEdits(item.CourseKey, item.TermCode).Watch(item.Crn))) return;
             _selected = null;
             Show();
             // Leave this button, so a second key press does not remove the next watch.

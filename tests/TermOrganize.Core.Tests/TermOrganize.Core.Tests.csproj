@@ -22,6 +22,8 @@
   <ItemGroup>
     <!-- Exercise the window's session without loading WinUI. -->
     <Compile Include="..\..\src\TermOrganize.App\Session.cs" Link="Session.cs" />
+    <!-- The watch subjects are shared by the course window and the watchlist page. -->
+    <Compile Include="..\..\src\TermOrganize.App\Shell\CourseEdits.cs" Link="CourseEdits.cs" />
     <ProjectReference Include="..\..\src\TermOrganize.Core\TermOrganize.Core.csproj" />
   </ItemGroup>
 </Project>

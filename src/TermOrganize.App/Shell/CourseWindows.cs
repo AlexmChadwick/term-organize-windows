@@ -11,13 +11,6 @@ using Windows.System;
 
 namespace TermOrganize;
 
-internal readonly record struct CourseEdits(CourseKey Key, string Term)
-{
-    public string Bookmark => $"the bookmark for {Key} ({Term})";
-    public string Schedule => $"the schedule change for {Key} ({Term})";
-    public string Watch => $"the seat watch for {Key} ({Term})";
-}
-
 /// <summary>The course page the Mac opens in its own window, also used as the search preview.</summary>
 internal static class CourseDetail
 {
@@ -471,7 +464,7 @@ internal static class CourseDetail
         var watch = new Button { Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats", HorizontalAlignment = HorizontalAlignment.Left };
         watch.Click += (_, _) =>
         {
-            session.TrySave(store => store.ToggleWatch(section, title, term), new CourseEdits(section.CourseKey, term).Watch);
+            session.TrySave(store => store.ToggleWatch(section, title, term), new CourseEdits(section.CourseKey, term).Watch(section.Crn));
             watch.Content = session.Store.IsWatching(section.Crn, term) ? "Watching" : "Watch seats";
         };
         panel.Children.Add(watch);
@@ -593,7 +586,13 @@ internal sealed class CourseWindow : Window
         Content = root;
         var edits = new CourseEdits(key, termCode ?? "");
         var dispatcher = DispatcherQueue;
-        void RefreshStatus() => Chrome.SetLiveText(status, session.WarningsFor(edits.Bookmark, edits.Schedule, edits.Watch));
+        void RefreshStatus()
+        {
+            // The window lists every section, so it shows the watch warning of each CRN.
+            var course = session.WarningsFor(edits.Bookmark, edits.Schedule);
+            var watches = session.WarningsForPrefix(edits.WatchPrefix);
+            Chrome.SetLiveText(status, string.Join("  ", new[] { course, watches }.Where(text => text.Length > 0)));
+        }
         void StatusChanged() => dispatcher.TryEnqueue(RefreshStatus);
         session.SaveStatusChanged += StatusChanged;
         Closed += (_, _) => session.SaveStatusChanged -= StatusChanged;

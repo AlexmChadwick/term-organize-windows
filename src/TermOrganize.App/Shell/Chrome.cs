@@ -74,11 +74,15 @@ internal static class Chrome
         return block;
     }
 
-    public static void SetLiveText(TextBlock status, string text)
+    /// <summary>
+    /// Sets the status text and raises the live region event, unless <paramref name="announce"/>
+    /// is false for text that changes too often to read out, such as download progress.
+    /// </summary>
+    public static void SetLiveText(TextBlock status, string text, bool announce = true)
     {
         if (status.Text == text) return;
         status.Text = text;
-        if (status.IsLoaded && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+        if (announce && status.IsLoaded && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
             FrameworkElementAutomationPeer.CreatePeerForElement(status)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
     }
 

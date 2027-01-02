@@ -767,6 +767,75 @@ public sealed partial class MainWindow : Window
         ScreenshotSweep.Log("blocked saves ok (watch and settings restored, settings focus and scroll kept, course rendered, course actions reported)");
     }
 
+    /// <summary>
+    /// Drives the saves that finish after a dialog or a catalog request, including after a
+    /// rebuild replaced the page that started them.
+    /// </summary>
+    public async Task VerifyHeldEditsAsync()
+    {
+        var store = App.Session.Store;
+        var failures = new List<string>();
+        void Check(bool holds, string failure)
+        {
+            if (!holds) failures.Add(failure);
+        }
+        async Task<T> Rebuild<T>(string tag) where T : UIElement
+        {
+            Select(tag);
+            await Task.Delay(300);
+            return (T)Host.Children.Single();
+        }
+
+        var oldSchedules = await Rebuild<SchedulesPage>("schedules");
+        var schedules = await Rebuild<SchedulesPage>("schedules");
+        var schedule = store.PlansIn(App.Session.Index!.Term.Code)[0];
+        store.UpdatePlan(schedule.Id, plan => plan.Preferences = new SchedulePreferences { DayLayout = DayLayout.SpreadOut });
+        oldSchedules.RepaintAfterHeldSave();
+        Check(schedules.CourseText.Contains("Spread out"), "A survey saved after a rebuild is not on the visible page.");
+
+        if (store.SortedDegreePlans.Count == 0) store.AddDegreePlan(new DegreePlan { Name = "Sweep plan" });
+        var oldDegree = await Rebuild<DegreePage>("degree");
+        var id = oldDegree.ShownPlanId!.Value;
+        var degree = await Rebuild<DegreePage>("degree");
+        store.UpdateDegreePlan(id, plan => plan.Name = "Renamed after rebuild");
+        oldDegree.Requirements.RepaintAfterHeldSave();
+        Check(degree.TermText.Contains("Renamed after rebuild"), "A substitution saved after a rebuild is not on the visible page.");
+
+        static (CatalogProgram?, ProgramRequirements?) Loaded(int year)
+        {
+            var program = new CatalogProgram { Title = "Sweep program", Path = "sweep/program/" };
+            return (program, new ProgramRequirements { Year = new CatalogYear(year), Program = program });
+        }
+        int? SavedYear() => store.DegreePlan(id)!.CatalogYear;
+
+        var slow = new TaskCompletionSource<(CatalogProgram?, ProgramRequirements?)>();
+        var pending = degree.Requirements.ChooseYearAsync(id, new CatalogYear(2019), () => slow.Task);
+        degree.Requirements.Show(store.DegreePlan(id)!, OfferingHistory.Empty);
+        slow.SetResult(Loaded(2019));
+        await pending;
+        Check(SavedYear() == 2019, "A repaint of the same plan dropped the year change.");
+
+        slow = new TaskCompletionSource<(CatalogProgram?, ProgramRequirements?)>();
+        pending = degree.Requirements.ChooseYearAsync(id, new CatalogYear(2020), () => slow.Task);
+        var newer = await Rebuild<DegreePage>("degree");
+        await newer.Requirements.ChooseYearAsync(id, new CatalogYear(2021), () => Task.FromResult(Loaded(2021)));
+        slow.SetResult(Loaded(2020));
+        await pending;
+        Check(SavedYear() == 2021, "An older year change saved over a newer one after a rebuild.");
+
+        slow = new TaskCompletionSource<(CatalogProgram?, ProgramRequirements?)>();
+        pending = newer.Requirements.ChooseYearAsync(id, new CatalogYear(2022), () => slow.Task);
+        var visible = await Rebuild<DegreePage>("degree");
+        var painted = visible.FirstTermElement;
+        slow.SetResult(Loaded(2022));
+        await pending;
+        Check(SavedYear() == 2022, "A year change that outlived its page was not saved.");
+        Check(!ReferenceEquals(painted, visible.FirstTermElement), "The visible page was not repainted after an old page saved the year.");
+
+        if (failures.Count > 0) throw new InvalidOperationException(string.Join(" ", failures));
+        ScreenshotSweep.Log("held edits ok (rebuilt pages repainted, year kept across a repaint, newer year kept)");
+    }
+
     public void ApplyCaptureTheme(ElementTheme theme) => ApplyTheme(theme);
 
     public void HideCaptureOverlay()

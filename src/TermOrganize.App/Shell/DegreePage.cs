@@ -171,6 +171,12 @@ public sealed class DegreePage : UserControl
         _host.Children.Add(_split);
     }
 
+    // The UI sweep reads these.
+    internal Guid? ShownPlanId => _plan?.Id;
+    internal DegreeRequirementsPane Requirements => _requirements;
+    internal string TermText => string.Join("\n", _terms.Children.OfType<TextBlock>().Select(block => block.Text));
+    internal object? FirstTermElement => _terms.Children.FirstOrDefault();
+
     internal void ShowPlan()
     {
         _planReference.Select(_plans.SelectedItem is PlanChoice choice ? choice.Plan.Id : null);

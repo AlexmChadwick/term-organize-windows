@@ -316,17 +316,9 @@ internal sealed class DegreeRequirementsPane : UserControl
         yearBox.SelectionChanged += async (_, _) =>
         {
             if (_filling || _plan is null || yearBox.SelectedItem is not YearChoice year || _editions is null) return;
-            var plan = _plan;
-            // Each year change gets a request number. A late result from an abandoned change
-            // must not repaint over a newer choice or the setup form.
-            var generation = ++_generation;
-            await HeldPlanEdit.RunWhileShowing(
-                () => ApplyYear(year.Year, plan.CatalogProgramPath, generation),
-                _planReference,
-                plan.Id,
-                () => generation == _generation,
-                ShowFailure,
-                text => _window.SetStatus(text));
+            var editions = _editions;
+            var programPath = _plan.CatalogProgramPath;
+            await ChooseYearAsync(_plan.Id, year.Year, () => LoadProgramAsync(editions, year.Year, programPath));
         };
         concentration.SelectionChanged += (_, _) =>
         {
@@ -351,10 +343,24 @@ internal sealed class DegreeRequirementsPane : UserControl
         return row;
     }
 
-    private async Task ApplyYear(CatalogYear year, string? programPath, int generation)
+    /// <summary>Saves the chosen catalog year to the shown plan once <paramref name="load"/> finishes.</summary>
+    internal async Task ChooseYearAsync(Guid planId, CatalogYear year, Func<Task<(CatalogProgram? Program, ProgramRequirements? Requirements)>> load)
     {
-        if (_plan is null || _editions is null) return;
-        var (planId, (program, requirements)) = await _planReference.HoldAsync(LoadProgramAsync(_editions, year, programPath));
+        // Each year change gets a request number. A late result from an abandoned change
+        // must not repaint over a newer choice or the setup form.
+        var generation = ++_generation;
+        await HeldPlanEdit.RunWhileShowing(
+            () => ApplyYear(year, load, generation),
+            _planReference,
+            planId,
+            () => generation == _generation,
+            ShowFailure,
+            text => _window.SetStatus(text));
+    }
+
+    private async Task ApplyYear(CatalogYear year, Func<Task<(CatalogProgram? Program, ProgramRequirements? Requirements)>> load, int generation)
+    {
+        var (planId, (program, requirements)) = await _planReference.HoldAsync(load());
         if (planId is not Guid id)
         {
             _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
@@ -610,6 +616,12 @@ internal sealed class DegreeRequirementsPane : UserControl
         var outcome = HeldPlanEdit.SaveDegreePlan(_session, _planReference, planId, stored => DegreeSubstitutionEditing.Store(substitution, stored));
         if (outcome.Status is string status) _window.SetStatus(status);
         if (!outcome.Continue) return;
+        RepaintAfterHeldSave();
+    }
+
+    /// <summary>Shows a save that a dialog made.</summary>
+    internal void RepaintAfterHeldSave()
+    {
         // A rebuilt page replaced this pane while the dialog was open. Repaint the page now
         // in the window so the saved substitution is visible instead of painting a detached pane.
         if (XamlRoot is null) _window.RestorePlanControls();

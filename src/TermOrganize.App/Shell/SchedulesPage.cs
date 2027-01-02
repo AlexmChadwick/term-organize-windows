@@ -133,11 +133,20 @@ public sealed class SchedulesPage : UserControl
         }
         var preferences = survey.Read();
         if (!_session.TryUpdatePlan(id, plan => plan.Preferences = preferences.IsDefault ? null : preferences)) return;
+        RepaintAfterHeldSave();
+    }
+
+    /// <summary>Shows a save that a dialog made.</summary>
+    internal void RepaintAfterHeldSave()
+    {
         // A rebuilt page replaced this one while the dialog was open. Repaint the page now
         // in the window so the saved preferences are visible instead of repainting a detached page.
         if (XamlRoot is null) _window.RestorePlanControls();
         else ShowPlan();
     }
+
+    /// <summary>The course column text, which the UI sweep reads.</summary>
+    internal string CourseText => string.Join("\n", _courses.Children.OfType<TextBlock>().Select(block => block.Text));
 
     private WrapLayout Filters()
     {

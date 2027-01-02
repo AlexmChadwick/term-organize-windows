@@ -14,7 +14,9 @@ using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
 using Windows.UI;
+using IconVersion = H.NotifyIcon.Core.IconVersion;
 using KeyboardEvent = H.NotifyIcon.Core.KeyboardEvent;
+using PopupActivationMode = H.NotifyIcon.Core.PopupActivationMode;
 
 namespace TermOrganize;
 
@@ -59,6 +61,14 @@ public sealed partial class MainWindow
         };
         // The icon is outside the visual tree, so Loaded never creates it.
         tray.ForceCreate(enablesEfficiencyMode: false);
+        // A version 4 icon also sends WM_CONTEXTMENU for a mouse right click, and the
+        // library opens the menu itself on right button up while MenuActivation
+        // matches, so one click would ask for the menu twice. Let the context menu
+        // message be the only trigger there; older icons never send it for the mouse,
+        // so they keep the library's right-click activation.
+        tray.MenuActivation = tray.TrayIcon.Version == IconVersion.Vista
+            ? PopupActivationMode.None
+            : PopupActivationMode.RightClick;
         // The pinned library generates no TrayKeyboard* events (they need WinRtEvents),
         // so listen on its message window itself.
         tray.TrayIcon.MessageWindow.KeyboardEventReceived += (_, args) =>
@@ -141,12 +151,13 @@ public sealed partial class MainWindow
         RefreshUpNext();
         var at = anchor ?? CursorPosition();
         var visible = window.AppWindow.IsVisible;
-        if (!visible)
+        if (!visible && !content.IsLoaded)
         {
-            // The first measure needs a loaded tree, so load it off screen and hide
-            // it again. The window is sized and placed below while it is hidden.
+            // The first measure needs a loaded tree, so load it off screen once,
+            // without activating it, and hide it again. The window is sized and
+            // placed below while it is hidden.
             window.AppWindow.Move(TrayOffScreen);
-            window.AppWindow.Show();
+            window.AppWindow.Show(false);
             content.UpdateLayout();
             window.AppWindow.Hide();
         }
@@ -178,7 +189,10 @@ public sealed partial class MainWindow
     }
 
     // Runs on the UI thread, from the library's keyboard event or the UI sweep.
-    // Select also fires for mouse selection, so only KeySelect and ContextMenu are handled.
+    // Select also fires for mouse selection, so only KeySelect and ContextMenu are
+    // handled. ContextMenu fires for a mouse right click too on a version 4 icon,
+    // where BuildTray turns the library's own menu activation off, so one click
+    // asks for the menu once.
     internal void TrayKeyboard(KeyboardEvent keyEvent, PointInt32 at)
     {
         switch (keyEvent)

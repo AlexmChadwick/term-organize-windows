@@ -35,6 +35,7 @@ public sealed partial class MainWindow : Window
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
     private bool _upNextAlertPending;
+    private DateTime _upNextAlertAt = DateTime.MinValue;
     // Set by the UI sweep only: an unseen seat alert expires after this long.
     internal TimeSpan UpNextAlertExpiry = TimeSpan.FromMinutes(30);
     private TaskbarIcon? _tray;
@@ -173,6 +174,7 @@ public sealed partial class MainWindow : Window
         _upNext.Text = text;
         // Keep the alert until the flyout has shown it; a refresh must not replace it first.
         _upNextAlertPending = _trayFlyout is not { AppWindow.IsVisible: true };
+        if (_upNextAlertPending) _upNextAlertAt = DateTime.UtcNow;
     }
 
     public void SetStatus(string text) =>
@@ -1002,6 +1004,9 @@ public sealed partial class MainWindow : Window
 
     public void RefreshUpNext()
     {
+        // An alert nobody has seen for a while is stale; let the next class show.
+        if (_upNextAlertPending && DateTime.UtcNow - _upNextAlertAt >= UpNextAlertExpiry)
+            _upNextAlertPending = false;
         if (_upNextAlertPending) return;
         var session = App.Session;
         _upNext.Text = UpNextLines.Current(session.Store, session.Index, TermCalendar.Now());

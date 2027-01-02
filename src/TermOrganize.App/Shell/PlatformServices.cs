@@ -15,6 +15,7 @@ public static class PlatformServices
 {
     private static DispatcherQueueTimer? _timer;
     private static bool _toastsRegistered;
+    private static Task? _check;
 
     public static void Start(MainWindow window, AppSession session)
     {
@@ -49,7 +50,12 @@ public static class PlatformServices
         }
     }
 
-    public static void CheckSeats(AppSession session, MainWindow window) => _ = CheckSeatsAsync(session, window);
+    /// <summary>The timer and the Check now buttons share one running check. Both call this on the window's thread.</summary>
+    public static void CheckSeats(AppSession session, MainWindow window)
+    {
+        if (_check is { IsCompleted: false }) return;
+        _check = CheckSeatsAsync(session, window);
+    }
 
     public static bool ShowToast(string title, string body)
     {
@@ -74,14 +80,16 @@ public static class PlatformServices
     {
         try
         {
-            var outcome = await SeatCheckHost.RunAsync(session.Store);
+            var outcome = await session.CheckSeatsAsync(store => SeatCheckHost.RunAsync(store));
+            if (outcome is null) return;
+            window.DispatcherQueue.TryEnqueue(() => window.RefreshWatchPage());
             var alert = outcome.Alerts.FirstOrDefault();
             if (alert is null) return;
             window.DispatcherQueue.TryEnqueue(() => window.SetUpNext(alert.Title + " \u2014 " + alert.Body));
         }
         catch (Exception)
         {
-            // The last stored counts stay. The next check tries again.
+            window.DispatcherQueue.TryEnqueue(() => window.SetStatus("Could not finish checking seats. Please try again."));
         }
     }
 

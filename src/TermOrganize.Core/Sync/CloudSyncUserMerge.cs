@@ -110,21 +110,11 @@ public static class CloudSync
                     merged[item.Id] = CloudSyncClone.Copy(current);
                     continue;
                 }
-                copy.LastSeatsRemaining = current.LastSeatsRemaining;
-                copy.LastWaitlistRemaining = current.LastWaitlistRemaining;
-                copy.LastWaitlistCount = current.LastWaitlistCount;
-                copy.SeatCapacity = current.SeatCapacity;
-                copy.LastCheckedAt = current.LastCheckedAt;
-                copy.LastNotifiedAt = current.LastNotifiedAt;
+                copy.CopyCheckFrom(current);
             }
             else
             {
-                copy.LastSeatsRemaining = 0;
-                copy.LastWaitlistRemaining = 0;
-                copy.LastWaitlistCount = 0;
-                copy.SeatCapacity = 0;
-                copy.LastCheckedAt = null;
-                copy.LastNotifiedAt = null;
+                copy.CopyCheckFrom(new WatchItem());
             }
             merged[item.Id] = copy;
         }

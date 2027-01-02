@@ -20,6 +20,15 @@
     <None Include="..\..\src\TermOrganize.Core\Catalog\term-202730.catalog" Link="Catalog\term-202730.catalog" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Exercise the window's session without loading WinUI. -->
+    <Compile Include="..\..\src\TermOrganize.App\Session.cs" Link="Session.cs" />
+    <!-- The watch subjects are shared by the course window and the watchlist page. -->
+    <Compile Include="..\..\src\TermOrganize.App\Shell\CourseEdits.cs" Link="CourseEdits.cs" />
+    <!-- The status line and the plan pages decide these without WinUI. -->
+    <Compile Include="..\..\src\TermOrganize.App\Shell\StatusAnnouncer.cs" Link="StatusAnnouncer.cs" />
+    <Compile Include="..\..\src\TermOrganize.App\Shell\PlanReference.cs" Link="PlanReference.cs" />
+    <!-- Edits that wait on a dialog or a request keep the plan they started on. -->
+    <Compile Include="..\..\src\TermOrganize.App\Shell\HeldPlanEdit.cs" Link="HeldPlanEdit.cs" />
     <ProjectReference Include="..\..\src\TermOrganize.Core\TermOrganize.Core.csproj" />
   </ItemGroup>
 </Project>

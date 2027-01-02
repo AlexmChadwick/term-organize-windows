@@ -12,6 +12,7 @@ public sealed class SettingsPage : UserControl
 {
     private readonly AppSession _session;
     private readonly MainWindow _window;
+    private readonly Action<AppPreferences> _fillControls;
     private bool _filling = true;
 
     public SettingsPage(AppSession session, MainWindow window)
@@ -36,12 +37,10 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(Chrome.Body(LegalText.DataNotice));
         panel.Children.Add(Chrome.Body(LegalText.SourceOffer));
 
-        var prefs = session.Store.Preferences;
         panel.Children.Add(Chrome.Section("Search and courses"));
         var campus = new ComboBox { Header = "Preferred campus", MinWidth = 220, HorizontalAlignment = HorizontalAlignment.Left };
         campus.Items.Add("None");
         foreach (var name in session.Index?.CampusNames ?? []) campus.Items.Add(name);
-        campus.SelectedItem = string.IsNullOrWhiteSpace(prefs.PreferredCampus) ? "None" : prefs.PreferredCampus;
         campus.SelectionChanged += (_, _) =>
         {
             if (_filling) return;
@@ -51,19 +50,19 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(campus);
         panel.Children.Add(Chrome.Body("Searches and free rooms start with this campus. Clear it to see every campus."));
 
-        var auto = new CheckBox { Content = "Auto-refresh seats", IsChecked = prefs.AutoRefreshSeats };
+        var auto = new CheckBox { Content = "Auto-refresh seats" };
         auto.Checked += (_, _) => SaveSeat(p => p.AutoRefreshSeats = true);
         auto.Unchecked += (_, _) => SaveSeat(p => p.AutoRefreshSeats = false);
         panel.Children.Add(auto);
         panel.Children.Add(Chrome.Body("Opening a course fetches live seat counts from Northeastern."));
 
         panel.Children.Add(Chrome.Section("Calendar"));
-        var weekends = new CheckBox { Content = "Show weekends on the calendar", IsChecked = prefs.ShowWeekends };
+        var weekends = new CheckBox { Content = "Show weekends on the calendar" };
         weekends.Checked += (_, _) => SavePrefs(p => p.ShowWeekends = true);
         weekends.Unchecked += (_, _) => SavePrefs(p => p.ShowWeekends = false);
         panel.Children.Add(weekends);
-        var start = HourBox("Day starts at", prefs.CalendarStartHour, 0, 22);
-        var end = HourBox("Day ends at", prefs.CalendarEndHour, 1, 24);
+        var start = HourBox("Day starts at", 0, 22);
+        var end = HourBox("Day ends at", 1, 24);
         start.SelectionChanged += (_, _) =>
         {
             if (_filling || start.SelectedItem is not HourChoice first) return;
@@ -83,24 +82,34 @@ public sealed class SettingsPage : UserControl
 
         panel.Children.Add(Chrome.Section("Seat alerts"));
         panel.Children.Add(Chrome.Body("You\u2019re notified on this PC when a seat or waitlist spot opens in a section you watch. No account or phone number is involved."));
-        var background = new CheckBox { Content = "Check for open seats automatically", IsChecked = prefs.BackgroundRefreshEnabled };
+        var background = new CheckBox { Content = "Check for open seats automatically" };
         background.Checked += (_, _) => SaveSeat(p => p.BackgroundRefreshEnabled = true);
         background.Unchecked += (_, _) => SaveSeat(p => p.BackgroundRefreshEnabled = false);
         panel.Children.Add(background);
-        var notify = new CheckBox { Content = "Show a toast when a seat opens", IsChecked = prefs.NotifyOnSeats };
+        var notify = new CheckBox { Content = "Show a toast when a seat opens" };
         notify.Checked += (_, _) => SavePrefs(p => p.NotifyOnSeats = true);
         notify.Unchecked += (_, _) => SavePrefs(p => p.NotifyOnSeats = false);
         panel.Children.Add(notify);
         var minutes = new ComboBox { Header = "Check every", MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left };
         foreach (var choice in new[] { 5, 10, 15, 30, 60 })
             minutes.Items.Add(new MinuteChoice(choice));
-        SelectMinutes(minutes, prefs.SeatCheckMinutes);
         minutes.SelectionChanged += (_, _) =>
         {
             if (_filling || minutes.SelectedItem is not MinuteChoice choice) return;
             SaveSeat(p => p.SeatCheckMinutes = choice.Minutes);
         };
         panel.Children.Add(minutes);
+        _fillControls = saved =>
+        {
+            campus.SelectedItem = string.IsNullOrWhiteSpace(saved.PreferredCampus) ? "None" : saved.PreferredCampus;
+            auto.IsChecked = saved.AutoRefreshSeats;
+            weekends.IsChecked = saved.ShowWeekends;
+            start.SelectedIndex = saved.CalendarStartHour is >= 0 and <= 22 ? saved.CalendarStartHour : 0;
+            end.SelectedIndex = saved.CalendarEndHour is >= 1 and <= 24 ? saved.CalendarEndHour - 1 : 0;
+            background.IsChecked = saved.BackgroundRefreshEnabled;
+            notify.IsChecked = saved.NotifyOnSeats;
+            SelectMinutes(minutes, saved.SeatCheckMinutes);
+        };
         DateTimeOffset? last = null;
         foreach (var item in session.Store.Watchlist)
         {
@@ -127,7 +136,7 @@ public sealed class SettingsPage : UserControl
         export.Click += (_, _) =>
         {
             var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "term-organize-data.json");
-            session.Store.ExportTo(path);
+            if (!session.TrySave(store => store.ExportTo(path))) return;
             window.SetStatus("Exported your data to " + path);
         };
         var import = new Button { Content = "Import data\u2026" };
@@ -146,21 +155,27 @@ public sealed class SettingsPage : UserControl
         };
         panel.Children.Add(Chrome.Section("License"));
         panel.Children.Add(license);
-        _filling = false;
+        RefreshPreferences();
     }
 
-    private void SavePrefs(Action<AppPreferences> change)
+    private bool SavePrefs(Action<AppPreferences> change)
     {
-        var prefs = _session.Store.Preferences;
-        change(prefs);
-        _session.Store.ReplacePreferences(prefs);
+        if (_filling) return false;
+        if (_session.TrySave(store => store.UpdatePreferences(change), "settings")) return true;
+        RefreshPreferences();
+        return false;
+    }
+
+    private void RefreshPreferences()
+    {
+        _filling = true;
+        try { _fillControls(_session.Store.Preferences); }
+        finally { _filling = false; }
     }
 
     private void SaveSeat(Action<AppPreferences> change)
     {
-        if (_filling) return;
-        SavePrefs(change);
-        PlatformServices.ApplyBackground(_session);
+        if (SavePrefs(change)) PlatformServices.ApplyBackground(_session);
     }
 
     private static void SelectMinutes(ComboBox box, int minutes)
@@ -180,17 +195,10 @@ public sealed class SettingsPage : UserControl
         box.SelectedIndex = best;
     }
 
-    private static ComboBox HourBox(string header, int selected, int from, int to)
+    private static ComboBox HourBox(string header, int from, int to)
     {
         var box = new ComboBox { Header = header, MinWidth = 140, HorizontalAlignment = HorizontalAlignment.Left };
-        var index = 0;
-        for (var hour = from; hour <= to; hour++)
-        {
-            box.Items.Add(new HourChoice(hour));
-            if (hour == selected) box.SelectedIndex = index;
-            index++;
-        }
-        if (box.SelectedIndex < 0) box.SelectedIndex = 0;
+        for (var hour = from; hour <= to; hour++) box.Items.Add(new HourChoice(hour));
         return box;
     }
 
@@ -198,11 +206,13 @@ public sealed class SettingsPage : UserControl
     {
         var picker = new FileOpenPicker();
         picker.FileTypeFilter.Add(".json");
+        picker.FileTypeFilter.Add(".bak");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(_window));
         var file = await picker.PickSingleFileAsync();
         if (file is null) return;
-        _session.Store.ImportReplacing(file.Path);
-        _window.SetStatus("Imported " + file.Name);
+        if (!_session.TrySave(store => store.ImportReplacing(file.Path), "the import")) return;
+        RefreshPreferences();
+        _window.SetStatus("Imported your data.");
     }
 
     private sealed record HourChoice(int Hour)

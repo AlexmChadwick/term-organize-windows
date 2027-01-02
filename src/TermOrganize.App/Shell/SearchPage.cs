@@ -124,7 +124,7 @@ public sealed class SearchPage : UserControl
             Chrome.Fill(_detail, "No matches", "Try a course code, a nickname like orgo or linalg, or a professor\u2019s last name.");
         else
             ShowEmpty();
-        if (text.Trim().Length >= 2) _session.Store.RecordSearch(text);
+        if (text.Trim().Length >= 2) _session.TrySave(store => store.RecordSearch(text), "search history");
     }
 
     public void ShowCourse(CourseKey key) => CourseDetail.Show(_detail, _session, key, inWindow: false);
@@ -138,12 +138,7 @@ public sealed class SearchPage : UserControl
     {
         if (_filling) return;
         _filters.Division = division;
-        var prefs = _session.Store.Preferences;
-        if (prefs.CourseDivision != division)
-        {
-            prefs.CourseDivision = division;
-            _session.Store.ReplacePreferences(prefs);
-        }
+        _session.SelectDivision(division);
         Apply();
     }
 
@@ -186,12 +181,7 @@ public sealed class SearchPage : UserControl
         _noCoreqs.IsChecked = false;
         _divisionAll.IsChecked = true;
         _filling = false;
-        var prefs = _session.Store.Preferences;
-        if (prefs.CourseDivision != CourseDivision.All)
-        {
-            prefs.CourseDivision = CourseDivision.All;
-            _session.Store.ReplacePreferences(prefs);
-        }
+        _session.SelectDivision(CourseDivision.All);
         BuildMenus();
         Apply();
     }

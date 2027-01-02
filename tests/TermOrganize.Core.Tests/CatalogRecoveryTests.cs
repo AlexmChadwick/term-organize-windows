@@ -20,6 +20,377 @@ public sealed class CatalogRecoveryTests : IDisposable
         Directory.Delete(_root, recursive: true);
     }
 
+    private static TermCatalog Snapshot(string code, string crn) => new()
+    {
+        Term = new Term(code, "Test term"),
+        Sections = [new CourseSection { Crn = crn, Subject = "CS", Number = "3000" }],
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OpeningAWatchInTheDisplayedTermSupersedesThePendingWatch(bool fail)
+    {
+        const string displayed = "202730";
+        TermCatalogCache.Save(Snapshot(displayed, "20001"));
+        var path = Path.Combine(_root, "UserData.json");
+        var pending = new TaskCompletionSource<TermCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new AppSession(new UserDataStore(path), (_, _, _) => pending.Task);
+        var picker = displayed;
+        var opened = new List<string>();
+        Task<bool> Pick(string code)
+        {
+            picker = code;
+            return session.SelectAsync(new Term(code, "Test term"));
+        }
+        Task Open(string code) => session.OpenWatchAsync(new WatchItem { TermCode = code }, Pick, () => opened.Add(code));
+
+        Assert.True(await Pick(displayed));
+        var first = Open(Code);
+        Assert.False(first.IsCompleted);
+        Assert.Equal(Code, picker);
+        Assert.Equal(displayed, session.Index!.Term.Code);
+        await Open(displayed);
+        Assert.Equal(displayed, picker);
+        Assert.Equal(displayed, new UserDataStore(path).Preferences.SelectedTermCode);
+        if (fail) pending.SetException(new IOException("offline"));
+        else pending.SetResult(Snapshot(Code, "10001"));
+        await first;
+
+        Assert.Equal(displayed, Assert.Single(opened));
+        Assert.Equal(displayed, session.Index!.Term.Code);
+        Assert.Equal(displayed, new UserDataStore(path).Preferences.SelectedTermCode);
+        Assert.Null(session.Error);
+        Assert.Null(session.Warning);
+    }
+
+    [Fact]
+    public async Task AContendedPreferenceSaveStillSwitchesTheDisplayedTerm()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (term, _, _) => Task.FromResult(Snapshot(term.Code, "10001")));
+        var previous = Snapshot("202730", "20001");
+        TermCatalogCache.Save(previous);
+        Assert.True(await session.SelectAsync(previous.Term));
+        var next = new Term(Code, "Summer");
+        using (new FileStream(store.FilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            Assert.True(await session.SelectAsync(next));
+
+        Assert.Equal(Code, session.Index!.Term.Code);
+        Assert.Null(session.Error);
+        Assert.Contains("selected term", session.SaveWarning);
+        Assert.Equal(previous.Term.Code, store.Preferences.SelectedTermCode);
+        Assert.Equal(previous.Term.Code, new UserDataStore(store.FilePath).Preferences.SelectedTermCode);
+        Assert.True(await session.SelectAsync(next));
+        Assert.Equal(Code, new UserDataStore(store.FilePath).Preferences.SelectedTermCode);
+        Assert.Null(session.SaveWarning);
+    }
+
+    [Fact]
+    public async Task ReturningToTheSavedTermClearsTheWarningWithoutWritingAgain()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (term, _, _) => Task.FromResult(Snapshot(term.Code, "10001")));
+        var saved = Snapshot("202730", "20001");
+        TermCatalogCache.Save(saved);
+        Assert.True(await session.SelectAsync(saved.Term));
+        using (new FileStream(store.FilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            Assert.True(await session.SelectAsync(new Term(Code, "Summer")));
+        Assert.Contains("selected term", session.SaveWarning);
+
+        var notifications = 0;
+        session.SaveStatusChanged += () => notifications++;
+        store.DidChange = () => Assert.Fail("The saved preference should not need another write.");
+        Assert.True(await session.SelectAsync(saved.Term));
+        Assert.Equal(saved.Term.Code, session.Term!.Code);
+        Assert.Equal(saved.Term.Code, new UserDataStore(store.FilePath).Preferences.SelectedTermCode);
+        Assert.Null(session.SaveWarning);
+        Assert.Equal(1, notifications);
+    }
+
+    [Fact]
+    public async Task RetryingARecentViewLeavesTheUnsavedTermWarningVisible()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (term, _, _) => Task.FromResult(Snapshot(term.Code, "10001")));
+        store.UpdatePreferences(p => p.SelectedTermCode = "202730");
+        using (new FileStream(store.FilePath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+        {
+            Assert.True(await session.SelectAsync(new Term(Code, "Summer")));
+            session.RecordView(Cs3000, Code);
+        }
+        Assert.Contains("selected term", session.SaveWarning);
+        Assert.Contains("recent courses", session.SaveWarning);
+        session.RecordView(Cs3000, Code);
+        Assert.DoesNotContain("recent courses", session.SaveWarning);
+        Assert.Contains("selected term", session.SaveWarning);
+        var saved = new UserDataStore(store.FilePath);
+        Assert.Equal("202730", saved.Preferences.SelectedTermCode);
+        Assert.Equal(Cs3000, Assert.Single(saved.Recents).Key);
+    }
+
+    [Fact]
+    public void ReturningToTheSavedDivisionClearsOnlyTheDivisionWarning()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        store.UpdatePreferences(p => p.CourseDivision = CourseDivision.All);
+        Directory.CreateDirectory(store.FilePath + ".tmp");
+        session.SelectDivision(CourseDivision.Grad);
+        session.RecordView(Cs3000, Code);
+        Assert.Contains("course division", session.SaveWarning);
+        Assert.Contains("recent courses", session.SaveWarning);
+        session.SelectDivision(CourseDivision.All);
+        Assert.DoesNotContain("course division", session.SaveWarning);
+        Assert.Contains("recent courses", session.SaveWarning);
+        Assert.Equal(CourseDivision.All, new UserDataStore(store.FilePath).Preferences.CourseDivision);
+    }
+
+    [Fact]
+    public void OnlyFailedPlanEditsRequestAPlanRefresh()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        var degree = store.AddDegreePlan(new DegreePlan { Name = "Original" });
+        var refreshes = 0;
+        session.PlanSaveFailed += () => refreshes++;
+        Directory.CreateDirectory(store.FilePath + ".tmp");
+        session.RecordView(Cs3000, Code);
+        Assert.Contains("recent courses", session.SaveWarning);
+        Assert.Equal(0, refreshes);
+        Assert.False(session.TryUpdateDegreePlan(degree.Id, p => p.Name = "New"));
+        Assert.Equal(1, refreshes);
+        Assert.Equal("Original", store.DegreePlan(degree.Id)!.Name);
+        Directory.Delete(store.FilePath + ".tmp");
+        session.RecordView(Cs3000, Code);
+        Assert.Contains("plan", session.SaveWarning);
+        Assert.Equal(1, refreshes);
+    }
+
+    [Fact]
+    public void APlanReferenceReadsTheStoredPlanAfterARollbackAndAnEdit()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        var plan = store.CreatePlan("Week", Code);
+        var reference = new PlanReference<SchedulePlan>(store.Plan);
+        // The page selected this plan. A failed save that is not a plan edit replaces the stored rows.
+        var orphaned = reference.Select(plan.Id);
+        Directory.CreateDirectory(store.FilePath + ".tmp");
+        session.RecordView(Cs3000, Code);
+        Assert.Contains("recent courses", session.SaveWarning);
+        Assert.NotSame(orphaned, store.Plan(plan.Id));
+        Assert.Same(store.Plan(plan.Id), reference.Current);
+        Directory.Delete(store.FilePath + ".tmp");
+        Assert.True(session.TryUpdatePlan(reference.Current!.Id, p => p.Filters.HideFullSections = true));
+        Assert.True(reference.Current!.Filters.HideFullSections);
+        Assert.False(orphaned!.Filters.HideFullSections);
+    }
+
+    [Fact]
+    public void ADegreePlanReferenceReadsTheStoredPlanAfterARollbackAndAnEdit()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => throw new InvalidOperationException());
+        var degree = store.AddDegreePlan(new DegreePlan { Name = "Original" });
+        var reference = new PlanReference<DegreePlan>(store.DegreePlan);
+        var orphaned = reference.Select(degree.Id);
+        Directory.CreateDirectory(store.FilePath + ".tmp");
+        session.RecordView(Cs3000, Code);
+        Assert.NotSame(orphaned, store.DegreePlan(degree.Id));
+        Assert.Same(store.DegreePlan(degree.Id), reference.Current);
+        Directory.Delete(store.FilePath + ".tmp");
+        Assert.True(session.TryUpdateDegreePlan(reference.Current!.Id, p => p.Name = "Renamed"));
+        Assert.Equal("Renamed", reference.Current!.Name);
+        Assert.Equal("Original", orphaned!.Name);
+    }
+
+    [Fact]
+    public void APlanReferenceIsEmptyWhenNothingIsSelectedOrThePlanIsDeleted()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var plan = store.CreatePlan("Week", Code);
+        var reference = new PlanReference<SchedulePlan>(store.Plan);
+        Assert.Null(reference.Current);
+        Assert.Same(store.Plan(plan.Id), reference.Select(plan.Id));
+        store.DeletePlan(plan.Id);
+        Assert.Null(reference.Current);
+        Assert.Null(reference.Select(null));
+    }
+
+    [Fact]
+    public void APlanReferenceExistsCheckFollowsTheStoredPlanNotTheSelection()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var first = store.CreatePlan("First", Code);
+        var second = store.CreatePlan("Second", Code);
+        var reference = new PlanReference<SchedulePlan>(store.Plan);
+        reference.Select(first.Id);
+        Assert.True(reference.Exists(first.Id));
+        Assert.True(reference.Exists(second.Id));
+        reference.Select(second.Id);
+        Assert.True(reference.Exists(first.Id));
+        store.DeletePlan(first.Id);
+        Assert.False(reference.Exists(first.Id));
+        Assert.True(reference.Exists(second.Id));
+    }
+
+    [Fact]
+    public async Task APlanDeletedDuringAWaitIsReportedAsGone()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var degree = store.AddDegreePlan(new DegreePlan { Name = "Original" });
+        var reference = new PlanReference<DegreePlan>(store.DegreePlan);
+        reference.Select(degree.Id);
+        var request = new TaskCompletionSource<string>();
+        var held = reference.HoldAsync(request.Task);
+        // Another process deletes the plan while the request runs.
+        new UserDataStore(store.FilePath).DeleteDegreePlan(degree.Id);
+        store.UpdatePreferences(p => p.CourseDivision = CourseDivision.All);
+        Assert.Null(reference.Current);
+        request.SetResult("requirements");
+        var (planId, result) = await held;
+        Assert.Null(planId);
+        Assert.Equal("requirements", result);
+    }
+
+    [Fact]
+    public async Task AWaitKeepsThePlanSelectedWhenItStarted()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var first = store.CreatePlan("First", Code);
+        var second = store.CreatePlan("Second", Code);
+        var reference = new PlanReference<SchedulePlan>(store.Plan);
+        reference.Select(first.Id);
+        var dialog = new TaskCompletionSource<bool>();
+        var held = reference.HoldAsync(dialog.Task);
+        reference.Select(second.Id);
+        dialog.SetResult(true);
+        Assert.Equal(first.Id, (await held).PlanId);
+
+        reference.Select(null);
+        Assert.Null((await reference.HoldAsync(Task.FromResult(true))).PlanId);
+    }
+
+    [Fact]
+    public async Task DownloadPageProgressIsNotAnnounced()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (term, progress, _) =>
+        {
+            progress(1, 2);
+            progress(2, 2);
+            return Task.FromResult(Snapshot(term.Code, "10001"));
+        });
+        var announced = new List<string>();
+        Assert.True(await session.SelectAsync(new Term(Code, "Summer"), force: true, progress: announced.Add));
+        // Only the start is announced. Per-page counts go to the detail callback, if any.
+        Assert.Equal([$"Downloading Summer\u2026"], announced);
+    }
+
+    [Fact]
+    public async Task DownloadPageProgressReachesTheDetailCallback()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (term, progress, _) =>
+        {
+            progress(1, 2);
+            progress(2, 2);
+            return Task.FromResult(Snapshot(term.Code, "10001"));
+        });
+        var announced = new List<string>();
+        var detail = new List<string>();
+        Assert.True(await session.SelectAsync(new Term(Code, "Summer"), force: true,
+            progress: announced.Add, progressDetail: detail.Add));
+        Assert.Equal([$"Downloading Summer\u2026"], announced);
+        Assert.Equal([$"Downloading Summer\u2026 1 sections", $"Downloading Summer\u2026 2 sections"], detail);
+    }
+
+    [Fact]
+    public async Task AFailedCreditClampDoesNotTurnADownloadIntoACatalogFailure()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var schedule = store.CreatePlan("Week", Code);
+        store.AddCourse(Cs3000, schedule.Id, credits: 6);
+        var catalog = Snapshot(Code, "10001");
+        catalog.Courses.Add(new Course { Subject = "CS", Number = "3000", MinCredits = 1, MaxCredits = 4 });
+        var session = new AppSession(store, (_, _, _) => Task.FromResult(catalog));
+        Directory.CreateDirectory(store.FilePath + ".tmp");
+        Assert.True(await session.SelectAsync(catalog.Term, force: true));
+        Assert.Null(session.Error);
+        Assert.Null(session.Warning);
+        Assert.Contains("credits", session.SaveWarning);
+        Assert.Equal(Code, session.Index!.Term.Code);
+        Assert.Equal(6, store.Plan(schedule.Id)!.Course(Cs3000)!.Credits);
+        Assert.Equal(6, new UserDataStore(store.FilePath).Plan(schedule.Id)!.Course(Cs3000)!.Credits);
+    }
+
+    [Fact]
+    public async Task OpeningACourseReportsAFailedRecentViewAndContinues()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => Task.FromResult(Snapshot(Code, "10001")));
+        Assert.True(await session.SelectAsync(new Term(Code, "Summer")));
+        var messages = new List<string?>();
+        session.SaveStatusChanged += () => messages.Add(session.SaveWarning);
+        File.SetAttributes(store.FilePath, FileAttributes.ReadOnly);
+        var opened = false;
+        try
+        {
+            await session.OpenWatchAsync(new WatchItem { TermCode = Code, CourseKey = Cs3000 },
+                _ => Task.FromResult(false), () =>
+                {
+                    session.RecordView(Cs3000, Code);
+                    opened = true;
+                });
+            Assert.True(opened);
+            Assert.Contains("recent courses", Assert.Single(messages));
+            Assert.Empty(store.Recents);
+            Assert.False(session.TrySave(data => data.ToggleSaved(Cs3000, Code)));
+            Assert.Contains("read-only", messages.Last());
+            Assert.False(store.IsSaved(Cs3000, Code));
+        }
+        finally
+        {
+            File.SetAttributes(store.FilePath, FileAttributes.Normal);
+        }
+        Assert.True(session.TrySave(data => data.ToggleSaved(Cs3000, Code)));
+        Assert.True(new UserDataStore(store.FilePath).IsSaved(Cs3000, Code));
+        Assert.Contains("recent courses", messages.Last());
+        Assert.DoesNotContain("your changes", messages.Last());
+        session.RecordView(Cs3000, Code);
+        Assert.Null(messages.Last());
+    }
+
+    [Fact]
+    public async Task OlderDownloadOfTheSameTermCannotReplaceTheIndexLookupOrCache()
+    {
+        var older = new TaskCompletionSource<TermCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newer = new TaskCompletionSource<TermCatalog>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var downloads = new Queue<Task<TermCatalog>>([older.Task, newer.Task]);
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var session = new AppSession(store, (_, _, _) => downloads.Dequeue());
+        var term = new Term(Code, "Summer");
+        var first = session.SelectAsync(term, force: true);
+        var second = session.SelectAsync(term, force: true);
+        newer.SetResult(Snapshot(Code, "10002"));
+        Assert.True(await second);
+        var stale = Snapshot(Code, "10001");
+        older.SetResult(stale);
+        Assert.False(await first);
+        Assert.Same(session.Index, session.IndexFor(Code));
+        Assert.NotNull(session.Index!.Section("10002"));
+        Assert.Null(session.IndexFor(Code)!.Section("10001"));
+        Assert.Equal("10002", Assert.Single(TermCatalogCache.TryLoad(Code)!.Sections).Crn);
+
+        session.SaveIfCurrent(stale);
+        Assert.Equal("10002", Assert.Single(TermCatalogCache.TryLoad(Code)!.Sections).Crn);
+        Assert.True(session.RefreshCourse(Code, new CourseKey("CS", "4000"),
+            [new BannerSection { CourseReferenceNumber = "10003", Subject = "CS", CourseNumber = "4000" }]));
+        Assert.NotNull(session.Index!.Section("10002"));
+        Assert.Null(session.Index.Section("10001"));
+    }
+
     [Fact]
     public void UsesFirstReadableMatchingSnapshotInFormatOrder()
     {

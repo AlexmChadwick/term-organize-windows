@@ -4,6 +4,8 @@
 using H.NotifyIcon;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -31,6 +33,8 @@ public sealed partial class MainWindow : Window
     private CatalogIndex? _shownIndex;
     private string? _shownError;
     private int _shownDataRevision;
+    private string _status = "";
+    private readonly StatusAnnouncer _announcer = new();
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
     private TaskbarIcon? _tray;
@@ -69,7 +73,12 @@ public sealed partial class MainWindow : Window
             args.Cancel = true;
             AppWindow.Hide();
         };
-        Disclaimer.Text = LegalText.UnofficialNotice + "  Course information is © Northeastern University.";
+        App.Session.SaveStatusChanged += () => DispatcherQueue.TryEnqueue(() => SetStatus(_status));
+        App.Session.PlanSaveFailed += () => DispatcherQueue.TryEnqueue(RestorePlanControls);
+        SetStatus("");
+        // A warning painted above, before the status line loaded, has not been announced.
+        Disclaimer.Loaded += (_, _) => _announcer.Update(App.Session.SaveWarning, requested: false,
+            announce => announce && Chrome.RaiseLiveRegion(Disclaimer));
         App.Session.Changed += () => DispatcherQueue.TryEnqueue(RefreshChrome);
         ApplySavedTheme();
         WireKeys();
@@ -149,10 +158,29 @@ public sealed partial class MainWindow : Window
 
     public void SetUpNext(string text) => _upNext.Text = text;
 
-    public void SetStatus(string text) =>
-        Disclaimer.Text = string.IsNullOrWhiteSpace(text)
+    public void SetStatus(string text, bool announce = true)
+    {
+        _status = text;
+        // Download progress and completion must not erase a failed preference save. A silent
+        // update still announces a warning that has not been announced.
+        var warning = App.Session.SaveWarning;
+        if (warning is not null) text = (warning + "  " + text).TrimEnd();
+        var line = string.IsNullOrWhiteSpace(text)
             ? LegalText.UnofficialNotice + "  Course information is \u00a9 Northeastern University."
             : text + "  " + LegalText.UnofficialNotice;
+        _announcer.Update(warning, announce, raise => Chrome.SetLiveText(Disclaimer, line, raise));
+    }
+
+    internal void RestorePlanControls()
+    {
+        // A rollback replaces the edited rows, and a page rebuilt while a dialog was open
+        // missed the save that dialog made. Rebind the page now in the window to the stored data.
+        switch (Host.Children.FirstOrDefault())
+        {
+            case SchedulesPage schedules: schedules.ShowPlan(); break;
+            case DegreePage degree: degree.ShowPlan(); break;
+        }
+    }
 
     private void Show(string tag)
     {
@@ -194,6 +222,16 @@ public sealed partial class MainWindow : Window
             foreach (var term in BundledCatalog.PickerTerms(session.Term, []))
                 TermPicker.Items.Add(new TermChoice(term));
         }
+        if (_area == "watch" && Host.Children.FirstOrDefault() is WatchPage watch)
+        {
+            // Another process's check or edit refreshes the rows without replacing the page.
+            _shownIndex = session.Index;
+            _shownError = session.Error;
+            _shownDataRevision = session.ExternalDataRevision;
+            watch.Show();
+            RefreshUpNext();
+            return;
+        }
         if (!ReferenceEquals(_shownIndex, session.Index) || _shownError != session.Error || _shownDataRevision != session.ExternalDataRevision)
             Show(_area);
         else
@@ -227,15 +265,48 @@ public sealed partial class MainWindow : Window
     private async void TermChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_fillingTerms || TermPicker.SelectedItem is not TermChoice choice) return;
+        await SelectTermAsync(choice);
+    }
+
+    internal void RefreshWatchPage()
+    {
+        if (Host.Children.FirstOrDefault() is WatchPage watch) watch.Show();
+    }
+
+    internal Task OpenWatchAsync(WatchItem item) =>
+        App.Session.OpenWatchAsync(item, SelectWatchTermAsync,
+            () => CourseWindow.Open(App.Session, item.CourseKey, item.TermCode));
+
+    private Task<bool> SelectWatchTermAsync(string code)
+    {
+        var choice = TermPicker.Items.OfType<TermChoice>().FirstOrDefault(row => row.Term.Code == code);
+        if (choice is null)
+        {
+            SetStatus($"Term {code} is unavailable.");
+            return Task.FromResult(false);
+        }
+        _fillingTerms = true;
+        try { TermPicker.SelectedItem = choice; }
+        finally { _fillingTerms = false; }
+        return SelectTermAsync(choice);
+    }
+
+    /// <summary>False when a later selection replaced this one.</summary>
+    private async Task<bool> SelectTermAsync(TermChoice choice)
+    {
         var generation = ++_termGeneration;
-        App.Session.Store.ReplacePreferences(CopyPrefs(prefs => prefs.SelectedTermCode = choice.Term.Code));
-        await App.Session.SelectAsync(choice.Term, progress: text => DispatcherQueue.TryEnqueue(() =>
+        var current = await App.Session.SelectAsync(choice.Term, progress: text => DispatcherQueue.TryEnqueue(() =>
         {
             if (generation == _termGeneration) SetStatus(text);
+        }), progressDetail: text => DispatcherQueue.TryEnqueue(() =>
+        {
+            // Page counts change too often to announce. The text still updates.
+            if (generation == _termGeneration) SetStatus(text, announce: false);
         }));
-        if (generation != _termGeneration) return;
+        if (!current || generation != _termGeneration) return false;
         SetStatus("");
         Show(_area);
+        return true;
     }
 
     private async Task ReloadTermAsync()
@@ -249,18 +320,14 @@ public sealed partial class MainWindow : Window
         await App.Session.SelectAsync(term, force: true, progress: text => DispatcherQueue.TryEnqueue(() =>
         {
             if (generation == _termGeneration) SetStatus(text);
+        }), progressDetail: text => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (generation == _termGeneration) SetStatus(text, announce: false);
         }));
         if (generation != _termGeneration) return;
         // A failed reload keeps the current page and says why in the status line.
         SetStatus(App.Session.Warning ?? "");
         if (App.Session.Warning is null) Show(_area);
-    }
-
-    private AppPreferences CopyPrefs(Action<AppPreferences> change)
-    {
-        var prefs = App.Session.Store.Preferences;
-        change(prefs);
-        return prefs;
     }
 
     private sealed class TermChoice(Term term)
@@ -506,13 +573,13 @@ public sealed partial class MainWindow : Window
     private void NewSchedule()
     {
         var term = App.Session.Term?.Code ?? BundledCatalog.DefaultTerm;
-        App.Session.Store.CreatePlan("Schedule", term);
+        if (!App.Session.TrySave(store => store.CreatePlan("Schedule", term))) return;
         Select("schedules");
     }
 
     private void NewDegree()
     {
-        App.Session.Store.AddDegreePlan(new DegreePlan { Name = "Degree Plan", CreatedAt = DateTimeOffset.UtcNow, UpdatedAt = DateTimeOffset.UtcNow });
+        if (!App.Session.TrySave(store => store.AddDegreePlan(new DegreePlan { Name = "Degree Plan" }))) return;
         Select("degree");
     }
 
@@ -531,7 +598,7 @@ public sealed partial class MainWindow : Window
         try
         {
             var result = DegreePlanImporter.Import(path);
-            App.Session.Store.AddDegreePlan(result.Plan);
+            if (!App.Session.TrySave(store => store.AddDegreePlan(result.Plan))) return;
             Select("degree");
         }
         catch (Exception ex)
@@ -549,7 +616,7 @@ public sealed partial class MainWindow : Window
         else
         {
             var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "term-organize-data.json");
-            App.Session.Store.ExportTo(path);
+            if (!App.Session.TrySave(store => store.ExportTo(path))) return;
             SetStatus("Exported your data to " + path);
         }
     }
@@ -648,6 +715,125 @@ public sealed partial class MainWindow : Window
                 break;
         }
         ClearCaptureFocus();
+    }
+
+    public async Task VerifyWatchRefreshAsync()
+    {
+        if (App.Session.Index is null) throw new InvalidOperationException("Watch refresh requires a loaded catalog.");
+        SeedWatchItems();
+        Select("watch");
+        await Task.Delay(100);
+        if (Host.Children.FirstOrDefault() is not WatchPage watch)
+            throw new InvalidOperationException("Watch refresh requires the watchlist page.");
+        await watch.VerifyRefreshAsync();
+
+        // Exercise the actual checkbox, course detail builder and status line while
+        // another writer holds the lock. Neither operation should write user data.
+        using var writer = new FileStream(App.Session.Store.FilePath + ".lock",
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        watch.VerifyBlockedAlertEdit();
+        await Task.Yield();
+        if (!Disclaimer.Text.Contains("Could not lock UserData.json")
+            || AutomationProperties.GetLiveSetting(Disclaimer) != AutomationLiveSetting.Polite)
+            throw new InvalidOperationException("The blocked watch edit was not reported.");
+
+        var host = new Grid();
+        var key = App.Session.Index.Courses.First().Key;
+        CourseDetail.Show(host, App.Session, key, inWindow: true, allowLiveRefresh: false);
+        await Task.Yield();
+        if (!host.Children.OfType<ListView>().Any() || !Disclaimer.Text.Contains("recent courses"))
+            throw new InvalidOperationException("The course should open with a recent courses warning.");
+
+        Select("settings");
+        await Task.Delay(100);
+        var page = (SettingsPage)Host.Children.Single();
+        var scroll = (ScrollViewer)page.Content;
+        var panel = (StackPanel)scroll.Content;
+        var box = panel.Children.OfType<CheckBox>().Single(b => b.Content as string == "Show a toast when a seat opens");
+        var top = box.TransformToVisual(panel).TransformPoint(new Windows.Foundation.Point()).Y;
+        scroll.ChangeView(null, Math.Max(0, top - 100), null, true);
+        if (!box.Focus(FocusState.Programmatic))
+            throw new InvalidOperationException("The settings checkbox could not take focus.");
+        await Task.Delay(300);
+        var offset = scroll.VerticalOffset;
+        var before = App.Session.Store.Preferences.NotifyOnSeats;
+        box.IsChecked = !before;
+        await Task.Delay(100);
+        if (box.IsChecked != before || App.Session.Store.Preferences.NotifyOnSeats != before
+            || !ReferenceEquals(page, Host.Children.Single()) || !SortableTable.ContainsFocus(box)
+            || Math.Abs(scroll.VerticalOffset - offset) > 1 || !Disclaimer.Text.Contains("save settings"))
+            throw new InvalidOperationException("The blocked settings edit lost its value, focus, scroll position or warning.");
+        await CourseWindow.VerifyBlockedEditsAsync(App.Session);
+        ScreenshotSweep.Log("blocked saves ok (watch and settings restored, settings focus and scroll kept, course rendered, course actions reported)");
+    }
+
+    /// <summary>
+    /// Drives the saves that finish after a dialog or a catalog request, including after a
+    /// rebuild replaced the page that started them.
+    /// </summary>
+    public async Task VerifyHeldEditsAsync()
+    {
+        var store = App.Session.Store;
+        var failures = new List<string>();
+        void Check(bool holds, string failure)
+        {
+            if (!holds) failures.Add(failure);
+        }
+        async Task<T> Rebuild<T>(string tag) where T : UIElement
+        {
+            Select(tag);
+            await Task.Delay(300);
+            return (T)Host.Children.Single();
+        }
+
+        var oldSchedules = await Rebuild<SchedulesPage>("schedules");
+        var schedules = await Rebuild<SchedulesPage>("schedules");
+        var schedule = store.PlansIn(App.Session.Index!.Term.Code)[0];
+        store.UpdatePlan(schedule.Id, plan => plan.Preferences = new SchedulePreferences { DayLayout = DayLayout.SpreadOut });
+        oldSchedules.RepaintAfterHeldSave();
+        Check(schedules.CourseText.Contains("Spread out"), "A survey saved after a rebuild is not on the visible page.");
+
+        if (store.SortedDegreePlans.Count == 0) store.AddDegreePlan(new DegreePlan { Name = "Sweep plan" });
+        var oldDegree = await Rebuild<DegreePage>("degree");
+        var id = oldDegree.ShownPlanId!.Value;
+        var degree = await Rebuild<DegreePage>("degree");
+        store.UpdateDegreePlan(id, plan => plan.Name = "Renamed after rebuild");
+        oldDegree.Requirements.RepaintAfterHeldSave();
+        Check(degree.TermText.Contains("Renamed after rebuild"), "A substitution saved after a rebuild is not on the visible page.");
+
+        static (CatalogProgram?, ProgramRequirements?) Loaded(int year)
+        {
+            var program = new CatalogProgram { Title = "Sweep program", Path = "sweep/program/" };
+            return (program, new ProgramRequirements { Year = new CatalogYear(year), Program = program });
+        }
+        int? SavedYear() => store.DegreePlan(id)!.CatalogYear;
+
+        var slow = new TaskCompletionSource<(CatalogProgram?, ProgramRequirements?)>();
+        var pending = degree.Requirements.ChooseYearAsync(id, new CatalogYear(2019), () => slow.Task);
+        degree.Requirements.Show(store.DegreePlan(id)!, OfferingHistory.Empty);
+        slow.SetResult(Loaded(2019));
+        await pending;
+        Check(SavedYear() == 2019, "A repaint of the same plan dropped the year change.");
+
+        slow = new TaskCompletionSource<(CatalogProgram?, ProgramRequirements?)>();
+        pending = degree.Requirements.ChooseYearAsync(id, new CatalogYear(2020), () => slow.Task);
+        var newer = await Rebuild<DegreePage>("degree");
+        await newer.Requirements.ChooseYearAsync(id, new CatalogYear(2021), () => Task.FromResult(Loaded(2021)));
+        slow.SetResult(Loaded(2020));
+        await pending;
+        Check(SavedYear() == 2021, "An older year change saved over a newer one after a rebuild.");
+
+        slow = new TaskCompletionSource<(CatalogProgram?, ProgramRequirements?)>();
+        pending = newer.Requirements.ChooseYearAsync(id, new CatalogYear(2022), () => slow.Task);
+        var visible = await Rebuild<DegreePage>("degree");
+        var painted = visible.FirstTermElement;
+        slow.SetResult(Loaded(2022));
+        await pending;
+        Check(SavedYear() == 2022, "A year change that outlived its page was not saved.");
+        Check(!ReferenceEquals(painted, visible.FirstTermElement), "The visible page was not repainted after an old page saved the year.");
+
+        if (failures.Count > 0) throw new InvalidOperationException(string.Join(" ", failures));
+        ScreenshotSweep.Log("held edits ok (rebuilt pages repainted, year kept across a repaint, newer year kept)");
     }
 
     public void ApplyCaptureTheme(ElementTheme theme) => ApplyTheme(theme);
@@ -890,11 +1076,12 @@ public sealed partial class MainWindow : Window
             _welcomeOpen = false;
             return;
         }
-        var prefs = App.Session.Store.Preferences;
-        prefs.HasCompletedOnboarding = true;
-        if (campus?.SelectedItem is string chosen && chosen != "No preference")
-            prefs.PreferredCampus = chosen;
-        App.Session.Store.ReplacePreferences(prefs);
+        App.Session.TrySave(store => store.UpdatePreferences(prefs =>
+        {
+            prefs.HasCompletedOnboarding = true;
+            if (campus?.SelectedItem is string chosen && chosen != "No preference")
+                prefs.PreferredCampus = chosen;
+        }));
     }
 
     private static ScrollViewer WelcomeScroll(StackPanel panel)

@@ -34,6 +34,9 @@ jobs:
       - name: Test the core library
         run: dotnet test tests/TermOrganize.Core.Tests/TermOrganize.Core.Tests.csproj -c Release --nologo --filter "Category!=LiveBanner"
 
+      - name: Test the MCP server and shared storage
+        run: dotnet test tests/TermOrganize.Mcp.Tests/TermOrganize.Mcp.Tests.csproj -c Release --nologo
+
   package:
     runs-on: windows-latest
     steps:
@@ -224,6 +227,16 @@ jobs:
             if ($null -eq $exit -or $exit -ne 0) { throw "UI sweep exit code $exit; wrote $($pngs.Count) screenshots; expected at least 60." }
             throw "UI sweep wrote $($pngs.Count) screenshots; expected at least 60."
           }
+          $log = Join-Path $out "sweep.log"
+          $watch = Select-String -Path $log -SimpleMatch 'watch refresh ok'
+          if (-not $watch) { throw "The UI sweep did not verify watchlist focus and scrolling." }
+          Write-Host $watch.Line
+          $blocked = Select-String -Path $log -SimpleMatch 'blocked saves ok'
+          if (-not $blocked) { throw "The UI sweep did not verify blocked saves." }
+          Write-Host $blocked.Line
+          $held = Select-String -Path $log -SimpleMatch 'held edits ok'
+          if (-not $held) { throw "The UI sweep did not verify held edits." }
+          Write-Host $held.Line
           Write-Host "UI sweep wrote $($pngs.Count) screenshots, exit $exit."
 
       - name: Functional self-test against live Banner

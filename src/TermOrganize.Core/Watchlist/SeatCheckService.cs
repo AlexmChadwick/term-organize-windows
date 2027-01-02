@@ -7,6 +7,8 @@ namespace TermOrganize.Core;
 /// One seat check: fetch the watched sections, compare them, and store the new counts.
 /// The window timer, the scheduled task, and the Windows background task all call this.
 /// A term whose fetch fails is left out, so a Banner outage does not wipe the last counts.
+/// Checks may overlap, in this process or another. The store commits each result against the
+/// latest saved watchlist and drops one that a newer check has superseded.
 /// </summary>
 public static class SeatCheckService
 {
@@ -21,21 +23,50 @@ public static class SeatCheckService
         CancellationToken cancellationToken = default)
     {
         var live = new Dictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>(StringComparer.Ordinal);
-        foreach (var group in store.Watchlist.GroupBy(item => item.TermCode))
+        var startedAt = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        var requested = store.WatchlistCopy();
+        foreach (var group in requested.GroupBy(item => item.TermCode))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var keys = group.Select(item => item.CourseKey).Distinct().ToList();
+            startedAt[group.Key] = DateTimeOffset.UtcNow;
             try
             {
-                live[group.Key] = await fetch(group.Key, keys, cancellationToken).ConfigureAwait(false);
+                // Resume on the caller's context, so the window commits on the thread that makes its edits.
+                live[group.Key] = await fetch(group.Key, keys, cancellationToken);
             }
             catch (Exception)
             {
                 // WatchlistComparison leaves items in a missing term untouched.
             }
         }
-        var outcome = WatchlistComparison.Compare(store.Watchlist, live);
-        foreach (var item in outcome.Items) store.UpdateWatchItem(item);
+        cancellationToken.ThrowIfCancellationRequested();
+        return store.CommitSeatCheck(live, requested, startedAt);
+    }
+
+    /// <summary>
+    /// Toasts each alert and appends the ones that could not be shown to the alert log.
+    /// The counts are already stored when this runs, so a log write failure is ignored and
+    /// the outcome is returned: the check succeeded and the opening must still reach the window.
+    /// </summary>
+    public static WatchlistComparison.Outcome ReportAlerts(
+        WatchlistComparison.Outcome outcome,
+        bool notify,
+        Func<string, string, bool> showToast,
+        string? logPath = null)
+    {
+        if (!notify) return outcome;
+        var missed = new List<WatchlistAlert>();
+        foreach (var alert in outcome.Alerts)
+            if (!showToast(alert.Title, alert.Body)) missed.Add(alert);
+        try
+        {
+            SeatAlertLog.Append(missed, logPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A locked or unwritable alert log must not fail a check whose counts are stored.
+        }
         return outcome;
     }
 }

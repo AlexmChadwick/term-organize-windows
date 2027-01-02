@@ -65,12 +65,7 @@ public sealed class WatchlistService
             if (!savedById.TryGetValue(item.Id, out var newer) || newer.LastCheckedAt is not DateTimeOffset savedCheck)
                 continue;
             if (savedCheck <= (item.LastCheckedAt ?? DateTimeOffset.MinValue)) continue;
-            item.LastSeatsRemaining = newer.LastSeatsRemaining;
-            item.LastWaitlistRemaining = newer.LastWaitlistRemaining;
-            item.LastWaitlistCount = newer.LastWaitlistCount;
-            item.SeatCapacity = newer.SeatCapacity;
-            item.LastCheckedAt = newer.LastCheckedAt;
-            item.LastNotifiedAt = newer.LastNotifiedAt;
+            item.CopyCheckFrom(newer);
             _store.UpdateWatchItem(item);
         }
     }
@@ -135,11 +130,11 @@ public sealed class WatchlistService
     {
         if (!_store.Preferences.BackgroundRefreshEnabled || _store.Watchlist.Count == 0) return null;
         if (Notifier is { IsAuthorized: false }) return null;
-        var live = await FetchLiveAsync(_store.Watchlist, cancellationToken).ConfigureAwait(false);
+        var requested = _store.WatchlistCopy();
+        var startedAt = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        var live = await FetchLiveAsync(requested, startedAt, cancellationToken).ConfigureAwait(false);
         if (live.Count == 0) return null;
-        var outcome = WatchlistComparison.Compare(_store.Watchlist, live);
-        _store.ReplaceWatchlist(outcome.Items);
-        _store.FlushNow();
+        var outcome = _store.CommitSeatCheck(live, requested, startedAt);
         RecordOutcome(outcome);
         Post(outcome);
         return outcome;
@@ -157,10 +152,12 @@ public sealed class WatchlistService
     {
         LastError = null;
         var failures = new List<Exception>();
+        var requested = _store.WatchlistCopy();
+        var startedAt = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         Dictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>> live;
         try
         {
-            live = await FetchLiveAsync(_store.Watchlist, cancellationToken, failures).ConfigureAwait(false);
+            live = await FetchLiveAsync(requested, startedAt, cancellationToken, failures).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -168,8 +165,7 @@ public sealed class WatchlistService
         }
         if (live.Count > 0)
         {
-            var outcome = WatchlistComparison.Compare(_store.Watchlist, live);
-            _store.ReplaceWatchlist(outcome.Items);
+            var outcome = _store.CommitSeatCheck(live, requested, startedAt);
             LastRefresh = DateTimeOffset.UtcNow;
             RecordOutcome(outcome);
             Post(outcome);
@@ -181,7 +177,7 @@ public sealed class WatchlistService
     {
         LastRefresh = DateTimeOffset.UtcNow;
         var uncheckedIds = outcome.Items
-            .Where(item => !outcome.CheckedTermCodes.Contains(item.TermCode))
+            .Where(item => !outcome.UpdatedIds.Contains(item.Id))
             .Select(item => item.Id)
             .ToHashSet(StringComparer.Ordinal);
         var kept = MissingItemIds.Where(uncheckedIds.Contains).ToHashSet(StringComparer.Ordinal);
@@ -196,11 +192,13 @@ public sealed class WatchlistService
         Notifier.Post(WatchlistNotifications.Content(outcome.Alerts, OpenCount(outcome)));
     }
 
-    /// <summary>Watched sections with open seats; a queued section is not open.</summary>
-    public static int OpenCount(WatchlistComparison.Outcome outcome) => outcome.Items.Count(item => item.OpenSeats > 0);
+    /// <summary>Listed watches with open seats. Queued sections do not count.</summary>
+    public static int OpenCount(WatchlistComparison.Outcome outcome) =>
+        outcome.Items.Count(item => item.MissingFromLastCheck != true && item.OpenSeats > 0);
 
     private async Task<Dictionary<string, IReadOnlyDictionary<CourseKey, IReadOnlyList<CourseSection>>>> FetchLiveAsync(
         IReadOnlyList<WatchItem> items,
+        Dictionary<string, DateTimeOffset> startedAt,
         CancellationToken cancellationToken,
         List<Exception>? failures = null)
     {
@@ -209,6 +207,7 @@ public sealed class WatchlistService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var keys = items.Where(item => item.TermCode == termCode).Select(item => item.CourseKey).Distinct().OrderBy(key => key).ToList();
+            startedAt[termCode] = DateTimeOffset.UtcNow;
             try
             {
                 var banner = await _banner.FetchSectionsAsync(termCode, keys, cancellationToken).ConfigureAwait(false);

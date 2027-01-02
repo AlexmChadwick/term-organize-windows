@@ -17,7 +17,8 @@ internal sealed class DegreeRequirementsPane : UserControl
     private readonly MainWindow _window;
     private readonly Action? _onEdited;
     private readonly StackPanel _body = new() { Spacing = 12 };
-    private DegreePlan? _plan;
+    private readonly PlanReference<DegreePlan> _planReference;
+    private DegreePlan? _plan => _planReference.Current;
     private ProgramRequirements? _requirements;
     private DegreeCourseAttributes _attributes = DegreeCourseAttributes.None;
     private OfferingHistory _history = OfferingHistory.Empty;
@@ -28,17 +29,18 @@ internal sealed class DegreeRequirementsPane : UserControl
     private readonly HashSet<string> _expanded = new(StringComparer.Ordinal);
     private DegreeRequirementsFilter _filter = DegreeRequirementsFilter.All;
 
-    public DegreeRequirementsPane(AppSession session, MainWindow window, Action? onEdited = null)
+    public DegreeRequirementsPane(AppSession session, MainWindow window, PlanReference<DegreePlan> plan, Action? onEdited = null)
     {
         _session = session;
         _window = window;
+        _planReference = plan;
         _onEdited = onEdited;
         Content = Chrome.Details(_body);
     }
 
+    /// <summary>Paints the audit for <paramref name="plan"/>, which the page already selected in the shared reference.</summary>
     public void Show(DegreePlan plan, OfferingHistory history)
     {
-        _plan = plan;
         _history = history;
         var generation = ++_generation;
         _ = LoadAsync(plan, generation);
@@ -125,14 +127,22 @@ internal sealed class DegreeRequirementsPane : UserControl
         var again = new Button { Content = "Try again", HorizontalAlignment = HorizontalAlignment.Left };
         again.Click += (_, _) => { if (_plan is not null) Show(_plan, _history); };
         var change = new Button { Content = "Change program or year\u2026", HorizontalAlignment = HorizontalAlignment.Left };
-        change.Click += (_, _) => { if (_editions is not null) ShowSetup(_editions, message); };
+        change.Click += (_, _) => { if (_editions is not null) OpenSetup(_editions, message); };
         panel.Children.Add(again);
         panel.Children.Add(change);
         Paint(panel);
     }
 
+    /// <summary>Opening the setup form drops a year change still waiting on a catalog request.</summary>
+    private void OpenSetup(CatalogEditions editions, string? failure)
+    {
+        if (_plan is not null) _session.BeginYearChoice(_plan.Id);
+        ShowSetup(editions, failure);
+    }
+
     private void ShowSetup(CatalogEditions editions, string? failure)
     {
+        var view = ++_generation;
         var panel = new StackPanel { Spacing = 8 };
         if (failure is null)
         {
@@ -187,32 +197,21 @@ internal sealed class DegreeRequirementsPane : UserControl
         {
             if (_plan is null || yearBox.SelectedItem is not YearChoice year || programBox.SelectedItem is not ProgramChoice program) return;
             save.IsEnabled = false;
-            ProgramRequirements? requirements;
-            try
-            {
-                requirements = await ProgramCatalogClient.RequirementsAsync(editions, year.Year, program.Program);
-            }
-            catch (Exception ex)
-            {
-                ShowFailure(ex.Message);
-                return;
-            }
-            if (requirements is null)
-            {
-                ShowFailure("That program page didn\u2019t include a requirements list.");
-                return;
-            }
-            _session.Store.UpdateDegreePlan(_plan.Id, stored =>
-            {
-                if (stored.Program is null || stored.Program == stored.CatalogProgramTitle)
-                    stored.Program = program.Program.TitleWithoutCampus;
-                stored.CatalogYear = year.Year.StartYear;
-                stored.CatalogProgramPath = program.Program.Path;
-                stored.CatalogProgramTitle = program.Program.Title;
-            });
-            _requirements = requirements;
-            PaintAudit();
-            _ = LoadAttributesAsync(_generation);
+            await HeldPlanEdit.ChooseYearAsync(
+                _session,
+                _planReference,
+                _plan.Id,
+                async () => (program.Program, await ProgramCatalogClient.RequirementsAsync(editions, year.Year, program.Program)),
+                (stored, chosen) =>
+                {
+                    if (stored.Program is null || stored.Program == stored.CatalogProgramTitle)
+                        stored.Program = chosen.TitleWithoutCampus;
+                    stored.CatalogYear = year.Year.StartYear;
+                    stored.CatalogProgramPath = chosen.Path;
+                    stored.CatalogProgramTitle = chosen.Title;
+                },
+                ViewFor(() => view == _generation));
+            save.IsEnabled = true;
         };
         panel.Children.Add(yearBox);
         panel.Children.Add(filter);
@@ -285,7 +284,7 @@ internal sealed class DegreeRequirementsPane : UserControl
         programBox.Items.Add(new ProgramChoice(requirements.Program));
         programBox.SelectedIndex = 0;
         var change = new Button { Content = "Change\u2026", VerticalAlignment = VerticalAlignment.Bottom };
-        change.Click += (_, _) => ShowSetup(_editions, null);
+        change.Click += (_, _) => OpenSetup(_editions, null);
         var concentration = new ComboBox { Header = "Concentration", MinWidth = 180, HorizontalAlignment = HorizontalAlignment.Stretch };
         concentration.Items.Add(new ConcentrationChoice(null, requirements.Concentrations.Count == 0 ? "No concentration" : "Choose a concentration"));
         foreach (var section in requirements.Concentrations)
@@ -298,15 +297,14 @@ internal sealed class DegreeRequirementsPane : UserControl
         yearBox.SelectionChanged += async (_, _) =>
         {
             if (_filling || _plan is null || yearBox.SelectedItem is not YearChoice year || _editions is null) return;
-            var programs = await ProgramCatalogClient.ProgramsAsync(_editions, year.Year);
-            var match = programs.FirstOrDefault(program => program.Path == _plan.CatalogProgramPath) ?? programs.FirstOrDefault();
-            if (match is null) return;
-            await ApplyProgram(year.Year, match);
+            var editions = _editions;
+            var programPath = _plan.CatalogProgramPath;
+            await ChooseYearAsync(_plan.Id, year.Year, () => LoadProgramAsync(editions, year.Year, programPath));
         };
         concentration.SelectionChanged += (_, _) =>
         {
             if (_filling || _plan is null || concentration.SelectedItem is not ConcentrationChoice choice) return;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan => plan.ConcentrationID = choice.Id);
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan => plan.ConcentrationID = choice.Id)) return;
             PaintAudit();
         };
         filter.SelectionChanged += (_, _) =>
@@ -326,22 +324,47 @@ internal sealed class DegreeRequirementsPane : UserControl
         return row;
     }
 
-    private async Task ApplyProgram(CatalogYear year, CatalogProgram program)
-    {
-        if (_plan is null || _editions is null) return;
-        var requirements = await ProgramCatalogClient.RequirementsAsync(_editions, year, program);
-        if (requirements is null) return;
-        _session.Store.UpdateDegreePlan(_plan.Id, stored =>
+    /// <summary>Saves the chosen catalog year to a plan once <paramref name="load"/> finishes.</summary>
+    internal Task ChooseYearAsync(Guid planId, CatalogYear year, Func<Task<(CatalogProgram? Program, ProgramRequirements? Requirements)>> load) =>
+        HeldPlanEdit.ChooseYearAsync(
+            _session,
+            _planReference,
+            planId,
+            load,
+            (stored, program) =>
+            {
+                stored.CatalogYear = year.StartYear;
+                stored.CatalogProgramPath = program.Path;
+                stored.CatalogProgramTitle = program.Title;
+                if (stored.Program is null || stored.Program == stored.CatalogProgramTitle) stored.Program = program.TitleWithoutCampus;
+                stored.ConcentrationID = null;
+            },
+            ViewFor(() => true));
+
+    // A save or failure that arrives late also replaces any load still running for the old view.
+    private YearChoiceView ViewFor(Func<bool> isCurrentView) => new(
+        () => IsLoaded,
+        isCurrentView,
+        requirements =>
         {
-            stored.CatalogYear = year.StartYear;
-            stored.CatalogProgramPath = program.Path;
-            stored.CatalogProgramTitle = program.Title;
-            if (stored.Program is null || stored.Program == stored.CatalogProgramTitle) stored.Program = program.TitleWithoutCampus;
-            stored.ConcentrationID = null;
-        });
-        _requirements = requirements;
-        PaintAudit();
-        _ = LoadAttributesAsync(_generation);
+            _requirements = requirements;
+            var generation = ++_generation;
+            PaintAudit();
+            _ = LoadAttributesAsync(generation);
+        },
+        _window.RestorePlanControls,
+        message =>
+        {
+            ++_generation;
+            ShowFailure(message);
+        },
+        text => _window.SetStatus(text));
+
+    private static async Task<(CatalogProgram? Program, ProgramRequirements? Requirements)> LoadProgramAsync(CatalogEditions editions, CatalogYear year, string? programPath)
+    {
+        var programs = await ProgramCatalogClient.ProgramsAsync(editions, year);
+        var program = programs.FirstOrDefault(item => item.Path == programPath) ?? programs.FirstOrDefault();
+        return (program, program is null ? null : await ProgramCatalogClient.RequirementsAsync(editions, year, program));
     }
 
     private UIElement RuleBlock(DegreeAudit.RuleResult result, DegreeRequirementsLookup lookup, ProgramRequirements requirements)
@@ -430,12 +453,12 @@ internal sealed class DegreeRequirementsPane : UserControl
         var term = targets[0];
         var added = false;
         string? note = null;
-        _session.Store.UpdateDegreePlan(_plan.Id, plan =>
+        if (!_session.TryUpdateDegreePlan(_plan.Id, plan =>
         {
             var destination = plan.Terms.FirstOrDefault(item => item.Season == term.Season && item.Year == term.Year) ?? term;
             note = DegreePlanAnalysis.AddRepeatNote(plan, key, destination);
             added = DegreePlanEditing.AddCourse(new DegreePlanCourse(key, title, credits), destination, plan);
-        });
+        })) return;
         _window.SetStatus(!added
             ? $"{key} was not added. That semester is not on this plan."
             : note ?? $"Added {key} to {term.Name}.");
@@ -541,9 +564,10 @@ internal sealed class DegreeRequirementsPane : UserControl
             if (!DegreeSubstitutionEditing.CanSave(kind, course, likeId, specific, numbers is { Visibility: Visibility.Visible }, limit))
                 args.Cancel = true;
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || _plan is null) return;
-            var selectedCourse = courses?.SelectedItem as CourseChoice;
-            var courseKey = selectedCourse?.Key;
+        var (planId, answer) = await _planReference.HoldAsync(dialog.ShowAsync().AsTask());
+        if (answer != ContentDialogResult.Primary) return;
+        var selectedCourse = courses?.SelectedItem as CourseChoice;
+        var courseKey = selectedCourse?.Key;
         var likeRule = (like?.SelectedItem as RuleChoice)?.Id;
         CourseNumberLimit? courseNumbers = null;
         if (numbers is { Visibility: Visibility.Visible } && numbers.SelectedItem is NumberChoice picked)
@@ -562,8 +586,19 @@ internal sealed class DegreeRequirementsPane : UserControl
             selectedCourse?.RowId);
         if (change is null) return;
         var substitution = DegreeSubstitutionEditing.Substitution(request, change, note.Text, approved.Date);
-        _session.Store.UpdateDegreePlan(_plan.Id, stored => DegreeSubstitutionEditing.Store(substitution, stored));
-        PaintAudit();
+        var outcome = HeldPlanEdit.SaveDegreePlan(_session, _planReference, planId, stored => DegreeSubstitutionEditing.Store(substitution, stored));
+        if (outcome.Status is string status) _window.SetStatus(status);
+        if (!outcome.Continue) return;
+        RepaintAfterHeldSave();
+    }
+
+    /// <summary>Shows a save that a dialog made.</summary>
+    internal void RepaintAfterHeldSave()
+    {
+        // A rebuilt page replaced this pane while the dialog was open. Repaint the page now
+        // in the window so the saved substitution is visible instead of painting a detached pane.
+        if (!IsLoaded) _window.RestorePlanControls();
+        else PaintAudit();
     }
 
     private UIElement QuestionCard(DegreePetitionQuestion question)
@@ -581,7 +616,7 @@ internal sealed class DegreeRequirementsPane : UserControl
             {
                 if (_plan is null) return;
                 var floor = (int)box.Value;
-                _session.Store.UpdateDegreePlan(_plan.Id, plan => plan.SetCourseNumbers(captured.ToLimit(floor), question.Id));
+                if (!_session.TryUpdateDegreePlan(_plan.Id, plan => plan.SetCourseNumbers(captured.ToLimit(floor), question.Id))) return;
                 PaintAudit();
             };
             panel.Children.Add(button);
@@ -609,7 +644,7 @@ internal sealed class DegreeRequirementsPane : UserControl
         button.Click += (_, _) =>
         {
             if (_plan is null) return;
-            _session.Store.UpdateDegreePlan(_plan.Id, plan => DegreeSubstitutionEditing.ConvertToEquivalence(renumbering.Substitution, _requirements, plan));
+            if (!_session.TryUpdateDegreePlan(_plan.Id, plan => DegreeSubstitutionEditing.ConvertToEquivalence(renumbering.Substitution, _requirements, plan))) return;
             PaintAudit();
         };
         panel.Children.Add(button);
@@ -631,7 +666,7 @@ internal sealed class DegreeRequirementsPane : UserControl
             var id = substitution.Id;
             delete.Click += (_, _) =>
             {
-                _session.Store.UpdateDegreePlan(plan.Id, stored => stored.Substitutions.RemoveAll(item => item.Id == id));
+                if (!_session.TryUpdateDegreePlan(plan.Id, stored => stored.Substitutions.RemoveAll(item => item.Id == id))) return;
                 PaintAudit();
             };
             buttons.Children.Add(delete);

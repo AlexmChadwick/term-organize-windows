@@ -230,9 +230,7 @@ public static class ReleaseSmoke
 
         var watched = courseSections[0];
         store.Watch(watched, course.Title, term.Code);
-        var preferences = store.Preferences;
-        preferences.PreferredCampus = campuses[0].Name;
-        store.ReplacePreferences(preferences);
+        store.UpdatePreferences(preferences => preferences.PreferredCampus = campuses[0].Name);
 
         var reloaded = new UserDataStore(storePath);
         Require(reloaded.IsSaved(courseKey, term.Code), "saved course did not reload");

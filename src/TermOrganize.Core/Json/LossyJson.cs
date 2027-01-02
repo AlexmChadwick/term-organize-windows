@@ -103,8 +103,13 @@ public sealed class UserDataConverter : JsonConverter<UserData>
         var root = doc.RootElement;
         var inner = DegreePlanConverter.Without<UserDataConverter>(options);
         var data = new UserData();
-        if (root.ValueKind != JsonValueKind.Object) return data;
-        if (root.TryGetProperty("version", out var version) && version.TryGetInt32(out var v)) data.Version = v;
+        if (root.ValueKind != JsonValueKind.Object) throw new JsonException("Expected a user data object.");
+        if (root.TryGetProperty("version", out var version))
+        {
+            if (version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var v))
+                throw new JsonException("Invalid user data version.");
+            data.Version = v;
+        }
         if (root.TryGetProperty("preferences", out var prefs))
         {
             try { data.Preferences = prefs.Deserialize<AppPreferences>(inner) ?? new AppPreferences(); }
@@ -113,7 +118,13 @@ public sealed class UserDataConverter : JsonConverter<UserData>
         data.Saved = Each<SavedCourse>(root, "saved", inner);
         data.Recents = Each<RecentCourse>(root, "recents", inner);
         data.Plans = Each<SchedulePlan>(root, "plans", inner);
-        data.Watchlist = Each<WatchItem>(root, "watchlist", inner);
+        data.Watchlist = Each<WatchItem>(root, "watchlist", inner)
+            .Where(item => !string.IsNullOrWhiteSpace(item.TermCode) && !string.IsNullOrWhiteSpace(item.Crn)
+                && !string.IsNullOrWhiteSpace(item.CourseKey.Subject) && !string.IsNullOrWhiteSpace(item.CourseKey.Number))
+            .GroupBy(item => item.Id, StringComparer.Ordinal)
+            // A row that lost its label must not displace a complete copy of the same watch.
+            .Select(copies => copies.FirstOrDefault(item => !string.IsNullOrWhiteSpace(item.SectionLabel)) ?? copies.First())
+            .ToList();
         data.SearchHistory = Each<string>(root, "searchHistory", inner);
         data.DegreePlans = Each<DegreePlan>(root, "degreePlans", inner);
         data.LinkDegreeRows();

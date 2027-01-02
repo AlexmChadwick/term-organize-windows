@@ -185,21 +185,56 @@ public sealed class SchedulePlan : IJsonOnDeserialized
 
 public sealed class WatchItem
 {
+    private string _courseTitle = "";
+    private string _sectionLabel = "";
+
     public string TermCode { get; set; } = "";
     public string Crn { get; set; } = "";
     public CourseKey CourseKey { get; set; }
-    public string CourseTitle { get; set; } = "";
-    public string SectionLabel { get; set; } = "";
+    // JSON can carry an explicit null for either label. The pages expect text.
+    public string CourseTitle { get => _courseTitle; set => _courseTitle = value ?? ""; }
+    public string SectionLabel { get => _sectionLabel; set => _sectionLabel = value ?? ""; }
     public DateTimeOffset AddedAt { get; set; } = DateTimeOffset.UtcNow;
-    public int LastSeatsRemaining { get; set; }
+
+    // Swift reads lastSeatsRemaining as immediately available seats. Keep the raw
+    // Banner count separately for Windows, including when reading older Windows files.
+    public WatchItem() { }
+
+    [JsonConstructor]
+    internal WatchItem(int openSeats, int? lastRawSeatsRemaining) =>
+        LastSeatsRemaining = lastRawSeatsRemaining ?? openSeats;
+
+    [JsonIgnore] public int LastSeatsRemaining { get; set; }
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal int? LastRawSeatsRemaining => LastSeatsRemaining == OpenSeats ? null : LastSeatsRemaining;
+
     public int LastWaitlistRemaining { get; set; }
     public int LastWaitlistCount { get; set; }
-    [JsonIgnore] public int OpenSeats => LastWaitlistCount > 0 ? 0 : Math.Max(0, LastSeatsRemaining);
+    [JsonPropertyName("lastSeatsRemaining")]
+    public int OpenSeats => LastWaitlistCount > 0 ? 0 : Math.Max(0, LastSeatsRemaining);
     public int SeatCapacity { get; set; }
     public DateTimeOffset? LastCheckedAt { get; set; }
+    /// <summary>True when the last check did not find the section. Null in files written before this was saved.</summary>
+    public bool? MissingFromLastCheck { get; set; }
     public bool NotifyOnWaitlist { get; set; }
     public DateTimeOffset? LastNotifiedAt { get; set; }
     [JsonIgnore] public string Id => $"{TermCode}|{Crn}";
+
+    /// <summary>False for a watch that was removed and added again, even with the same term and CRN.</summary>
+    internal bool IsSameWatch(WatchItem other) =>
+        Id == other.Id && CourseKey == other.CourseKey && AddedAt == other.AddedAt;
+
+    /// <summary>Copies the fields a seat check writes. The user's own choices stay as they are.</summary>
+    internal void CopyCheckFrom(WatchItem other)
+    {
+        LastSeatsRemaining = other.LastSeatsRemaining;
+        LastWaitlistRemaining = other.LastWaitlistRemaining;
+        LastWaitlistCount = other.LastWaitlistCount;
+        SeatCapacity = other.SeatCapacity;
+        LastCheckedAt = other.LastCheckedAt;
+        LastNotifiedAt = other.LastNotifiedAt;
+        MissingFromLastCheck = other.MissingFromLastCheck;
+    }
 }
 
 public sealed class AppPreferences

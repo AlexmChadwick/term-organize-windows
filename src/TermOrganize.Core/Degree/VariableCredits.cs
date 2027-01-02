@@ -161,25 +161,29 @@ public static class VariableCredits
     /// <summary>Writes chosen credits that were missing or sat outside a refreshed range. In-range choices stay.</summary>
     public static void ClampStored(UserDataStore store, Func<CourseKey, Course?> lookup)
     {
+        bool NeedsChange(CourseKey? key, double? stored) =>
+            key is CourseKey courseKey && Exact(lookup(courseKey), stored) is double next
+            && (stored is null || Math.Abs(stored.Value - next) >= 1e-6);
+
+        // Check first to avoid a write on every catalog load. Only mutate live rows
+        // inside the store transaction, after it has acquired the writer lock.
         foreach (var plan in store.DegreePlans.ToList())
         {
-            var dirty = false;
-            foreach (var row in plan.Terms.SelectMany(term => term.Courses))
+            if (!plan.Terms.SelectMany(term => term.Courses).Any(row => NeedsChange(row.Key, row.Credits))) continue;
+            store.UpdateDegreePlan(plan.Id, current =>
             {
-                if (row.Key is not CourseKey key || lookup(key) is not Course course) continue;
-                dirty |= Fill(row, course);
-            }
-            if (dirty) store.UpdateDegreePlan(plan.Id, _ => { });
+                foreach (var row in current.Terms.SelectMany(term => term.Courses))
+                    if (row.Key is CourseKey key && lookup(key) is Course course) Fill(row, course);
+            });
         }
         foreach (var schedule in store.Plans.ToList())
         {
-            var dirty = false;
-            foreach (var row in schedule.Courses)
+            if (!schedule.Courses.Any(row => NeedsChange(row.Key, row.Credits))) continue;
+            store.UpdatePlan(schedule.Id, current =>
             {
-                if (lookup(row.Key) is not Course course) continue;
-                dirty |= Fill(row, course);
-            }
-            if (dirty) store.UpdatePlan(schedule.Id, _ => { });
+                foreach (var row in current.Courses)
+                    if (lookup(row.Key) is Course course) Fill(row, course);
+            });
         }
     }
 }

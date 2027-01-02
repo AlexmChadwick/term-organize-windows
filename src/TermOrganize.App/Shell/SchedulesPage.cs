@@ -141,7 +141,7 @@ public sealed class SchedulesPage : UserControl
     {
         // A rebuilt page replaced this one while the dialog was open. Repaint the page now
         // in the window so the saved preferences are visible instead of repainting a detached page.
-        if (XamlRoot is null) _window.RestorePlanControls();
+        if (!IsLoaded) _window.RestorePlanControls();
         else ShowPlan();
     }
 

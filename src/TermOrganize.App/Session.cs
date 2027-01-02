@@ -133,6 +133,14 @@ public sealed class AppSession
     internal bool TryUpdateDegreePlan(Guid id, Action<DegreePlan> change) =>
         TrySavePlan(store => store.UpdateDegreePlan(id, change));
 
+    // One counter per plan, shared by every pane, so a rebuilt page cannot revive an old choice.
+    private readonly Dictionary<Guid, int> _yearChoices = new();
+
+    /// <summary>Starts a catalog year choice for a plan and supersedes any earlier one.</summary>
+    internal int BeginYearChoice(Guid planId) => _yearChoices[planId] = _yearChoices.GetValueOrDefault(planId) + 1;
+
+    internal bool IsCurrentYearChoice(Guid planId, int choice) => _yearChoices.GetValueOrDefault(planId) == choice;
+
     /// <summary>
     /// Watches or stops watching one section. The warning subject names the course, term and CRN,
     /// so a failure here stays until a later save of the same watch succeeds, from any window.

@@ -127,16 +127,22 @@ internal sealed class DegreeRequirementsPane : UserControl
         var again = new Button { Content = "Try again", HorizontalAlignment = HorizontalAlignment.Left };
         again.Click += (_, _) => { if (_plan is not null) Show(_plan, _history); };
         var change = new Button { Content = "Change program or year\u2026", HorizontalAlignment = HorizontalAlignment.Left };
-        change.Click += (_, _) => { if (_editions is not null) ShowSetup(_editions, message); };
+        change.Click += (_, _) => { if (_editions is not null) OpenSetup(_editions, message); };
         panel.Children.Add(again);
         panel.Children.Add(change);
         Paint(panel);
     }
 
+    /// <summary>Opening the setup form drops a year change still waiting on a catalog request.</summary>
+    private void OpenSetup(CatalogEditions editions, string? failure)
+    {
+        if (_plan is not null) _session.BeginYearChoice(_plan.Id);
+        ShowSetup(editions, failure);
+    }
+
     private void ShowSetup(CatalogEditions editions, string? failure)
     {
-        // A new view supersedes any year change still waiting on a catalog request.
-        ++_generation;
+        var view = ++_generation;
         var panel = new StackPanel { Spacing = 8 };
         if (failure is null)
         {
@@ -190,47 +196,22 @@ internal sealed class DegreeRequirementsPane : UserControl
         save.Click += async (_, _) =>
         {
             if (_plan is null || yearBox.SelectedItem is not YearChoice year || programBox.SelectedItem is not ProgramChoice program) return;
-            var startedId = _plan.Id;
             save.IsEnabled = false;
-            Guid? planId;
-            ProgramRequirements? requirements;
-            try
-            {
-                (planId, requirements) = await _planReference.HoldAsync(ProgramCatalogClient.RequirementsAsync(editions, year.Year, program.Program));
-            }
-            catch (Exception ex)
-            {
-                if (_planReference.Exists(startedId)) ShowFailure(ex.Message);
-                else
+            await HeldPlanEdit.ChooseYearAsync(
+                _session,
+                _planReference,
+                _plan.Id,
+                async () => (program.Program, await ProgramCatalogClient.RequirementsAsync(editions, year.Year, program.Program)),
+                (stored, chosen) =>
                 {
-                    _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
-                    save.IsEnabled = true;
-                }
-                return;
-            }
-            if (planId is not Guid id)
-            {
-                _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
-                save.IsEnabled = true;
-                return;
-            }
-            if (requirements is null)
-            {
-                ShowFailure("That program page didn\u2019t include a requirements list.");
-                return;
-            }
-            if (!_session.TryUpdateDegreePlan(id, stored =>
-            {
-                if (stored.Program is null || stored.Program == stored.CatalogProgramTitle)
-                    stored.Program = program.Program.TitleWithoutCampus;
-                stored.CatalogYear = year.Year.StartYear;
-                stored.CatalogProgramPath = program.Program.Path;
-                stored.CatalogProgramTitle = program.Program.Title;
-            })) return;
-            if (_plan?.Id != id) return;
-            _requirements = requirements;
-            PaintAudit();
-            _ = LoadAttributesAsync(_generation);
+                    if (stored.Program is null || stored.Program == stored.CatalogProgramTitle)
+                        stored.Program = chosen.TitleWithoutCampus;
+                    stored.CatalogYear = year.Year.StartYear;
+                    stored.CatalogProgramPath = chosen.Path;
+                    stored.CatalogProgramTitle = chosen.Title;
+                },
+                ViewFor(() => view == _generation));
+            save.IsEnabled = true;
         };
         panel.Children.Add(yearBox);
         panel.Children.Add(filter);
@@ -303,7 +284,7 @@ internal sealed class DegreeRequirementsPane : UserControl
         programBox.Items.Add(new ProgramChoice(requirements.Program));
         programBox.SelectedIndex = 0;
         var change = new Button { Content = "Change\u2026", VerticalAlignment = VerticalAlignment.Bottom };
-        change.Click += (_, _) => ShowSetup(_editions, null);
+        change.Click += (_, _) => OpenSetup(_editions, null);
         var concentration = new ComboBox { Header = "Concentration", MinWidth = 180, HorizontalAlignment = HorizontalAlignment.Stretch };
         concentration.Items.Add(new ConcentrationChoice(null, requirements.Concentrations.Count == 0 ? "No concentration" : "Choose a concentration"));
         foreach (var section in requirements.Concentrations)
@@ -343,49 +324,41 @@ internal sealed class DegreeRequirementsPane : UserControl
         return row;
     }
 
-    /// <summary>Saves the chosen catalog year to the shown plan once <paramref name="load"/> finishes.</summary>
-    internal async Task ChooseYearAsync(Guid planId, CatalogYear year, Func<Task<(CatalogProgram? Program, ProgramRequirements? Requirements)>> load)
-    {
-        // Each year change gets a request number. A late result from an abandoned change
-        // must not repaint over a newer choice or the setup form.
-        var generation = ++_generation;
-        await HeldPlanEdit.RunWhileShowing(
-            () => ApplyYear(year, load, generation),
+    /// <summary>Saves the chosen catalog year to a plan once <paramref name="load"/> finishes.</summary>
+    internal Task ChooseYearAsync(Guid planId, CatalogYear year, Func<Task<(CatalogProgram? Program, ProgramRequirements? Requirements)>> load) =>
+        HeldPlanEdit.ChooseYearAsync(
+            _session,
             _planReference,
             planId,
-            () => generation == _generation,
-            ShowFailure,
-            text => _window.SetStatus(text));
-    }
+            load,
+            (stored, program) =>
+            {
+                stored.CatalogYear = year.StartYear;
+                stored.CatalogProgramPath = program.Path;
+                stored.CatalogProgramTitle = program.Title;
+                if (stored.Program is null || stored.Program == stored.CatalogProgramTitle) stored.Program = program.TitleWithoutCampus;
+                stored.ConcentrationID = null;
+            },
+            ViewFor(() => true));
 
-    private async Task ApplyYear(CatalogYear year, Func<Task<(CatalogProgram? Program, ProgramRequirements? Requirements)>> load, int generation)
-    {
-        var (planId, (program, requirements)) = await _planReference.HoldAsync(load());
-        if (planId is not Guid id)
+    // A save or failure that arrives late also replaces any load still running for the old view.
+    private YearChoiceView ViewFor(Func<bool> isCurrentView) => new(
+        () => IsLoaded,
+        isCurrentView,
+        requirements =>
         {
-            _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
-            return;
-        }
-        // A newer year change or view took over while this request was waiting.
-        if (generation != _generation) return;
-        if (program is null || requirements is null)
+            _requirements = requirements;
+            var generation = ++_generation;
+            PaintAudit();
+            _ = LoadAttributesAsync(generation);
+        },
+        _window.RestorePlanControls,
+        message =>
         {
-            ShowFailure("That program page didn\u2019t include a requirements list.");
-            return;
-        }
-        if (!_session.TryUpdateDegreePlan(id, stored =>
-        {
-            stored.CatalogYear = year.StartYear;
-            stored.CatalogProgramPath = program.Path;
-            stored.CatalogProgramTitle = program.Title;
-            if (stored.Program is null || stored.Program == stored.CatalogProgramTitle) stored.Program = program.TitleWithoutCampus;
-            stored.ConcentrationID = null;
-        })) return;
-        if (_plan?.Id != id) return;
-        _requirements = requirements;
-        PaintAudit();
-        _ = LoadAttributesAsync(_generation);
-    }
+            ++_generation;
+            ShowFailure(message);
+        },
+        text => _window.SetStatus(text));
 
     private static async Task<(CatalogProgram? Program, ProgramRequirements? Requirements)> LoadProgramAsync(CatalogEditions editions, CatalogYear year, string? programPath)
     {
@@ -624,7 +597,7 @@ internal sealed class DegreeRequirementsPane : UserControl
     {
         // A rebuilt page replaced this pane while the dialog was open. Repaint the page now
         // in the window so the saved substitution is visible instead of painting a detached pane.
-        if (XamlRoot is null) _window.RestorePlanControls();
+        if (!IsLoaded) _window.RestorePlanControls();
         else PaintAudit();
     }
 

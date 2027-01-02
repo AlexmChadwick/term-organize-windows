@@ -8,8 +8,12 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Microsoft.UI.Windowing;
 using TermOrganize.Core;
+using Windows.Graphics;
 using Windows.UI;
+using IconVersion = H.NotifyIcon.Core.IconVersion;
+using MessageWindow = H.NotifyIcon.Core.MessageWindow;
 
 namespace TermOrganize;
 
@@ -174,14 +178,122 @@ public sealed partial class MainWindow
             audit.Add("tray", "The Up Next window does not show the next class line.");
         var size = flyout.AppWindow.Size;
         var scale = border.XamlRoot.RasterizationScale;
-        if (size.Width < border.ActualWidth * scale - 1 || size.Height < border.DesiredSize.Height * scale - 1)
+        if (TrayFlyoutClips(border, size, scale))
             audit.Add("tray", "The Up Next window clips its content.");
+        // A clipping check that cannot fail proves nothing: a deliberately short
+        // window must be reported as clipping.
+        flyout.AppWindow.Resize(new SizeInt32(size.Width, Math.Max(1, size.Height / 2)));
+        await Task.Delay(150);
+        var shortSize = flyout.AppWindow.Size;
+        ScreenshotSweep.Log($"Up Next window {size.Width}x{size.Height}, deliberately short {shortSize.Width}x{shortSize.Height}.");
+        if (shortSize.Height < size.Height && !TrayFlyoutClips(border, shortSize, scale))
+            audit.Add("tray", "The clipping check did not fail for a deliberately short window.");
+        flyout.AppWindow.Resize(size);
+        await Task.Delay(150);
         var black = Color.FromArgb(255, 0, 0, 0);
         var white = Color.FromArgb(255, 255, 255, 255);
         RefreshColors(new ContrastScheme(black, white, white, black, black, white, white));
         if (((SolidColorBrush)border.Background).Color != black || ((SolidColorBrush)border.BorderBrush).Color != white)
             audit.Add("tray", "The open Up Next window did not follow the contrast scheme.");
         RefreshColors(null);
+
+        // A seat alert must survive until the flyout has shown it.
+        flyout.AppWindow.Hide();
+        await Task.Delay(700);
+        const string alert = "Seats open in TEST 1000";
+        SetUpNext(alert);
+        _tray?.LeftClickCommand?.Execute(null);
+        for (var attempt = 0; attempt < 40 && _trayFlyout is not { AppWindow.IsVisible: true }; attempt++)
+            await Task.Delay(50);
+        if (_trayFlyout is not { AppWindow.IsVisible: true })
+        {
+            audit.Add("tray", "The Up Next window did not reopen for the seat alert check.");
+        }
+        else
+        {
+            if (_upNext.Text != alert)
+                audit.Add("tray", "Opening the Up Next window erased a seat alert that had not been shown.");
+            RefreshUpNext();
+            if (_upNext.Text == alert)
+                audit.Add("tray", "The seat alert stayed after the Up Next window had shown it.");
+        }
+
+        if (_tray is { IsCreated: true } tray)
+        {
+            // Keyboard select: post the callback message the shell sends for NIN_SELECT|NINF_KEY.
+            flyout.AppWindow.Hide();
+            await Task.Delay(100);
+            var work = DisplayArea.GetFromPoint(new PointInt32(0, 0), DisplayAreaFallback.Nearest).WorkArea;
+            var cursorAt = new PointInt32(work.X + 4, work.Y + 4);
+            var iconAt = new PointInt32(work.X + work.Width - 24, work.Y + work.Height - 24);
+            SetCursorPos(cursorAt.X, cursorAt.Y);
+            // Vista icons take the anchor point from wParam; older ones use the cursor.
+            var used = tray.TrayIcon.Version == IconVersion.Vista ? iconAt : cursorAt;
+            var packed = (nint)((iconAt.Y << 16) | (iconAt.X & 0xFFFF));
+            PostMessage(tray.TrayIcon.WindowHandle, MessageWindow.CallbackMessageId, packed, TrayKeySelectMessage);
+            for (var attempt = 0; attempt < 40 && _trayFlyout is not { AppWindow.IsVisible: true }; attempt++)
+                await Task.Delay(50);
+            if (_trayFlyout is not { AppWindow.IsVisible: true } opened)
+            {
+                audit.Add("tray", "Keyboard select on the tray icon did not open Up Next.");
+            }
+            else
+            {
+                var openedSize = opened.AppWindow.Size;
+                var area = DisplayArea.GetFromPoint(used, DisplayAreaFallback.Nearest).WorkArea;
+                var (expectedX, expectedY) = TrayPlacement.Near(used.X, used.Y, openedSize.Width, openedSize.Height,
+                    area.X, area.Y, area.Width, area.Height);
+                var placed = opened.AppWindow.Position;
+                if (Math.Abs(placed.X - expectedX) > 2 || Math.Abs(placed.Y - expectedY) > 2)
+                    audit.Add("tray", "Keyboard select did not place Up Next near the icon.");
+                // A repeated key-select event must be tolerated.
+                PostMessage(tray.TrayIcon.WindowHandle, MessageWindow.CallbackMessageId, packed, TrayKeySelectMessage);
+                await Task.Delay(200);
+                if (_trayFlyout is not { AppWindow.IsVisible: true })
+                    audit.Add("tray", "A repeated keyboard select closed the Up Next window.");
+                opened.AppWindow.Hide();
+                await Task.Delay(100);
+            }
+
+            // Keyboard context menu: the native menu blocks until it is dismissed, so
+            // the sweep skips the menu call and checks the routing instead.
+            SkipTrayMenu = true;
+            TrayMenuRequestedAt = null;
+            PostMessage(tray.TrayIcon.WindowHandle, MessageWindow.CallbackMessageId, packed, TrayContextMenuMessage);
+            for (var attempt = 0; attempt < 40 && TrayMenuRequestedAt is null; attempt++)
+                await Task.Delay(50);
+            SkipTrayMenu = false;
+            if (TrayMenuRequestedAt is not { } requested)
+                audit.Add("tray", "The keyboard context menu key did not reach the tray menu.");
+            else if (requested.X != used.X || requested.Y != used.Y)
+                audit.Add("tray", "The keyboard context menu did not ask for the menu at the icon.");
+        }
+
+        // A click that takes focus from the open flyout must close it, not reopen it.
+        await Task.Delay(700);
+        _tray?.LeftClickCommand?.Execute(null);
+        for (var attempt = 0; attempt < 40 && _trayFlyout is not { AppWindow.IsVisible: true }; attempt++)
+            await Task.Delay(50);
+        if (_trayFlyout is not { AppWindow.IsVisible: true })
+        {
+            audit.Add("tray", "A tray click did not open the Up Next window for the focus check.");
+        }
+        else
+        {
+            Activate();
+            await Task.Delay(150);
+            if (_trayFlyout is { AppWindow.IsVisible: true })
+                audit.Add("tray", "The Up Next window did not hide when it lost focus.");
+            _tray?.LeftClickCommand?.Execute(null);
+            await Task.Delay(250);
+            if (_trayFlyout is { AppWindow.IsVisible: true })
+                audit.Add("tray", "A tray click right after the flyout lost focus reopened it instead of closing it.");
+            _tray?.LeftClickCommand?.Execute(null);
+            for (var attempt = 0; attempt < 40 && _trayFlyout is not { AppWindow.IsVisible: true }; attempt++)
+                await Task.Delay(50);
+            if (_trayFlyout is not { AppWindow.IsVisible: true })
+                audit.Add("tray", "A tray click did not reopen the Up Next window after the closing click.");
+        }
         flyout.AppWindow.Hide();
         ScreenshotSweep.Log("Checked the tray icon, its Show command and the Up Next window.");
     }

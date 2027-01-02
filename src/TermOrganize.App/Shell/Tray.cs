@@ -20,8 +20,15 @@ namespace TermOrganize;
 public sealed partial class MainWindow
 {
     private const int TrayFlyoutWidth = 280;
+    // The shell sends these as lParam of the icon's callback message.
+    private const int TrayKeySelectMessage = 0x401; // NIN_SELECT | NINF_KEY
+    private const int TrayContextMenuMessage = 0x7B; // WM_CONTEXTMENU
     private Window? _trayFlyout;
     private Button? _trayOpen;
+    // Set by the UI sweep only: the native tray menu blocks until it is dismissed,
+    // so the sweep checks the keyboard context menu routing with the menu call skipped.
+    internal bool SkipTrayMenu;
+    internal PointInt32? TrayMenuRequestedAt;
 
     private TaskbarIcon BuildTray()
     {
@@ -158,6 +165,9 @@ public sealed partial class MainWindow
         return border;
     }
 
+    internal static bool TrayFlyoutClips(Border border, SizeInt32 windowSize, double scale) =>
+        windowSize.Width < border.ActualWidth * scale - 1 || windowSize.Height < border.DesiredSize.Height * scale - 1;
+
     private sealed class TrayCommand(Action run) : ICommand
     {
         public event EventHandler? CanExecuteChanged { add { } remove { } }
@@ -175,4 +185,6 @@ public sealed partial class MainWindow
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out CursorPoint point);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] private static extern bool PostMessage(nint window, uint message, nint wParam, nint lParam);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
 }

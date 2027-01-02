@@ -308,7 +308,8 @@ internal sealed class DegreeRequirementsPane : UserControl
         yearBox.SelectionChanged += async (_, _) =>
         {
             if (_filling || _plan is null || yearBox.SelectedItem is not YearChoice year || _editions is null) return;
-            await ApplyYear(year.Year, _plan.CatalogProgramPath);
+            var plan = _plan;
+            await HeldPlanEdit.RunWhileShowing(() => ApplyYear(year.Year, plan.CatalogProgramPath), _planReference, plan.Id, ShowFailure);
         };
         concentration.SelectionChanged += (_, _) =>
         {
@@ -561,9 +562,10 @@ internal sealed class DegreeRequirementsPane : UserControl
             if (!DegreeSubstitutionEditing.CanSave(kind, course, likeId, specific, numbers is { Visibility: Visibility.Visible }, limit))
                 args.Cancel = true;
         };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || _plan is null) return;
-            var selectedCourse = courses?.SelectedItem as CourseChoice;
-            var courseKey = selectedCourse?.Key;
+        var (planId, answer) = await _planReference.HoldAsync(dialog.ShowAsync().AsTask());
+        if (answer != ContentDialogResult.Primary) return;
+        var selectedCourse = courses?.SelectedItem as CourseChoice;
+        var courseKey = selectedCourse?.Key;
         var likeRule = (like?.SelectedItem as RuleChoice)?.Id;
         CourseNumberLimit? courseNumbers = null;
         if (numbers is { Visibility: Visibility.Visible } && numbers.SelectedItem is NumberChoice picked)
@@ -582,7 +584,9 @@ internal sealed class DegreeRequirementsPane : UserControl
             selectedCourse?.RowId);
         if (change is null) return;
         var substitution = DegreeSubstitutionEditing.Substitution(request, change, note.Text, approved.Date);
-        if (!_session.TryUpdateDegreePlan(_plan.Id, stored => DegreeSubstitutionEditing.Store(substitution, stored))) return;
+        var outcome = HeldPlanEdit.SaveDegreePlan(_session, _planReference, planId, stored => DegreeSubstitutionEditing.Store(substitution, stored));
+        if (outcome.Status is string status) _window.SetStatus(status);
+        if (!outcome.Continue) return;
         PaintAudit();
     }
 

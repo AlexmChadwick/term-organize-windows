@@ -24,6 +24,7 @@ public sealed partial class MainWindow
     // The shell sends these as lParam of the icon's callback message.
     private const int TrayKeySelectMessage = 0x401; // NIN_SELECT | NINF_KEY
     private const int TrayContextMenuMessage = 0x7B; // WM_CONTEXTMENU
+    private const int TrayRightButtonUpMessage = 0x205; // WM_RBUTTONUP
     private static readonly TimeSpan TrayFocusLostClickWindow = TimeSpan.FromMilliseconds(500);
     private static readonly PointInt32 TrayOffScreen = new(-32000, -32000);
     private Window? _trayFlyout;
@@ -33,6 +34,7 @@ public sealed partial class MainWindow
     // so the sweep checks the keyboard context menu routing with the menu call skipped.
     internal bool SkipTrayMenu;
     internal PointInt32? TrayMenuRequestedAt;
+    internal int TrayMenuRequestCount;
 
     private TaskbarIcon BuildTray()
     {
@@ -194,6 +196,7 @@ public sealed partial class MainWindow
     {
         // The native menu blocks the UI thread until it is dismissed, so the sweep
         // checks the keyboard context menu routing with the menu call skipped.
+        TrayMenuRequestCount++;
         if (SkipTrayMenu)
         {
             TrayMenuRequestedAt = at;

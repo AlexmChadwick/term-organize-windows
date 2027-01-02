@@ -14,6 +14,7 @@ using Windows.Graphics;
 using Windows.UI;
 using IconVersion = H.NotifyIcon.Core.IconVersion;
 using MessageWindow = H.NotifyIcon.Core.MessageWindow;
+using PopupActivationMode = H.NotifyIcon.Core.PopupActivationMode;
 
 namespace TermOrganize;
 
@@ -218,6 +219,19 @@ public sealed partial class MainWindow
                 audit.Add("tray", "The seat alert stayed after the Up Next window had shown it.");
         }
 
+        // An unseen seat alert must expire: once the limit passes, a refresh shows
+        // the next class again instead of an alert from long ago.
+        flyout.AppWindow.Hide();
+        await Task.Delay(700);
+        var expiry = UpNextAlertExpiry;
+        UpNextAlertExpiry = TimeSpan.FromMilliseconds(300);
+        SetUpNext(alert);
+        await Task.Delay(600);
+        RefreshUpNext();
+        UpNextAlertExpiry = expiry;
+        if (_upNext.Text == alert)
+            audit.Add("tray", "An unseen seat alert never expired.");
+
         if (_tray is { IsCreated: true } tray)
         {
             // Keyboard select: post the callback message the shell sends for NIN_SELECT|NINF_KEY.
@@ -267,7 +281,61 @@ public sealed partial class MainWindow
                 audit.Add("tray", "The keyboard context menu key did not reach the tray menu.");
             else if (requested.X != used.X || requested.Y != used.Y)
                 audit.Add("tray", "The keyboard context menu did not ask for the menu at the icon.");
+
+            // A mouse right click must ask for the menu once. A version 4 icon sends
+            // WM_CONTEXTMENU for the mouse too, and the library opens the menu itself
+            // on right button up while MenuActivation matches, so the app turns that
+            // activation off on version 4 icons. The messages are posted only when it
+            // is off: with the library's own activation on, the right button up would
+            // open the real menu, which blocks until it is dismissed.
+            ScreenshotSweep.Log($"Tray icon version {tray.TrayIcon.Version}, menu activation {tray.MenuActivation}.");
+            if (tray.TrayIcon.Version == IconVersion.Vista)
+            {
+                if (tray.MenuActivation != PopupActivationMode.None)
+                {
+                    audit.Add("tray", "A mouse right click on the tray icon asks for the menu twice.");
+                }
+                else
+                {
+                    SkipTrayMenu = true;
+                    TrayMenuRequestedAt = null;
+                    TrayMenuRequestCount = 0;
+                    PostMessage(tray.TrayIcon.WindowHandle, MessageWindow.CallbackMessageId, packed, TrayRightButtonUpMessage);
+                    PostMessage(tray.TrayIcon.WindowHandle, MessageWindow.CallbackMessageId, packed, TrayContextMenuMessage);
+                    for (var attempt = 0; attempt < 40 && TrayMenuRequestCount < 1; attempt++)
+                        await Task.Delay(50);
+                    await Task.Delay(250);
+                    SkipTrayMenu = false;
+                    if (TrayMenuRequestCount != 1)
+                        audit.Add("tray", "A mouse right click did not ask for the tray menu exactly once.");
+                    else if (TrayMenuRequestedAt is not { } clickedAt)
+                        audit.Add("tray", "The mouse right click did not ask for the menu at the icon.");
+                    else if (clickedAt.X != used.X || clickedAt.Y != used.Y)
+                        audit.Add("tray", "The mouse right click did not ask for the menu at the icon.");
+                }
+            }
         }
+
+        // Reopening the flyout must not activate it off screen. The load step that
+        // measures the content runs only until the content has loaded once, and it
+        // shows the window without activating it.
+        var offScreenActivations = 0;
+        flyout.Activated += (_, args) =>
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated) return;
+            var at = flyout.AppWindow.Position;
+            if (at.X == TrayOffScreen.X && at.Y == TrayOffScreen.Y) offScreenActivations++;
+        };
+        flyout.AppWindow.Hide();
+        await Task.Delay(700);
+        _tray?.LeftClickCommand?.Execute(null);
+        for (var attempt = 0; attempt < 40 && _trayFlyout is not { AppWindow.IsVisible: true }; attempt++)
+            await Task.Delay(50);
+        await Task.Delay(250);
+        ScreenshotSweep.Log($"Reopening Up Next activated it off screen {offScreenActivations} time(s).");
+        if (offScreenActivations > 0)
+            audit.Add("tray", "Opening the Up Next window activated it off screen.");
+        flyout.AppWindow.Hide();
 
         // A click that takes focus from the open flyout must close it, not reopen it.
         await Task.Delay(700);

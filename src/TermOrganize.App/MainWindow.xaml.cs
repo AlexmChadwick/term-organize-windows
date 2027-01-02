@@ -35,6 +35,8 @@ public sealed partial class MainWindow : Window
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
     private bool _upNextAlertPending;
+    // Set by the UI sweep only: an unseen seat alert expires after this long.
+    internal TimeSpan UpNextAlertExpiry = TimeSpan.FromMinutes(30);
     private TaskbarIcon? _tray;
     internal Microsoft.UI.System.ThemeSettings WindowTheme { get; }
 

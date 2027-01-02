@@ -164,7 +164,7 @@ public sealed partial class MainWindow
             // without activating it, and hide it again. The window is sized and
             // placed below while it is hidden.
             window.AppWindow.Move(TrayOffScreen);
-            window.AppWindow.Show();
+            window.AppWindow.Show(false);
             content.UpdateLayout();
             window.AppWindow.Hide();
         }

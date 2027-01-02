@@ -14,6 +14,7 @@ using Windows.Foundation;
 using Windows.Graphics;
 using Windows.System;
 using Windows.UI;
+using KeyboardEvent = H.NotifyIcon.Core.KeyboardEvent;
 
 namespace TermOrganize;
 
@@ -23,8 +24,11 @@ public sealed partial class MainWindow
     // The shell sends these as lParam of the icon's callback message.
     private const int TrayKeySelectMessage = 0x401; // NIN_SELECT | NINF_KEY
     private const int TrayContextMenuMessage = 0x7B; // WM_CONTEXTMENU
+    private static readonly TimeSpan TrayFocusLostClickWindow = TimeSpan.FromMilliseconds(500);
+    private static readonly PointInt32 TrayOffScreen = new(-32000, -32000);
     private Window? _trayFlyout;
     private Button? _trayOpen;
+    private DateTime _trayFlyoutFocusLostAt = DateTime.MinValue;
     // Set by the UI sweep only: the native tray menu blocks until it is dismissed,
     // so the sweep checks the keyboard context menu routing with the menu call skipped.
     internal bool SkipTrayMenu;
@@ -53,6 +57,10 @@ public sealed partial class MainWindow
         };
         // The icon is outside the visual tree, so Loaded never creates it.
         tray.ForceCreate(enablesEfficiencyMode: false);
+        // The pinned library generates no TrayKeyboard* events (they need WinRtEvents),
+        // so listen on its message window itself.
+        tray.TrayIcon.MessageWindow.KeyboardEventReceived += (_, args) =>
+            DispatcherQueue.TryEnqueue(() => TrayKeyboard(args.KeyboardEvent, new PointInt32(args.Point.X, args.Point.Y)));
         return tray;
 
         // The library's native menu runs an item's Command and never raises Click.
@@ -96,7 +104,11 @@ public sealed partial class MainWindow
         border.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         window.Activated += (_, args) =>
         {
-            if (args.WindowActivationState == WindowActivationState.Deactivated) window.AppWindow.Hide();
+            if (args.WindowActivationState != WindowActivationState.Deactivated) return;
+            // Remember a focus-loss hide so the tray click that caused it closes the
+            // flyout instead of reopening it.
+            if (window.AppWindow.IsVisible) _trayFlyoutFocusLostAt = DateTime.UtcNow;
+            window.AppWindow.Hide();
         };
         window.AppWindow.Closing += (_, args) =>
         {
@@ -109,26 +121,85 @@ public sealed partial class MainWindow
 
     private void ShowTrayFlyout()
     {
+        // The click that takes focus from the open flyout hides it and then runs this
+        // command. Treat that click as the closing click instead of showing it again.
+        if (DateTime.UtcNow - _trayFlyoutFocusLostAt < TrayFocusLostClickWindow)
+        {
+            _trayFlyoutFocusLostAt = DateTime.MinValue;
+            return;
+        }
+        OpenTrayFlyout(null);
+    }
+
+    private void OpenTrayFlyout(PointInt32? anchor)
+    {
         var window = _trayFlyout ??= BuildTrayFlyout();
         var content = (FrameworkElement)window.Content;
         content.RequestedTheme = Root.RequestedTheme;
         RefreshUpNext();
-        GetCursorPos(out var pointer);
-        // Move first, so the scale below belongs to the monitor under the pointer.
-        window.AppWindow.Move(new PointInt32(pointer.X, pointer.Y));
-        window.AppWindow.Show();
-        content.UpdateLayout();
+        var at = anchor ?? CursorPosition();
+        var visible = window.AppWindow.IsVisible;
+        if (!visible)
+        {
+            // The first measure needs a loaded tree, so load it off screen and hide
+            // it again. The window is sized and placed below while it is hidden.
+            window.AppWindow.Move(TrayOffScreen);
+            window.AppWindow.Show();
+            content.UpdateLayout();
+            window.AppWindow.Hide();
+        }
         content.Measure(new Size(TrayFlyoutWidth, double.PositiveInfinity));
         var handle = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        // A hidden window still reports the DPI of the monitor under its position, so
+        // move it to the anchor first and read the scale there. A visible window keeps
+        // its own monitor's scale and moves straight to the final rectangle.
+        if (!visible) window.AppWindow.Move(at);
         var scale = GetDpiForWindow(handle) / 96.0;
         var width = (int)Math.Ceiling(TrayFlyoutWidth * scale);
         var height = (int)Math.Ceiling(content.DesiredSize.Height * scale);
-        var area = DisplayArea.GetFromPoint(new PointInt32(pointer.X, pointer.Y), DisplayAreaFallback.Nearest).WorkArea;
-        var (x, y) = TrayPlacement.Near(pointer.X, pointer.Y, width, height, area.X, area.Y, area.Width, area.Height);
+        var area = DisplayArea.GetFromPoint(at, DisplayAreaFallback.Nearest).WorkArea;
+        var (x, y) = TrayPlacement.Near(at.X, at.Y, width, height, area.X, area.Y, area.Width, area.Height);
         window.AppWindow.MoveAndResize(new RectInt32(x, y, width, height));
+        if (!visible) window.AppWindow.Show();
         window.Activate();
         SetForegroundWindow(handle);
         _trayOpen?.Focus(FocusState.Programmatic);
+        // An alert the flyout now shows has been seen; a refresh may replace it.
+        _upNextAlertPending = false;
+        _trayFlyoutFocusLostAt = DateTime.MinValue;
+    }
+
+    private PointInt32 CursorPosition()
+    {
+        GetCursorPos(out var pointer);
+        return new PointInt32(pointer.X, pointer.Y);
+    }
+
+    // Runs on the UI thread, from the library's keyboard event or the UI sweep.
+    // Select also fires for mouse selection, so only KeySelect and ContextMenu are handled.
+    internal void TrayKeyboard(KeyboardEvent keyEvent, PointInt32 at)
+    {
+        switch (keyEvent)
+        {
+            case KeyboardEvent.KeySelect:
+                OpenTrayFlyout(at);
+                break;
+            case KeyboardEvent.ContextMenu:
+                ShowTrayMenu(at);
+                break;
+        }
+    }
+
+    private void ShowTrayMenu(PointInt32 at)
+    {
+        // The native menu blocks the UI thread until it is dismissed, so the sweep
+        // checks the keyboard context menu routing with the menu call skipped.
+        if (SkipTrayMenu)
+        {
+            TrayMenuRequestedAt = at;
+            return;
+        }
+        _tray?.ShowContextMenu(new System.Drawing.Point(at.X, at.Y));
     }
 
     private void DisposeTray()
@@ -165,8 +236,18 @@ public sealed partial class MainWindow
         return border;
     }
 
-    internal static bool TrayFlyoutClips(Border border, SizeInt32 windowSize, double scale) =>
-        windowSize.Width < border.ActualWidth * scale - 1 || windowSize.Height < border.DesiredSize.Height * scale - 1;
+    // DesiredSize after a layout is clamped to the window, so it cannot detect
+    // clipping. Measure the child again at the inner width with unlimited height
+    // and add the border's padding and thickness.
+    internal static bool TrayFlyoutClips(Border border, SizeInt32 windowSize, double scale)
+    {
+        var inner = TrayFlyoutWidth - border.Padding.Left - border.Padding.Right
+            - border.BorderThickness.Left - border.BorderThickness.Right;
+        border.Child.Measure(new Size(inner, double.PositiveInfinity));
+        var needed = border.Child.DesiredSize.Height + border.Padding.Top + border.Padding.Bottom
+            + border.BorderThickness.Top + border.BorderThickness.Bottom;
+        return windowSize.Width < border.ActualWidth * scale - 1 || windowSize.Height < needed * scale - 1;
+    }
 
     private sealed class TrayCommand(Action run) : ICommand
     {

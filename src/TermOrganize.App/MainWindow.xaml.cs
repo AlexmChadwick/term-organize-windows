@@ -34,6 +34,7 @@ public sealed partial class MainWindow : Window
     private int _shownDataRevision;
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
+    private bool _upNextAlertPending;
     private TaskbarIcon? _tray;
     internal Microsoft.UI.System.ThemeSettings WindowTheme { get; }
 
@@ -165,7 +166,12 @@ public sealed partial class MainWindow : Window
         Show(tag);
     }
 
-    public void SetUpNext(string text) => _upNext.Text = text;
+    public void SetUpNext(string text)
+    {
+        _upNext.Text = text;
+        // Keep the alert until the flyout has shown it; a refresh must not replace it first.
+        _upNextAlertPending = _trayFlyout is not { AppWindow.IsVisible: true };
+    }
 
     public void SetStatus(string text) =>
         Disclaimer.Text = string.IsNullOrWhiteSpace(text)
@@ -994,8 +1000,8 @@ public sealed partial class MainWindow : Window
 
     public void RefreshUpNext()
     {
+        if (_upNextAlertPending) return;
         var session = App.Session;
-        var line = UpNextLines.Current(session.Store, session.Index, TermCalendar.Now());
-        _upNext.Text = line == "Nothing else today." ? "Nothing else today. The tray flyout is Up Next." : line;
+        _upNext.Text = UpNextLines.Current(session.Store, session.Index, TermCalendar.Now());
     }
 }

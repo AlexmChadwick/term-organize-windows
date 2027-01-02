@@ -57,11 +57,15 @@ internal sealed class SortableTable : UserControl
     private readonly TextBlock _empty = new()
     {
         Text = "Nothing to show.",
-        Opacity = 0.7,
         Margin = new Thickness(8),
         Visibility = Visibility.Collapsed,
     };
-    private readonly Grid _header = new() { Height = 36 };
+    private readonly Grid _header = new() { MinHeight = 36 };
+    // Header buttons share these brushes, so a color change repaints them without rebuilding.
+    private readonly SolidColorBrush _headerText = new();
+    private readonly SolidColorBrush _headerFill = new(Color.FromArgb(0, 0, 0, 0));
+    private readonly SolidColorBrush _hoverText = new();
+    private readonly SolidColorBrush _hoverFill = new();
     private IReadOnlyList<Column> _columns = [];
     private List<Row> _rows = [];
     private int _sortColumn = -1;
@@ -75,6 +79,7 @@ internal sealed class SortableTable : UserControl
 
     public SortableTable()
     {
+        Chrome.Muted(_empty);
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -106,14 +111,7 @@ internal sealed class SortableTable : UserControl
         };
         _list.Loaded += (_, _) => AttachBodyScroll();
         Chrome.ClipToBounds(this);
-        ActualThemeChanged += (_, _) =>
-        {
-            if (_columns.Count > 0)
-            {
-                PaintHeader();
-                PaintRows();
-            }
-        };
+        Chrome.FollowColors(this, PaintHeaderColors);
         MinHeight = 120;
     }
 
@@ -257,27 +255,33 @@ internal sealed class SortableTable : UserControl
         return text;
     }
 
-    private Brush Themed(string key, Color fallback)
+    private void PaintHeaderColors(ContrastScheme? scheme)
+    {
+        var dark = ActualTheme == ElementTheme.Dark;
+        _headerText.Color = scheme?.WindowText ?? ThemedColor("TextFillColorPrimaryBrush",
+            dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 27, 27, 27));
+        _hoverText.Color = scheme?.HighlightText ?? _headerText.Color;
+        _hoverFill.Color = scheme?.Highlight ?? ThemedColor("SubtleFillColorSecondaryBrush",
+            Color.FromArgb(24, 128, 128, 128));
+    }
+
+    private Color ThemedColor(string key, Color fallback)
     {
         var theme = ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
-        return Chrome.ThemedBrush(theme, key, fallback);
+        return Chrome.ThemedBrush(theme, key, fallback) is SolidColorBrush brush ? brush.Color : fallback;
     }
 
     private void QuietButton(Button button)
     {
-        var theme = ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
-        var bg = Themed("SubtleFillColorTransparentBrush", Color.FromArgb(0, 0, 0, 0));
-        var hover = Themed("SubtleFillColorSecondaryBrush", Color.FromArgb(24, 128, 128, 128));
-        var fg = Chrome.ThemedBrush(theme, "TextFillColorPrimaryBrush",
-            theme == ElementTheme.Dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 27, 27, 27));
-        button.Background = bg;
-        button.Foreground = fg;
-        button.Resources["ButtonBackground"] = bg;
-        button.Resources["ButtonBackgroundPointerOver"] = hover;
-        button.Resources["ButtonBackgroundPressed"] = hover;
-        button.Resources["ButtonForeground"] = fg;
-        button.Resources["ButtonForegroundPointerOver"] = fg;
-        button.Resources["ButtonBorderBrush"] = bg;
-        button.Resources["ButtonBorderBrushPointerOver"] = hover;
+        button.Background = _headerFill;
+        button.Foreground = _headerText;
+        button.Resources["ButtonBackground"] = _headerFill;
+        button.Resources["ButtonBackgroundPointerOver"] = _hoverFill;
+        button.Resources["ButtonBackgroundPressed"] = _hoverFill;
+        button.Resources["ButtonForeground"] = _headerText;
+        button.Resources["ButtonForegroundPointerOver"] = _hoverText;
+        button.Resources["ButtonForegroundPressed"] = _hoverText;
+        button.Resources["ButtonBorderBrush"] = _headerFill;
+        button.Resources["ButtonBorderBrushPointerOver"] = _hoverFill;
     }
 }

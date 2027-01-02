@@ -49,13 +49,13 @@ public sealed class SettingsPage : UserControl
             SavePrefs(p => p.PreferredCampus = chosen is null or "None" ? null : chosen);
         };
         panel.Children.Add(campus);
-        panel.Children.Add(Chrome.Body("Searches and free rooms start with this campus. Clear it to see every campus."));
+        panel.Children.Add(Chrome.Note("Searches and free rooms start with this campus. Clear it to see every campus."));
 
         var auto = new CheckBox { Content = "Auto-refresh seats", IsChecked = prefs.AutoRefreshSeats };
         auto.Checked += (_, _) => SaveSeat(p => p.AutoRefreshSeats = true);
         auto.Unchecked += (_, _) => SaveSeat(p => p.AutoRefreshSeats = false);
         panel.Children.Add(auto);
-        panel.Children.Add(Chrome.Body("Opening a course fetches live seat counts from Northeastern."));
+        panel.Children.Add(Chrome.Note("Opening a course fetches live seat counts from Northeastern."));
 
         panel.Children.Add(Chrome.Section("Calendar"));
         var weekends = new CheckBox { Content = "Show weekends on the calendar", IsChecked = prefs.ShowWeekends };
@@ -82,7 +82,7 @@ public sealed class SettingsPage : UserControl
         panel.Children.Add(end);
 
         panel.Children.Add(Chrome.Section("Seat alerts"));
-        panel.Children.Add(Chrome.Body("You\u2019re notified on this PC when a seat or waitlist spot opens in a section you watch. No account or phone number is involved."));
+        panel.Children.Add(Chrome.Note("You\u2019re notified on this PC when a seat or waitlist spot opens in a section you watch. No account or phone number is involved."));
         var background = new CheckBox { Content = "Check for open seats automatically", IsChecked = prefs.BackgroundRefreshEnabled };
         background.Checked += (_, _) => SaveSeat(p => p.BackgroundRefreshEnabled = true);
         background.Unchecked += (_, _) => SaveSeat(p => p.BackgroundRefreshEnabled = false);
@@ -119,7 +119,7 @@ public sealed class SettingsPage : UserControl
         };
         panel.Children.Add(now);
         panel.Children.Add(test);
-        panel.Children.Add(Chrome.Body("Checks run while Term Organize is open, including from the tray. With automatic checking on, a scheduled task keeps checking after Exit. Packaged installs also register a Windows timer task. Those background checks run at least every 15 minutes. Toasts that couldn\u2019t be shown appear the next time you open the app."));
+        panel.Children.Add(Chrome.Note("Checks run while Term Organize is open, including from the tray. With automatic checking on, a scheduled task keeps checking after Exit. Packaged installs also register a Windows timer task. Those background checks run at least every 15 minutes. Toasts that couldn\u2019t be shown appear the next time you open the app."));
 
         panel.Children.Add(Chrome.Section("Your data"));
         var buttons = new WrapLayout { Spacing = 8 };

@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using TermOrganize.Core;
 using Windows.Foundation;
+using Windows.System;
 using Windows.UI;
 
 namespace TermOrganize;
@@ -34,6 +37,25 @@ internal sealed class PaneSplit : Grid
             Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
+            IsTabStop = true,
+            UseSystemFocusVisuals = true,
+        };
+        // The divider also moves from the keyboard, so resizing is not drag-only.
+        AutomationProperties.SetAutomationId(_thumb, "a11y-pane-splitter");
+        AutomationProperties.SetName(_thumb, ShellSpeech.SplitterName);
+        AutomationProperties.SetHelpText(_thumb, ShellSpeech.SplitterHelp);
+        _thumb.KeyDown += (_, args) =>
+        {
+            var delta = args.Key switch
+            {
+                VirtualKey.Left => -16.0,
+                VirtualKey.Right => 16.0,
+                _ => 0.0,
+            };
+            if (delta == 0) return;
+            var next = Math.Clamp(_left.ActualWidth + delta, _left.MinWidth, _left.MaxWidth);
+            _left.Width = new GridLength(next);
+            args.Handled = true;
         };
         _thumb.DragDelta += (_, args) =>
         {

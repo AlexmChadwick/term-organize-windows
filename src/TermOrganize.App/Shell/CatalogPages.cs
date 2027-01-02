@@ -81,12 +81,13 @@ public sealed class ProfessorsPage : UserControl
     private readonly AppSession _session;
     private readonly TextBox _query = new() { PlaceholderText = "Search professors" };
     private readonly SortableTable _table = new();
-    private readonly TextBlock _count = new() { Opacity = 0.75 };
+    private readonly TextBlock _count = new();
     private List<ProfessorDirectoryEntry> _entries = [];
 
     public ProfessorsPage(AppSession session)
     {
         _session = session;
+        Chrome.Muted(_count);
         var root = new Grid { Padding = Chrome.PagePadding, RowSpacing = 8 };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });

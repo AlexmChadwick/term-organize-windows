@@ -44,6 +44,14 @@ Bundled catalogs are Fall 2026 (`term-202710`, gzip and the Mac LZFSE `.catalog`
 
 Ctrl+1 through Ctrl+8 switch the sidebar, in the order listed above. Ctrl+N new schedule, Ctrl+Shift+N new degree plan, Ctrl+O import a degree-audit PDF, Ctrl+E export, Ctrl+P print, Ctrl+R reload the term, Ctrl+, settings, Alt+Ctrl+0 show or hide the sidebar.
 
+Free Rooms uses buttons for room rows and day-view classes. Use Tab to move between controls and Enter to select a room or open a course. Use the left and right arrow keys on a focused pane divider to resize the panes. Reordering courses inside a degree plan is still drag only.
+
+## Accessibility
+
+The shell uses Windows scheme colors in high contrast. Standard WinUI controls follow the Windows text size setting by default. Calendar blocks, room tracks and hour labels keep fixed text sizes to fit their canvas positions.
+
+Live Narrator speech, physical keyboard traversal, Windows contrast scheme rendering and large text layout still need manual checks.
+
 ## Build, test, and run
 
 You need the [.NET 9 SDK](https://dotnet.microsoft.com/download/dotnet/9.0).
@@ -87,7 +95,7 @@ Run `artifacts\unpackaged\TermOrganize.App.exe`. An unpackaged launch registers 
 
 No release has been published yet.
 
-On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check and the core tests, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search. It does not run the MCP tests, so run those locally. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
+On branch pushes and pull requests, `.github/workflows/windows.yml` runs the dash check, the Core tests (excluding `LiveBanner`) and the MCP tests, uploads the x64 MSIX and portable zip in the `term-organize-windows` artifact, captures UI screenshots, and runs the app self-test against live class search. For the portable build, extract `TermOrganize-win-x64.zip` and run `TermOrganize.App.exe`. CI signs the MSIX with a generated self-signed certificate. The artifact does not include a separate certificate to install. To sideload the CI MSIX, Windows must allow sideloading and trust that run's signing certificate.
 
 On `v*` tag pushes, `.github/workflows/release.yml` creates a draft release. Verify the files you receive against the SHA-256 hashes in `SHA256SUMS`. The draft zip is unsigned. The `TermOrganize.App.exe` inside it is signed with the test certificate. Extract the zip and run the executable. Windows SmartScreen may warn when you run it.
 

@@ -198,6 +198,7 @@ internal static class ScreenshotSweep
     public static async Task CaptureAsync(MainWindow window)
     {
         System.IO.Directory.CreateDirectory(Directory);
+        var audit = new AccessibilityAudit();
         Log($"capture directory {Directory}");
         var root = (FrameworkElement)window.Content;
         var laidOut = DateTime.UtcNow.AddSeconds(20);
@@ -221,7 +222,7 @@ internal static class ScreenshotSweep
                 window.ApplyCaptureTheme(theme.Theme);
                 await Task.Delay(150);
                 foreach (var page in Pages)
-                    await Shot(window, root, theme.Name, size.Name, page);
+                    await Shot(audit, window, root, theme.Name, size.Name, page);
             }
         }
         foreach (var size in Sizes)
@@ -233,21 +234,35 @@ internal static class ScreenshotSweep
                 window.ApplyCaptureTheme(theme.Theme);
                 await Task.Delay(150);
                 foreach (var state in States)
-                    await Shot(window, root, theme.Name, size.Name, state);
+                    await Shot(audit, window, root, theme.Name, size.Name, state);
             }
         }
         window.HideCaptureOverlay();
+        window.CheckContrastPairs();
+        await window.CheckTrayPopupColors(audit);
+        await window.CheckWelcomeNote(audit);
+        await window.CheckTrayIcon(audit);
+        audit.Flush(Directory);
         Log("capture finished");
     }
 
-    private static async Task Shot(MainWindow window, FrameworkElement root, string theme, string size, string page)
+    private static async Task Shot(AccessibilityAudit audit, MainWindow window, FrameworkElement root, string theme, string size, string page)
     {
         Log($"page {theme} {size} {page}");
         window.PrepareCapture(page);
         root.UpdateLayout();
         await Task.Delay(120);
+        var context = $"{theme} {size} {page}";
+        audit.Run(root, page, context);
         var path = Path.Combine(Directory, $"{theme}-{size}-{page}.png");
         await SaveAsync(root, path);
+        if (size == "1440x900" && theme == "light")
+        {
+            if (page == "rooms") await window.CheckRoomsAsync(audit);
+            if (page == "schedules") window.CheckScheduleColors(audit);
+            if (page == "professors") window.CheckTableHeaderColors(audit);
+            if (page == "settings") window.CheckSettingsNotes(audit);
+        }
     }
 
     private static async Task SaveAsync(UIElement element, string path)

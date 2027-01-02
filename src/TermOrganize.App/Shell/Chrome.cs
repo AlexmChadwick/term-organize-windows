@@ -7,8 +7,32 @@ using Microsoft.UI.Xaml.Media;
 using TermOrganize.Core;
 using Windows.Foundation;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
+
+/// <summary>Read the active scheme once per repaint, including changes between two contrast schemes.</summary>
+internal sealed record ContrastScheme(Color ButtonFace, Color ButtonText, Color Highlight, Color HighlightText,
+    Color Window, Color WindowText, Color GrayText)
+{
+    public static ContrastScheme? Current
+    {
+        get
+        {
+            if (!Chrome.HighContrast) return null;
+            var black = Color.FromArgb(255, 0, 0, 0);
+            var white = Color.FromArgb(255, 255, 255, 255);
+            return new(
+                Chrome.SystemColor(UIElementType.ButtonFace, black),
+                Chrome.SystemColor(UIElementType.ButtonText, white),
+                Chrome.SystemColor(UIElementType.Highlight, white),
+                Chrome.SystemColor(UIElementType.HighlightText, black),
+                Chrome.SystemColor(UIElementType.Window, black),
+                Chrome.SystemColor(UIElementType.WindowText, white),
+                Chrome.SystemColor(UIElementType.GrayText, white));
+        }
+    }
+}
 
 internal static class Chrome
 {
@@ -39,7 +63,8 @@ internal static class Chrome
             SmallChange = 1,
             LargeChange = 1,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-            Width = 180,
+            MinWidth = 180,
+            IsTextScaleFactorEnabled = true,
         };
     }
 
@@ -52,6 +77,7 @@ internal static class Chrome
             TextWrapping = TextWrapping.WrapWholeWords,
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 3,
+            IsTextScaleFactorEnabled = true,
         };
         ToolTipService.SetToolTip(block, text);
         return block;
@@ -68,6 +94,7 @@ internal static class Chrome
             TextTrimming = TextTrimming.CharacterEllipsis,
             MaxLines = 2,
             Margin = new Thickness(0, 16, 0, 4),
+            IsTextScaleFactorEnabled = true,
         };
         ToolTipService.SetToolTip(block, text);
         return block;
@@ -77,17 +104,78 @@ internal static class Chrome
     {
         Text = text,
         TextWrapping = wrap ? TextWrapping.Wrap : TextWrapping.NoWrap,
-        Opacity = 0.85,
+        IsTextScaleFactorEnabled = true,
     };
 
-    /// <summary>Secondary note. Lighter than body text so it stays readable on light and dark fills.</summary>
-    public static TextBlock Caption(string text) => new()
+    /// <summary>Explanatory text at body size in the secondary color.</summary>
+    public static TextBlock Note(string text)
     {
-        Text = text,
-        TextWrapping = TextWrapping.Wrap,
-        Opacity = 0.65,
-        FontSize = 12,
-    };
+        var block = Body(text);
+        Muted(block);
+        return block;
+    }
+
+    /// <summary>
+    /// Secondary note. It uses the theme's secondary text brush instead of an opacity, because
+    /// high contrast replaces brush colors but cannot repair text dimmed with opacity.
+    /// </summary>
+    public static TextBlock Caption(string text)
+    {
+        var block = new TextBlock
+        {
+            Text = text,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 12,
+            IsTextScaleFactorEnabled = true,
+        };
+        Muted(block);
+        return block;
+    }
+
+    private static event Action<ContrastScheme?>? SchemeChanged;
+
+    public static void NotifySchemeChanged(ContrastScheme? scheme) => SchemeChanged?.Invoke(scheme);
+
+    // System colors can change without a theme change. Subscribe only while the view
+    // is attached so navigating away releases the page and its controls.
+    public static void FollowColors(FrameworkElement element, Action<ContrastScheme?> paint)
+    {
+        element.Loaded += (_, _) =>
+        {
+            SchemeChanged += paint;
+            paint(ContrastScheme.Current);
+        };
+        element.Unloaded += (_, _) => SchemeChanged -= paint;
+        element.ActualThemeChanged += (_, _) =>
+        {
+            if (element.IsLoaded) paint(ContrastScheme.Current);
+        };
+    }
+
+    /// <summary>Secondary text color that follows the theme, including high contrast.</summary>
+    public static void Muted(TextBlock block) => PaintForeground(block, "TextFillColorSecondaryBrush", ContrastRole.TextSecondary);
+
+    /// <summary>Disabled text color that follows the theme, including high contrast.</summary>
+    public static void Disabled(TextBlock block) => PaintForeground(block, "TextFillColorDisabledBrush", ContrastRole.TextDisabled);
+
+    private static void PaintForeground(TextBlock block, string key, ContrastRole role)
+    {
+        FollowColors(block, scheme =>
+        {
+            var dark = block.ActualTheme == ElementTheme.Dark;
+            block.Foreground = scheme is null
+                ? ThemedBrush(block.ActualTheme, key, ToColor(ContrastPolicy.Fallback(role, dark, false)))
+                : new SolidColorBrush(role == ContrastRole.TextDisabled ? scheme.GrayText : scheme.WindowText);
+        });
+    }
+
+    /// <summary>High contrast drops the status tint. The words carry the meaning.</summary>
+    public static void StatusTint(TextBlock block, string tint) =>
+        FollowColors(block, scheme => block.Foreground = StatusBrush(block.ActualTheme, tint, scheme));
+
+    public static SolidColorBrush StatusBrush(ElementTheme theme, string tint, ContrastScheme? scheme) =>
+        new(scheme?.WindowText ?? ToColor(ContrastPolicy.Fallback(
+            ContrastPolicy.StatusRole(tint), theme == ElementTheme.Dark, highContrast: false)));
 
     /// <summary>
     /// A fixed-height scroller. An unconstrained ScrollViewer grows with its content, so a dialog
@@ -197,16 +285,20 @@ internal static class Chrome
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
         };
-        void Paint()
+        FollowColors(border, scheme =>
         {
+            if (scheme is not null)
+            {
+                border.Background = new SolidColorBrush(scheme.Window);
+                border.BorderBrush = new SolidColorBrush(scheme.WindowText);
+                return;
+            }
             var theme = border.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
             border.Background = ThemedBrush(theme, "CardBackgroundFillColorDefaultBrush",
                 theme == ElementTheme.Dark ? Color.FromArgb(255, 45, 45, 45) : Color.FromArgb(255, 255, 255, 255));
             border.BorderBrush = ThemedBrush(theme, "CardStrokeColorDefaultBrush",
                 theme == ElementTheme.Dark ? Color.FromArgb(255, 70, 70, 70) : Color.FromArgb(255, 220, 220, 220));
-        }
-        border.ActualThemeChanged += (_, _) => Paint();
-        border.Loaded += (_, _) => Paint();
+        });
         return border;
     }
 
@@ -227,9 +319,83 @@ internal static class Chrome
         host.Children.Add(panel);
     }
 
+    /// <summary>Whether Windows high contrast is on. Hardcoded colors must not override the scheme.</summary>
+    public static bool HighContrast
+    {
+        get
+        {
+            try { return App.Window?.WindowTheme.HighContrast ?? new AccessibilitySettings().HighContrast; }
+            catch (Exception) { return false; }
+        }
+    }
+
+    /// <summary>A Windows scheme color, with a fallback for when the settings API is unavailable.</summary>
+    public static Color SystemColor(UIElementType type, Color fallback)
+    {
+        try { return new UISettings().UIElementColor(type); }
+        catch (Exception) { return fallback; }
+    }
+
+    /// <summary>The scheme color that plays a role in high contrast, with the policy fallback behind it.</summary>
+    public static Color SystemColor(ContrastRole role, bool dark)
+    {
+        var fallback = ToColor(ContrastPolicy.Fallback(role, dark, highContrast: true));
+        return role switch
+        {
+            ContrastRole.Transparent => Color.FromArgb(0, 0, 0, 0),
+            ContrastRole.PageBackground => SystemColor(UIElementType.Window, fallback),
+            ContrastRole.CardBackground => SystemColor(UIElementType.ButtonFace, fallback),
+            ContrastRole.CardStroke => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.ControlFill => SystemColor(UIElementType.ButtonFace, fallback),
+            ContrastRole.ControlHover => SystemColor(UIElementType.ButtonFace, fallback),
+            ContrastRole.TextPrimary => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.TextSecondary => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.TextDisabled => SystemColor(UIElementType.GrayText, fallback),
+            ContrastRole.Stroke => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.StatusGood => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.StatusWarn => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.StatusBad => SystemColor(UIElementType.WindowText, fallback),
+            ContrastRole.NowLine => SystemColor(UIElementType.Highlight, fallback),
+            ContrastRole.GridLine => SystemColor(UIElementType.GrayText, fallback),
+            _ => fallback,
+        };
+    }
+
+    public static Color ToColor(Rgb rgb) => Color.FromArgb(255, rgb.R, rgb.G, rgb.B);
+
+    public static Color ToColor(Rgba rgba) => Color.FromArgb(rgba.Alpha, rgba.Color.R, rgba.Color.G, rgba.Color.B);
+
+    public static Color NowLine(ElementTheme theme, ContrastScheme? scheme) =>
+        scheme?.Highlight ?? ToColor(ContrastPolicy.NowLine(theme == ElementTheme.Dark, highContrast: false));
+
     public static Brush ThemedBrush(ElementTheme theme, string key, Color fallback)
     {
-        var name = theme == ElementTheme.Dark ? "Dark" : "Light";
+        var dark = theme == ElementTheme.Dark;
+        if (HighContrast)
+        {
+            // The Light and Dark dictionaries hold normal colors, so high contrast resolves first.
+            try
+            {
+                if (Application.Current is not null)
+                {
+                    if (TryTheme(Application.Current.Resources, "HighContrast", key, out var brush))
+                        return Clone(brush);
+                    foreach (var dictionary in Application.Current.Resources.MergedDictionaries)
+                    {
+                        if (TryTheme(dictionary, "HighContrast", key, out brush))
+                            return Clone(brush);
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // A missing theme dictionary still has the scheme color.
+            }
+            if (ContrastPolicy.RoleForThemeKey(key) is { } role)
+                return new SolidColorBrush(SystemColor(role, dark));
+            return new SolidColorBrush(fallback);
+        }
+        var name = dark ? "Dark" : "Light";
         try
         {
             if (Application.Current is not null)

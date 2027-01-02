@@ -134,7 +134,7 @@ public sealed class SchedulesPage : UserControl
         var full = _hideFull = new CheckBox { Content = "Hide full sections" };
         var honors = _includeHonors = new CheckBox { Content = "Include honors" };
         var online = _includeOnline = new CheckBox { Content = "Include online" };
-        var seats = _minSeats = new NumberBox { Header = "Min seats", Minimum = 0, Maximum = 50, Width = 100, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
+        var seats = _minSeats = new NumberBox { Header = "Min seats", Minimum = 0, Maximum = 50, MinWidth = 100, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline };
         var campus = _campus = new ComboBox { Header = "Campus", MinWidth = 140 };
         campus.Items.Add("Any campus");
         foreach (var name in _session.Index?.CampusNames ?? []) campus.Items.Add(name);

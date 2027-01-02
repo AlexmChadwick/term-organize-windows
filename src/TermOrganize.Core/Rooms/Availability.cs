@@ -18,6 +18,14 @@ public static class RoomAvailability
     public const int FirstClassMinute = 7 * 60;
     public const int LastClassMinute = 22 * 60;
 
+    /// <summary>Hours between day bar labels for a track of the given width.</summary>
+    public static int AxisHourStep(double trackWidth)
+    {
+        const double labelSpacing = 28;
+        var pixelsPerHour = trackWidth * 60 / (LastClassMinute - FirstClassMinute);
+        return Math.Max(1, (int)Math.Ceiling(labelSpacing / pixelsPerHour));
+    }
+
     /// <summary>A point in a typical week.</summary>
     public readonly record struct Moment(int Weekday, int Minutes, DateOnly? Date)
     {

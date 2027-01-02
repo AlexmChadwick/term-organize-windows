@@ -13,6 +13,7 @@ using Windows.ApplicationModel.Activation;
 using Windows.Storage.Pickers;
 using Windows.System;
 using Windows.UI;
+using Windows.UI.ViewManagement;
 
 namespace TermOrganize;
 
@@ -33,7 +34,12 @@ public sealed partial class MainWindow : Window
     private int _shownDataRevision;
     private readonly string _themePath = Path.Combine(Path.GetDirectoryName(UserDataStore.DefaultPath())!, "theme.txt");
     private readonly TextBlock _upNext = new() { Text = "No class on the calendar yet.", TextWrapping = TextWrapping.Wrap };
+    private bool _upNextAlertPending;
+    private DateTime _upNextAlertAt = DateTime.MinValue;
+    // Set by the UI sweep only: an unseen seat alert expires after this long.
+    internal TimeSpan UpNextAlertExpiry = TimeSpan.FromMinutes(30);
     private TaskbarIcon? _tray;
+    internal Microsoft.UI.System.ThemeSettings WindowTheme { get; }
 
     public MainWindow()
     {
@@ -62,10 +68,26 @@ public sealed partial class MainWindow : Window
         // Only the title text is the drag region. The term box and theme button stay real controls.
         SetTitleBar(DragRegion);
         Root.SizeChanged += (_, _) => SyncChromeMetrics();
+        // A change between two contrast schemes need not change ActualTheme.
+        // Windows settings notifications can arrive off the UI thread.
+        var queue = DispatcherQueue;
+        var colors = new UISettings();
+        WindowTheme = Microsoft.UI.System.ThemeSettings.CreateForWindowId(AppWindow.Id);
+        void Repaint() => RefreshColors(ContrastScheme.Current);
+        void ColorsChanged(object sender, object args) => queue.TryEnqueue(Repaint);
+        Root.ActualThemeChanged += (_, _) => Repaint();
+        colors.ColorValuesChanged += ColorsChanged;
+        WindowTheme.Changed += ColorsChanged;
+        Closed += (_, _) =>
+        {
+            colors.ColorValuesChanged -= ColorsChanged;
+            WindowTheme.Changed -= ColorsChanged;
+        };
         Activated += (_, _) => SyncCaptionSpacer();
         AppWindow.Closing += (_, args) =>
         {
-            if (_exiting) return;
+            // Without a tray icon a hidden window could not be brought back.
+            if (_exiting || _tray is null) return;
             args.Cancel = true;
             AppWindow.Hide();
         };
@@ -147,7 +169,13 @@ public sealed partial class MainWindow : Window
         Show(tag);
     }
 
-    public void SetUpNext(string text) => _upNext.Text = text;
+    public void SetUpNext(string text)
+    {
+        _upNext.Text = text;
+        // Keep the alert until the flyout has shown it; a refresh must not replace it first.
+        _upNextAlertPending = _trayFlyout is not { AppWindow.IsVisible: true };
+        if (_upNextAlertPending) _upNextAlertAt = DateTime.UtcNow;
+    }
 
     public void SetStatus(string text) =>
         Disclaimer.Text = string.IsNullOrWhiteSpace(text)
@@ -297,7 +325,7 @@ public sealed partial class MainWindow : Window
         if (theme == ElementTheme.Default)
             theme = Root.ActualTheme == ElementTheme.Dark ? ElementTheme.Dark : ElementTheme.Light;
         // Brushes are assigned before the theme flip so the selected pill does not keep the previous theme.
-        PaintChrome(theme);
+        PaintChrome(theme, ContrastScheme.Current);
         void Apply(FrameworkElement element)
         {
             element.RequestedTheme = ElementTheme.Default;
@@ -320,7 +348,13 @@ public sealed partial class MainWindow : Window
         _suppressNav = false;
     }
 
-    private void PaintChrome(ElementTheme theme)
+    private void RefreshColors(ContrastScheme? scheme)
+    {
+        PaintChrome(Root.ActualTheme, scheme);
+        Chrome.NotifySchemeChanged(scheme);
+    }
+
+    internal void PaintChrome(ElementTheme theme, ContrastScheme? scheme)
     {
         var dark = theme == ElementTheme.Dark;
         var page = Chrome.ThemedBrush(theme, "SolidBackgroundFillColorBaseBrush",
@@ -335,9 +369,19 @@ public sealed partial class MainWindow : Window
             dark ? Color.FromArgb(255, 96, 96, 96) : Color.FromArgb(255, 200, 200, 200));
         var muted = Chrome.ThemedBrush(theme, "TextFillColorSecondaryBrush",
             dark ? Color.FromArgb(255, 200, 200, 200) : Color.FromArgb(255, 96, 96, 96));
+        if (scheme is not null)
+        {
+            page = new SolidColorBrush(scheme.Window);
+            fill = new SolidColorBrush(scheme.ButtonFace);
+            fg = new SolidColorBrush(scheme.ButtonText);
+            hover = new SolidColorBrush(scheme.Highlight);
+            stroke = muted = fg;
+        }
+        var hotText = scheme is null ? fg : new SolidColorBrush(scheme.HighlightText);
         // Mica shows through a transparent root. Screenshots and SKUs without Mica use the solid fill,
-        // because RenderTargetBitmap records a transparent Mica surface as black.
-        var showMica = _mica && !ScreenshotSweep.Enabled;
+        // because RenderTargetBitmap records a transparent Mica surface as black. High contrast also
+        // stays on the solid fill: Mica ignores the scheme colors.
+        var showMica = _mica && !ScreenshotSweep.Enabled && scheme is null;
         Root.Background = showMica ? new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)) : page;
         TitleBar.Background = page;
         Commands.Background = page;
@@ -348,74 +392,94 @@ public sealed partial class MainWindow : Window
         Nav.Resources["NavigationViewContentBackground"] = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0));
         Nav.Resources["NavigationViewBorderThickness"] = new Thickness(0);
         Nav.Resources["NavigationViewPaneContentGridMargin"] = new Thickness(0);
-        var ink = dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(0xE4, 0, 0, 0);
-        var pill = dark ? Color.FromArgb(0x2A, 255, 255, 255) : Color.FromArgb(0x1A, 0, 0, 0);
-        var hoverFill = dark ? Color.FromArgb(0x14, 255, 255, 255) : Color.FromArgb(0x0F, 0, 0, 0);
-        var pressedFill = dark ? Color.FromArgb(0x1F, 255, 255, 255) : Color.FromArgb(0x18, 0, 0, 0);
-        var selectedHover = dark ? Color.FromArgb(0x33, 255, 255, 255) : Color.FromArgb(0x26, 0, 0, 0);
+        Color ink, selectedInk, pill, hoverFill, pressedFill, selectedHover;
+        if (scheme is not null)
+        {
+            ink = scheme.ButtonText;
+            selectedInk = scheme.HighlightText;
+            pill = hoverFill = pressedFill = selectedHover = scheme.Highlight;
+        }
+        else
+        {
+            ink = dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(0xE4, 0, 0, 0);
+            selectedInk = ink;
+            pill = dark ? Color.FromArgb(0x2A, 255, 255, 255) : Color.FromArgb(0x1A, 0, 0, 0);
+            hoverFill = dark ? Color.FromArgb(0x14, 255, 255, 255) : Color.FromArgb(0x0F, 0, 0, 0);
+            pressedFill = dark ? Color.FromArgb(0x1F, 255, 255, 255) : Color.FromArgb(0x18, 0, 0, 0);
+            selectedHover = dark ? Color.FromArgb(0x33, 255, 255, 255) : Color.FromArgb(0x26, 0, 0, 0);
+        }
         void NavBrush(string key, Color color) => Nav.Resources[key] = new SolidColorBrush(color);
+        NavBrush("NavigationViewItemForeground", ink);
         foreach (var key in new[]
         {
-            "NavigationViewItemForeground",
             "NavigationViewItemForegroundPointerOver",
             "NavigationViewItemForegroundPressed",
             "NavigationViewItemForegroundSelected",
             "NavigationViewItemForegroundSelectedPointerOver",
             "NavigationViewItemForegroundSelectedPressed",
         })
-            NavBrush(key, ink);
-        NavBrush("NavigationViewItemBackground", Color.FromArgb(0, 0, 0, 0));
+            NavBrush(key, selectedInk);
+        NavBrush("NavigationViewItemBackground", scheme?.ButtonFace ?? Color.FromArgb(0, 0, 0, 0));
         NavBrush("NavigationViewItemBackgroundPointerOver", hoverFill);
         NavBrush("NavigationViewItemBackgroundPressed", pressedFill);
         NavBrush("NavigationViewItemBackgroundSelected", pill);
         NavBrush("NavigationViewItemBackgroundSelectedPointerOver", selectedHover);
         NavBrush("NavigationViewItemBackgroundSelectedPressed", selectedHover);
-        PaintControl(TermPicker, fill, hover, fg, stroke, "ComboBox");
+        PaintControl(TermPicker, fill, hover, fg, hotText, stroke, "ComboBox");
         TermPicker.Background = fill;
         TermPicker.Foreground = fg;
         TermPicker.BorderBrush = stroke;
         TermPicker.Resources["ComboBoxPlaceHolderForeground"] = muted;
-        TermPicker.Resources["ComboBoxPlaceHolderForegroundPointerOver"] = muted;
+        TermPicker.Resources["ComboBoxPlaceHolderForegroundPointerOver"] = scheme is null ? muted : hotText;
         TermPicker.Resources["ComboBoxDropDownGlyphForeground"] = fg;
         TermPicker.Resources["ComboBoxForegroundFocused"] = fg;
-        PaintControl(ThemeButton, fill, hover, fg, stroke, "Button");
+        PaintControl(ThemeButton, fill, hover, fg, hotText, stroke, "Button");
         ThemeButton.Background = fill;
         ThemeButton.Foreground = fg;
         ThemeButton.BorderBrush = stroke;
-        PaintCaptionButtons(dark);
+        PaintCaptionButtons(dark, scheme);
     }
 
-    private static void PaintControl(FrameworkElement element, Brush fill, Brush hover, Brush foreground, Brush stroke, string prefix)
+    private static void PaintControl(FrameworkElement element, Brush fill, Brush hover, Brush foreground, Brush hotText, Brush stroke, string prefix)
     {
         element.Resources[prefix + "Background"] = fill;
         element.Resources[prefix + "BackgroundPointerOver"] = hover;
         element.Resources[prefix + "BackgroundPressed"] = hover;
         element.Resources[prefix + "Foreground"] = foreground;
-        element.Resources[prefix + "ForegroundPointerOver"] = foreground;
-        element.Resources[prefix + "ForegroundPressed"] = foreground;
+        element.Resources[prefix + "ForegroundPointerOver"] = hotText;
+        element.Resources[prefix + "ForegroundPressed"] = hotText;
         element.Resources[prefix + "BorderBrush"] = stroke;
         element.Resources[prefix + "BorderBrushPointerOver"] = stroke;
         element.Resources[prefix + "BorderBrushPressed"] = stroke;
     }
 
-    private void PaintCaptionButtons(bool dark)
+    private void PaintCaptionButtons(bool dark, ContrastScheme? scheme)
     {
-        var fg = dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 27, 27, 27);
-        var inactive = dark ? Color.FromArgb(255, 160, 160, 160) : Color.FromArgb(255, 110, 110, 110);
-        var hover = dark ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
-        var pressed = dark ? Color.FromArgb(48, 255, 255, 255) : Color.FromArgb(36, 0, 0, 0);
+        Color fg, inactive, hover, pressed;
+        if (scheme is not null)
+        {
+            fg = inactive = scheme.ButtonText;
+            hover = pressed = scheme.Highlight;
+        }
+        else
+        {
+            fg = dark ? Color.FromArgb(255, 255, 255, 255) : Color.FromArgb(255, 27, 27, 27);
+            inactive = dark ? Color.FromArgb(255, 160, 160, 160) : Color.FromArgb(255, 110, 110, 110);
+            hover = dark ? Color.FromArgb(32, 255, 255, 255) : Color.FromArgb(24, 0, 0, 0);
+            pressed = dark ? Color.FromArgb(48, 255, 255, 255) : Color.FromArgb(36, 0, 0, 0);
+        }
         var clear = Color.FromArgb(0, 0, 0, 0);
         var bar = AppWindow.TitleBar;
         bar.BackgroundColor = clear;
         bar.InactiveBackgroundColor = clear;
-        bar.ButtonBackgroundColor = clear;
-        bar.ButtonInactiveBackgroundColor = clear;
+        bar.ButtonBackgroundColor = scheme?.ButtonFace ?? clear;
+        bar.ButtonInactiveBackgroundColor = scheme?.ButtonFace ?? clear;
         bar.ButtonForegroundColor = fg;
         bar.ButtonInactiveForegroundColor = inactive;
         bar.ButtonHoverBackgroundColor = hover;
-        bar.ButtonHoverForegroundColor = fg;
+        bar.ButtonHoverForegroundColor = scheme?.HighlightText ?? fg;
         bar.ButtonPressedBackgroundColor = pressed;
-        bar.ButtonPressedForegroundColor = fg;
+        bar.ButtonPressedForegroundColor = scheme?.HighlightText ?? fg;
     }
 
     private void SyncChromeMetrics()
@@ -805,8 +869,7 @@ public sealed partial class MainWindow : Window
     public void FinishSweep()
     {
         _exiting = true;
-        _tray?.Dispose();
-        _tray = null;
+        DisposeTray();
     }
 
     private void ScheduleWelcome()
@@ -840,34 +903,7 @@ public sealed partial class MainWindow : Window
         if (_welcomeOpen || App.Session.Store.Preferences.HasCompletedOnboarding) return;
         if (Content is not FrameworkElement root || root.XamlRoot is null) return;
         _welcomeOpen = true;
-        var panel = new StackPanel { Spacing = 14, MaxWidth = 460 };
-        panel.Children.Add(new TextBlock
-        {
-            Text = "Northeastern courses, on your PC.",
-            FontSize = 16,
-            Opacity = 0.8,
-        });
-        panel.Children.Add(WelcomeFeature("Search every class", "Find courses by code, title, professor, or CRN, with live seats."));
-        panel.Children.Add(WelcomeFeature("Build your schedule", "Generate conflict-free schedules and export them to Calendar."));
-        panel.Children.Add(WelcomeFeature("Plan your degree", "Import your degree audit plan and check it against the requirements."));
-        panel.Children.Add(WelcomeFeature("Get seat alerts", "Watch full sections and get notified when seats open."));
-        panel.Children.Add(WelcomeFeature("Find a free room", "See which classrooms are empty right now."));
-        ComboBox? campus = null;
-        var names = App.Session.Index?.CampusNames ?? [];
-        if (names.Count > 1)
-        {
-            campus = new ComboBox { Header = "Where do you take classes?", HorizontalAlignment = HorizontalAlignment.Stretch };
-            campus.Items.Add("No preference");
-            foreach (var name in names.Take(10)) campus.Items.Add(name);
-            var saved = App.Session.Store.Preferences.PreferredCampus;
-            campus.SelectedItem = saved is not null && campus.Items.Contains(saved) ? saved : "No preference";
-            panel.Children.Add(campus);
-            panel.Children.Add(Chrome.Body("Searches start with this campus selected. You can change it any time in Settings."));
-        }
-        panel.Children.Add(Chrome.Body("Everything stays on your PC. No accounts, no analytics, no tracking."));
-        panel.Children.Add(Chrome.Body("Unofficial: not affiliated with Northeastern University or Sandbox. Based on SearchNEU by Sandbox at Northeastern University, free software under the " + LegalText.LicenseName + "."));
-        var about = new Button { Content = "About & Licenses\u2026", HorizontalAlignment = HorizontalAlignment.Left };
-        panel.Children.Add(about);
+        var panel = WelcomePanel(out var campus, out var about);
         var dialog = new ContentDialog
         {
             Title = "Welcome to Term Organize",
@@ -897,6 +933,40 @@ public sealed partial class MainWindow : Window
         App.Session.Store.ReplacePreferences(prefs);
     }
 
+    internal StackPanel WelcomePanel(out ComboBox? campus, out Button about)
+    {
+        var panel = new StackPanel { Spacing = 14, MaxWidth = 460 };
+        var tagline = new TextBlock
+        {
+            Text = "Northeastern courses, on your PC.",
+            FontSize = 16,
+        };
+        Chrome.Muted(tagline);
+        panel.Children.Add(tagline);
+        panel.Children.Add(WelcomeFeature("Search every class", "Find courses by code, title, professor, or CRN, with live seats."));
+        panel.Children.Add(WelcomeFeature("Build your schedule", "Generate conflict-free schedules and export them to Calendar."));
+        panel.Children.Add(WelcomeFeature("Plan your degree", "Import your degree audit plan and check it against the requirements."));
+        panel.Children.Add(WelcomeFeature("Get seat alerts", "Watch full sections and get notified when seats open."));
+        panel.Children.Add(WelcomeFeature("Find a free room", "See which classrooms are empty right now."));
+        campus = null;
+        var names = App.Session.Index?.CampusNames ?? [];
+        if (names.Count > 1)
+        {
+            campus = new ComboBox { Header = "Where do you take classes?", HorizontalAlignment = HorizontalAlignment.Stretch };
+            campus.Items.Add("No preference");
+            foreach (var name in names.Take(10)) campus.Items.Add(name);
+            var saved = App.Session.Store.Preferences.PreferredCampus;
+            campus.SelectedItem = saved is not null && campus.Items.Contains(saved) ? saved : "No preference";
+            panel.Children.Add(campus);
+            panel.Children.Add(Chrome.Note("Searches start with this campus selected. You can change it any time in Settings."));
+        }
+        panel.Children.Add(Chrome.Body("Everything stays on your PC. No accounts, no analytics, no tracking."));
+        panel.Children.Add(Chrome.Body("Unofficial: not affiliated with Northeastern University or Sandbox. Based on SearchNEU by Sandbox at Northeastern University, free software under the " + LegalText.LicenseName + "."));
+        about = new Button { Content = "About & Licenses\u2026", HorizontalAlignment = HorizontalAlignment.Left };
+        panel.Children.Add(about);
+        return panel;
+    }
+
     private static ScrollViewer WelcomeScroll(StackPanel panel)
     {
         var scroll = new ScrollViewer
@@ -917,86 +987,28 @@ public sealed partial class MainWindow : Window
         return block;
     }
 
-    private void ShowWindow(object sender, RoutedEventArgs e)
+    private void ShowWindow()
     {
         AppWindow.Show();
         Activate();
     }
 
-    private void CheckSeats(object sender, RoutedEventArgs e) => PlatformServices.CheckSeats(App.Session, this);
+    private void CheckSeats() => PlatformServices.CheckSeats(App.Session, this);
 
-    private void ExitApp(object sender, RoutedEventArgs e)
+    private void ExitApp()
     {
         _exiting = true;
-        _tray?.Dispose();
-        _tray = null;
+        DisposeTray();
         Close();
     }
 
     public void RefreshUpNext()
     {
+        // An alert nobody has seen for a while is stale; let the next class show.
+        if (_upNextAlertPending && DateTime.UtcNow - _upNextAlertAt >= UpNextAlertExpiry)
+            _upNextAlertPending = false;
+        if (_upNextAlertPending) return;
         var session = App.Session;
-        var line = UpNextLines.Current(session.Store, session.Index, TermCalendar.Now());
-        _upNext.Text = line == "Nothing else today." ? "Nothing else today. The tray flyout is Up Next." : line;
-    }
-
-    private TaskbarIcon BuildTray()
-    {
-        var panel = new StackPanel { Spacing = 8 };
-        panel.Children.Add(new TextBlock { Text = "Up Next", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
-        panel.Children.Add(_upNext);
-        var open = new Button { Content = "Open Term Organize", HorizontalAlignment = HorizontalAlignment.Left };
-        open.Click += ShowWindow;
-        panel.Children.Add(open);
-        var popup = new Border
-        {
-            Padding = new Thickness(16),
-            Width = 280,
-            Background = ThemeBrush("SolidBackgroundFillColorBaseBrush", Windows.UI.Color.FromArgb(255, 255, 255, 255)),
-            BorderBrush = ThemeBrush("CardStrokeColorDefaultBrush", Windows.UI.Color.FromArgb(255, 200, 200, 200)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Child = panel,
-        };
-        var menu = new MenuFlyout();
-        menu.Items.Add(Item("Show Term Organize", ShowWindow));
-        menu.Items.Add(Item("Check seats now", CheckSeats));
-        menu.Items.Add(new MenuFlyoutSeparator());
-        menu.Items.Add(Item("Exit", ExitApp));
-        var tray = new TaskbarIcon
-        {
-            ToolTipText = "Term Organize",
-            IconSource = new GeneratedIconSource
-            {
-                Text = "T",
-                Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0xC8, 0x10, 0x2E)),
-                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-            },
-            TrayPopup = popup,
-            ContextFlyout = menu,
-        };
-        return tray;
-
-        static MenuFlyoutItem Item(string text, RoutedEventHandler click)
-        {
-            var item = new MenuFlyoutItem { Text = text };
-            item.Click += click;
-            return item;
-        }
-    }
-
-    private static Brush ThemeBrush(string key, Windows.UI.Color fallback)
-    {
-        try
-        {
-            if (Application.Current.Resources.TryGetValue(key, out var value) && value is Brush brush)
-                return brush;
-        }
-        catch (Exception)
-        {
-            // A missing theme brush should not take down the tray.
-        }
-        return new SolidColorBrush(fallback);
+        _upNext.Text = UpNextLines.Current(session.Store, session.Index, TermCalendar.Now());
     }
 }

@@ -18,6 +18,9 @@ internal sealed class PlanReference<T>(Func<Guid, T?> fetch) where T : class
     /// <summary>The stored plan, or null when none is selected or it was deleted.</summary>
     public T? Current => _id is Guid id ? fetch(id) : null;
 
+    /// <summary>True when the stored plan with this id still exists, whatever is selected.</summary>
+    public bool Exists(Guid id) => fetch(id) is not null;
+
     /// <summary>Selects a plan by id, or none, and returns the stored plan.</summary>
     public T? Select(Guid? id)
     {

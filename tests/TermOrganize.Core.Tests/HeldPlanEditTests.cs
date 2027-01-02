@@ -103,8 +103,10 @@ public sealed class HeldPlanEditTests : IDisposable
         var reference = new PlanReference<DegreePlan>(store.DegreePlan);
         reference.Select(degree.Id);
         var shown = new List<string>();
-        await HeldPlanEdit.RunWhileShowing(() => throw new IOException("offline"), reference, degree.Id, shown.Add);
+        var statuses = new List<string>();
+        await HeldPlanEdit.RunWhileShowing(() => throw new IOException("offline"), reference, degree.Id, () => true, shown.Add, statuses.Add);
         Assert.Equal("offline", Assert.Single(shown));
+        Assert.Empty(statuses);
     }
 
     [Fact]
@@ -117,12 +119,14 @@ public sealed class HeldPlanEditTests : IDisposable
         reference.Select(first.Id);
         reference.Select(second.Id);
         var shown = new List<string>();
-        await HeldPlanEdit.RunWhileShowing(() => throw new IOException("offline"), reference, first.Id, shown.Add);
+        var statuses = new List<string>();
+        await HeldPlanEdit.RunWhileShowing(() => throw new IOException("offline"), reference, first.Id, () => true, shown.Add, statuses.Add);
         Assert.Empty(shown);
+        Assert.Empty(statuses);
     }
 
     [Fact]
-    public async Task AFailedEditIsDroppedWhenThePlanWasDeleted()
+    public async Task AFailedEditReportsAPlanDeletedDuringTheWait()
     {
         var store = Store();
         var degree = store.AddDegreePlan(new DegreePlan { Name = "Original" });
@@ -132,8 +136,32 @@ public sealed class HeldPlanEditTests : IDisposable
         store.UpdatePreferences(p => p.CourseDivision = CourseDivision.All);
         Assert.Null(reference.Current);
         var shown = new List<string>();
-        await HeldPlanEdit.RunWhileShowing(() => throw new IOException("offline"), reference, degree.Id, shown.Add);
+        var statuses = new List<string>();
+        await HeldPlanEdit.RunWhileShowing(() => throw new IOException("offline"), reference, degree.Id, () => true, shown.Add, statuses.Add);
         Assert.Empty(shown);
+        Assert.Equal(PlanReference<DegreePlan>.DeletedMessage, Assert.Single(statuses));
+    }
+
+    [Fact]
+    public async Task ALateFailureFromAnAbandonedYearChangeShowsNothing()
+    {
+        var store = Store();
+        var degree = store.AddDegreePlan(new DegreePlan { Name = "Original" });
+        var reference = new PlanReference<DegreePlan>(store.DegreePlan);
+        reference.Select(degree.Id);
+        var shown = new List<string>();
+        var statuses = new List<string>();
+        var generation = 1;
+        // The first year change is still waiting when a second one starts on the same plan.
+        var slow = new TaskCompletionSource();
+        var first = HeldPlanEdit.RunWhileShowing(() => slow.Task, reference, degree.Id, () => generation == 1, shown.Add, statuses.Add);
+        generation = 2;
+        await HeldPlanEdit.RunWhileShowing(() => Task.CompletedTask, reference, degree.Id, () => generation == 2, shown.Add, statuses.Add);
+        // The abandoned request now fails late. The newer audit stays and no status is set.
+        slow.SetException(new IOException("offline"));
+        await first;
+        Assert.Empty(shown);
+        Assert.Empty(statuses);
     }
 
     [Fact]
@@ -144,13 +172,15 @@ public sealed class HeldPlanEditTests : IDisposable
         var reference = new PlanReference<DegreePlan>(store.DegreePlan);
         reference.Select(degree.Id);
         var shown = new List<string>();
+        var statuses = new List<string>();
         var ran = false;
         await HeldPlanEdit.RunWhileShowing(() =>
         {
             ran = true;
             return Task.CompletedTask;
-        }, reference, degree.Id, shown.Add);
+        }, reference, degree.Id, () => true, shown.Add, statuses.Add);
         Assert.True(ran);
         Assert.Empty(shown);
+        Assert.Empty(statuses);
     }
 }

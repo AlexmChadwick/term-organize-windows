@@ -219,6 +219,23 @@ public sealed class CatalogRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void APlanReferenceExistsCheckFollowsTheStoredPlanNotTheSelection()
+    {
+        var store = new UserDataStore(Path.Combine(_root, "UserData.json"));
+        var first = store.CreatePlan("First", Code);
+        var second = store.CreatePlan("Second", Code);
+        var reference = new PlanReference<SchedulePlan>(store.Plan);
+        reference.Select(first.Id);
+        Assert.True(reference.Exists(first.Id));
+        Assert.True(reference.Exists(second.Id));
+        reference.Select(second.Id);
+        Assert.True(reference.Exists(first.Id));
+        store.DeletePlan(first.Id);
+        Assert.False(reference.Exists(first.Id));
+        Assert.True(reference.Exists(second.Id));
+    }
+
+    [Fact]
     public async Task APlanDeletedDuringAWaitIsReportedAsGone()
     {
         var store = new UserDataStore(Path.Combine(_root, "UserData.json"));

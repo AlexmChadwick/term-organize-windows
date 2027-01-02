@@ -11,8 +11,9 @@ internal readonly record struct HeldEditOutcome(bool Continue, string? Status);
 /// <summary>
 /// The save and failure routing for an edit that waits on a dialog or a catalog request.
 /// The plan is held by id through <see cref="PlanReference{T}"/>, so a plan deleted during
-/// the wait is reported in the status line instead of dropping the edit silently, and a
-/// pane that moved to another plan is neither repainted nor shown the first plan's failure.
+/// the wait is reported to the status line instead of dropping the edit silently. A pane
+/// that moved to another plan is neither repainted nor shown the first plan's failure, and
+/// a request that a newer year change or view superseded paints no failure over it.
 /// </summary>
 internal static class HeldPlanEdit
 {
@@ -34,10 +35,13 @@ internal static class HeldPlanEdit
     /// <summary>
     /// Runs an edit that can fail after an await, such as the catalog request a year change
     /// makes. The failure reaches <paramref name="showFailure"/> only while the pane still
-    /// shows the plan the edit started on; a pane that moved on drops it instead of painting
-    /// another plan's failure.
+    /// shows the plan the edit started on and <paramref name="isCurrent"/> still holds, so a
+    /// pane that moved on, or a request that a newer year change or view superseded, drops it
+    /// instead of painting a stale failure over a newer audit or the setup form. When the
+    /// plan no longer exists, the deleted plan message goes to <paramref name="showStatus"/>
+    /// instead of dropping the failure silently.
     /// </summary>
-    public static async Task RunWhileShowing(Func<Task> edit, PlanReference<DegreePlan> plans, Guid planId, Action<string> showFailure)
+    public static async Task RunWhileShowing(Func<Task> edit, PlanReference<DegreePlan> plans, Guid planId, Func<bool> isCurrent, Action<string> showFailure, Action<string> showStatus)
     {
         try
         {
@@ -45,7 +49,12 @@ internal static class HeldPlanEdit
         }
         catch (Exception ex)
         {
-            if (plans.Current?.Id == planId) showFailure(ex.Message);
+            if (!plans.Exists(planId))
+            {
+                showStatus(PlanReference<DegreePlan>.DeletedMessage);
+                return;
+            }
+            if (plans.Current?.Id == planId && isCurrent()) showFailure(ex.Message);
         }
     }
 }

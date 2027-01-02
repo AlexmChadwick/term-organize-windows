@@ -171,9 +171,10 @@ public sealed partial class MainWindow : Window
         _announcer.Update(warning, announce, raise => Chrome.SetLiveText(Disclaimer, line, raise));
     }
 
-    private void RestorePlanControls()
+    internal void RestorePlanControls()
     {
-        // A rollback replaces the edited rows. Rebind controls to the restored data.
+        // A rollback replaces the edited rows, and a page rebuilt while a dialog was open
+        // missed the save that dialog made. Rebind the page now in the window to the stored data.
         switch (Host.Children.FirstOrDefault())
         {
             case SchedulesPage schedules: schedules.ShowPlan(); break;

@@ -133,7 +133,10 @@ public sealed class SchedulesPage : UserControl
         }
         var preferences = survey.Read();
         if (!_session.TryUpdatePlan(id, plan => plan.Preferences = preferences.IsDefault ? null : preferences)) return;
-        ShowPlan();
+        // A rebuilt page replaced this one while the dialog was open. Repaint the page now
+        // in the window so the saved preferences are visible instead of repainting a detached page.
+        if (XamlRoot is null) _window.RestorePlanControls();
+        else ShowPlan();
     }
 
     private WrapLayout Filters()

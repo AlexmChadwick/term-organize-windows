@@ -135,6 +135,8 @@ internal sealed class DegreeRequirementsPane : UserControl
 
     private void ShowSetup(CatalogEditions editions, string? failure)
     {
+        // A new view supersedes any year change still waiting on a catalog request.
+        ++_generation;
         var panel = new StackPanel { Spacing = 8 };
         if (failure is null)
         {
@@ -188,6 +190,7 @@ internal sealed class DegreeRequirementsPane : UserControl
         save.Click += async (_, _) =>
         {
             if (_plan is null || yearBox.SelectedItem is not YearChoice year || programBox.SelectedItem is not ProgramChoice program) return;
+            var startedId = _plan.Id;
             save.IsEnabled = false;
             Guid? planId;
             ProgramRequirements? requirements;
@@ -197,18 +200,23 @@ internal sealed class DegreeRequirementsPane : UserControl
             }
             catch (Exception ex)
             {
-                ShowFailure(ex.Message);
-                return;
-            }
-            if (requirements is null)
-            {
-                ShowFailure("That program page didn\u2019t include a requirements list.");
+                if (_planReference.Exists(startedId)) ShowFailure(ex.Message);
+                else
+                {
+                    _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
+                    save.IsEnabled = true;
+                }
                 return;
             }
             if (planId is not Guid id)
             {
                 _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
                 save.IsEnabled = true;
+                return;
+            }
+            if (requirements is null)
+            {
+                ShowFailure("That program page didn\u2019t include a requirements list.");
                 return;
             }
             if (!_session.TryUpdateDegreePlan(id, stored =>
@@ -309,7 +317,16 @@ internal sealed class DegreeRequirementsPane : UserControl
         {
             if (_filling || _plan is null || yearBox.SelectedItem is not YearChoice year || _editions is null) return;
             var plan = _plan;
-            await HeldPlanEdit.RunWhileShowing(() => ApplyYear(year.Year, plan.CatalogProgramPath), _planReference, plan.Id, ShowFailure);
+            // Each year change gets a request number. A late result from an abandoned change
+            // must not repaint over a newer choice or the setup form.
+            var generation = ++_generation;
+            await HeldPlanEdit.RunWhileShowing(
+                () => ApplyYear(year.Year, plan.CatalogProgramPath, generation),
+                _planReference,
+                plan.Id,
+                () => generation == _generation,
+                ShowFailure,
+                text => _window.SetStatus(text));
         };
         concentration.SelectionChanged += (_, _) =>
         {
@@ -334,14 +351,20 @@ internal sealed class DegreeRequirementsPane : UserControl
         return row;
     }
 
-    private async Task ApplyYear(CatalogYear year, string? programPath)
+    private async Task ApplyYear(CatalogYear year, string? programPath, int generation)
     {
         if (_plan is null || _editions is null) return;
         var (planId, (program, requirements)) = await _planReference.HoldAsync(LoadProgramAsync(_editions, year, programPath));
-        if (program is null || requirements is null) return;
         if (planId is not Guid id)
         {
             _window.SetStatus(PlanReference<DegreePlan>.DeletedMessage);
+            return;
+        }
+        // A newer year change or view took over while this request was waiting.
+        if (generation != _generation) return;
+        if (program is null || requirements is null)
+        {
+            ShowFailure("That program page didn\u2019t include a requirements list.");
             return;
         }
         if (!_session.TryUpdateDegreePlan(id, stored =>
@@ -587,7 +610,10 @@ internal sealed class DegreeRequirementsPane : UserControl
         var outcome = HeldPlanEdit.SaveDegreePlan(_session, _planReference, planId, stored => DegreeSubstitutionEditing.Store(substitution, stored));
         if (outcome.Status is string status) _window.SetStatus(status);
         if (!outcome.Continue) return;
-        PaintAudit();
+        // A rebuilt page replaced this pane while the dialog was open. Repaint the page now
+        // in the window so the saved substitution is visible instead of painting a detached pane.
+        if (XamlRoot is null) _window.RestorePlanControls();
+        else PaintAudit();
     }
 
     private UIElement QuestionCard(DegreePetitionQuestion question)

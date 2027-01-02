@@ -1,6 +1,8 @@
 // Copyright (C) 2026 Term Organize contributors.
 // SPDX-License-Identifier: AGPL-3.0-only
 
+using TermOrganize.Core;
+
 namespace TermOrganize;
 
 /// <summary>The outcome of an edit that waited on a dialog or a catalog request.</summary>

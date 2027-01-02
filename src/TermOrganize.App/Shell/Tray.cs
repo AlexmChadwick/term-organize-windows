@@ -37,6 +37,8 @@ public sealed partial class MainWindow
     internal bool SkipTrayMenu;
     internal PointInt32? TrayMenuRequestedAt;
     internal int TrayMenuRequestCount;
+    // Read by the UI sweep: activations of the Up Next window at its off-screen load spot.
+    internal int TrayOffScreenActivations;
 
     private TaskbarIcon BuildTray()
     {
@@ -116,7 +118,12 @@ public sealed partial class MainWindow
         border.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         window.Activated += (_, args) =>
         {
-            if (args.WindowActivationState != WindowActivationState.Deactivated) return;
+            if (args.WindowActivationState != WindowActivationState.Deactivated)
+            {
+                var at = window.AppWindow.Position;
+                if (at.X == TrayOffScreen.X && at.Y == TrayOffScreen.Y) TrayOffScreenActivations++;
+                return;
+            }
             // Remember a focus-loss hide so the tray click that caused it closes the
             // flyout instead of reopening it.
             if (window.AppWindow.IsVisible) _trayFlyoutFocusLostAt = DateTime.UtcNow;
@@ -157,7 +164,7 @@ public sealed partial class MainWindow
             // without activating it, and hide it again. The window is sized and
             // placed below while it is hidden.
             window.AppWindow.Move(TrayOffScreen);
-            window.AppWindow.Show(false);
+            window.AppWindow.Show();
             content.UpdateLayout();
             window.AppWindow.Hide();
         }

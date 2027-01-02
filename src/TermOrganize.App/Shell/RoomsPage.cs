@@ -335,7 +335,7 @@ public sealed partial class RoomsPage : UserControl
         _axis.Children.Add(title);
         if (width < 40) return;
         var range = RoomAvailability.LastClassMinute - RoomAvailability.FirstClassMinute;
-        var step = width < 520 ? 2 : 1;
+        var step = RoomAvailability.AxisHourStep(width);
         for (var hour = RoomAvailability.FirstClassMinute / 60; hour <= RoomAvailability.LastClassMinute / 60; hour += step)
         {
             var x = 180 + width * (hour * 60 - RoomAvailability.FirstClassMinute) / range;

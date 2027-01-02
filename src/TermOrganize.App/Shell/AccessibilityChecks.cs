@@ -177,6 +177,10 @@ public sealed partial class MainWindow
         }
         if (!Descendants<TextBlock>(border).Contains(_upNext) || _upNext.ActualHeight <= 0)
             audit.Add("tray", "The Up Next window does not show the next class line.");
+        // The first open runs the off-screen load step, which must not activate the window.
+        ScreenshotSweep.Log($"First opening Up Next activated it off screen {TrayOffScreenActivations} time(s).");
+        if (TrayOffScreenActivations > 0)
+            audit.Add("tray", "The first open of the Up Next window activated it off screen.");
         var size = flyout.AppWindow.Size;
         var scale = border.XamlRoot.RasterizationScale;
         if (TrayFlyoutClips(border, size, scale))
@@ -316,22 +320,16 @@ public sealed partial class MainWindow
             }
         }
 
-        // Reopening the flyout must not activate it off screen. The load step that
-        // measures the content runs only until the content has loaded once, and it
-        // shows the window without activating it.
-        var offScreenActivations = 0;
-        flyout.Activated += (_, args) =>
-        {
-            if (args.WindowActivationState == WindowActivationState.Deactivated) return;
-            var at = flyout.AppWindow.Position;
-            if (at.X == TrayOffScreen.X && at.Y == TrayOffScreen.Y) offScreenActivations++;
-        };
+        // Reopening the flyout must not activate it off screen either. The load step
+        // that measures the content runs only until the content has loaded once.
+        var offScreenActivations = TrayOffScreenActivations;
         flyout.AppWindow.Hide();
         await Task.Delay(700);
         _tray?.LeftClickCommand?.Execute(null);
         for (var attempt = 0; attempt < 40 && _trayFlyout is not { AppWindow.IsVisible: true }; attempt++)
             await Task.Delay(50);
         await Task.Delay(250);
+        offScreenActivations = TrayOffScreenActivations - offScreenActivations;
         ScreenshotSweep.Log($"Reopening Up Next activated it off screen {offScreenActivations} time(s).");
         if (offScreenActivations > 0)
             audit.Add("tray", "Opening the Up Next window activated it off screen.");
